@@ -46,6 +46,14 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git tag -f "$V"
           git push -f origin "refs/tags/$V"
+      - name: Create the draft release (so every file uploads into one release)
+        if: steps.ver.outputs.skip == 'false'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          V="v${{ steps.ver.outputs.version }}"
+          gh release create "$V" --repo "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" --title "YASH HQ ${{ steps.ver.outputs.version }}" --notes "Install: download YASH-HQ-Setup-${{ steps.ver.outputs.version }}.exe below. Already installed? YASH HQ updates itself."
       - run: npm run release
         if: steps.ver.outputs.skip == 'false'
         env:
@@ -57,5 +65,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           V="v${{ steps.ver.outputs.version }}"
-          ID=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=30" --jq "[.[] | select(.draft and .tag_name == \"$V\")][0].id")
+          ID=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=30" --jq "[.[] | select(.draft and .tag_name == \"$V\") | select(any(.assets[]; .name | endswith(\".exe\")))][0].id")
+          N=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=30" --jq "[.[] | select(.tag_name == \"$V\")] | length")
+          echo "Releases for $V: $N"; if [ "$N" != "1" ]; then echo "::error::Files were split across $N releases"; exit 1; fi
           gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$ID" -F draft=false -f make_latest=true --jq '"Published \(.tag_name): \(.assets | map(.name) | join(", "))"'
