@@ -6,13 +6,15 @@ const google = require('./connectors/google');
 const icloud = require('./connectors/icloud');
 const { fetchIcsUrl } = require('./connectors/ics');
 const finance = require('./connectors/finance');
-const market = require('./connectors/market');
+const yahoo = require('./connectors/yahoo');
+const news = require('./connectors/news');
+const perf = require('./perf');
 const spotify = require('./connectors/spotify');
 const claude = require('./connectors/claude');
 
 let emit = () => {};
 let timer = null;
-const last = { cal: 0, fin: 0, quotes: 0 };
+const last = { cal: 0, fin: 0, quotes: 0, hist: 0, news: 0 };
 const running = new Set();
 
 const dayKey = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -89,12 +91,14 @@ async function syncFinance() {
     catch (e) { setStatus('starling', false, e.message); keep((a) => String(a.id).startsWith('starling')); }
   }
   if (store.secret('cdcKey')) {
-    const gbpusd = (store.cache().quotes || {})['GBP/USD'];
+    const gbpusd = (store.cache().quotes || {})['GBPUSD=X'];
     try { const r = await finance.cryptocom({ key: store.secret('cdcKey'), secret: store.secret('cdcSecret'), usdToGbp: gbpusd ? 1 / gbpusd.price : 0 }); accounts.push(r); setStatus('cdc', true, 'balance updated'); }
     catch (e) { setStatus('cdc', false, e.message); keep((a) => a.id === 'cdc'); }
   }
+  positions = positions.map((p) => ({ ...p, ysym: yahoo.fromT212(p.ticker) }));
   store.setCache({ accounts, positions, dividends12m });
   recordNetWorth();
+  computePerf();
 }
 
 function netWorth() {
@@ -118,29 +122,85 @@ function recordNetWorth() {
   store.setLocal({ history: hist.slice(-1500), acctHistory: ah });
 }
 
-// ---------------- Markets ----------------
+// ---------------- Markets (Yahoo, no key) ----------------
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// Every symbol we need prices for: watchlist, holdings, S&P 500 and currency rates for foreign holdings.
+function neededSymbols() {
+  const pos = store.cache().positions || [];
+  const hold = pos.map((p) => p.ysym || yahoo.fromT212(p.ticker)).filter(Boolean);
+  const ccys = Array.from(new Set(pos.map((p) => String(p.ccy || '').toUpperCase()).filter((c) => c && c !== 'GBP' && c !== 'GBX')));
+  return { hold: Array.from(new Set(hold)), fx: ccys.map((c) => `GBP${c}=X`), watch: (store.settings().watchlist || []).slice(0, 8) };
+}
+
 async function syncQuotes() {
-  const key = store.secret('twelveKey');
-  if (!key) return;
-  const list = Array.from(new Set([...(store.settings().watchlist || []), 'GBP/USD'])).slice(0, 8);
-  try { const q = await market.quotes({ key, symbols: list }); store.setCache({ quotes: { ...store.cache().quotes, ...q } }); setStatus('market', true, `${Object.keys(q).length} prices`); }
-  catch (e) {
-    setStatus('market', false, e.message);
-    // Free plan allows 8 credits a minute; if a test just used some, try again shortly.
-    if (/minute|credits/i.test(e.message) && !syncQuotes.retrying) {
-      syncQuotes.retrying = true;
-      setTimeout(() => { syncQuotes.retrying = false; guarded('quotes', syncQuotes).then(() => emit({})); }, 65000);
-    }
+  const { watch } = neededSymbols();
+  const quotes = { ...store.cache().quotes };
+  let ok = 0, err = '';
+  for (const s of Array.from(new Set([...watch, '^GSPC', 'GBPUSD=X']))) {
+    try { const q = await yahoo.quote(s); quotes[s] = { ...q, name: yahoo.NAMES[s] || q.name }; ok++; } catch (e) { err = e.message; }
+    await wait(250);
   }
+  store.setCache({ quotes });
+  setStatus('market', ok > 0, ok ? `${ok} prices` : err);
+}
+
+// Daily price history for holdings, the S&P 500 and FX (refreshed every few hours), then performance.
+async function syncHistory(force = false) {
+  const { hold, fx } = neededSymbols();
+  const prices = { ...(store.cache().prices || {}) };
+  const want = Array.from(new Set([...hold, ...fx, '^GSPC']));
+  let fetched = 0, failed = [];
+  for (const s of want) {
+    const have = prices[s];
+    if (!force && have && Date.now() - have.at < 3 * 3600000) continue;
+    try {
+      const c = await yahoo.chart(s, { range: '2y', interval: '1d' });
+      prices[s] = { at: Date.now(), currency: c.currency, name: c.name, bars: c.bars.map((b) => ({ t: b.t, c: Math.round(b.c * 10000) / 10000 })) };
+      fetched++;
+    } catch (e) { failed.push(s); }
+    await wait(300);
+  }
+  for (const k of Object.keys(prices)) if (!want.includes(k) && Date.now() - prices[k].at > 7 * 86400000) delete prices[k];
+  store.setCache({ prices });
+  computePerf();
+  if (want.length) setStatus('history', failed.length < want.length, failed.length ? `No price history for ${failed.join(', ')}` : `${want.length} price histories`);
+}
+
+function computePerf() {
+  const c = store.cache();
+  const prices = c.prices || {};
+  const positions = (c.positions || []).map((p, i) => ({ ...p, key: p.acct + '|' + p.ticker, ysym: p.ysym || yahoo.fromT212(p.ticker), i }));
+  const fxBars = {};
+  for (const p of positions) { const ccy = String(p.ccy || '').toUpperCase(); const k = `GBP${ccy}=X`; if (prices[k]) fxBars[ccy] = prices[k].bars; }
+  const spx = prices['^GSPC'] && prices['^GSPC'].bars;
+  if (!spx) return;
+  const r = perf.compute({ positions, prices, fxBars, spx });
+  // S&P 500 since you started investing (for "all time")
+  const since = store.settings().investingSince || ((store.local().history || [])[0] || {}).d;
+  if (since) { const t = new Date(since).getTime(); const p0 = perf.closeAt(spx, t); if (p0 && spx[0].t <= t + 5 * 86400000) r.spx.all = (spx[spx.length - 1].c / p0 - 1) * 100; r.spxSince = since; }
+  store.setCache({ perf: r });
 }
 
 async function getSeries(symbol) {
-  const key = store.secret('twelveKey');
   const cached = (store.cache().series || {})[symbol];
   if (cached && Date.now() - cached.at < 3 * 3600000) return cached.bars;
-  const bars = await market.series({ key, symbol });
+  const c = await yahoo.chart(symbol, { range: '6mo', interval: '1d' });
+  const bars = c.bars.map((b) => ({ t: new Date(b.t).toISOString().slice(0, 10), o: b.o, h: b.h, l: b.l, c: b.c, v: b.v }));
   store.setCache({ series: { ...store.cache().series, [symbol]: { at: Date.now(), bars } } });
   return bars;
+}
+
+// ---------------- News (FT, BBC and your own feeds) ----------------
+async function syncNews() {
+  const feeds = (store.settings().newsFeeds || []).filter((f) => f.on && f.url);
+  if (!feeds.length) { store.setCache({ news: [] }); return; }
+  const all = []; let ok = 0;
+  for (const f of feeds) { try { all.push(...await news.fetchFeed(f.url, f.name)); ok++; } catch (e) { /* skip one bad feed */ } }
+  const seen = new Set();
+  const items = all.filter((x) => { if (seen.has(x.title)) return false; seen.add(x.title); return true; }).sort((a, b) => b.at - a.at).slice(0, 60);
+  store.setCache({ news: items });
+  setStatus('news', ok > 0, `${items.length} headlines from ${ok} feed${ok === 1 ? '' : 's'}`);
 }
 
 // ---------------- Claude briefing (max once a day automatically) ----------------
@@ -168,7 +228,10 @@ function briefingFacts() {
     clashes: clash,
     unreadEmails: (c.mail || []).slice(0, 6).map((m) => ({ from: m.from, subject: m.subject, important: m.important })),
     openTasks: (store.local().tasks || []).filter((t) => !t.done).map((t) => t.t).slice(0, 6),
-    markets: Object.values(c.quotes || {}).map((q) => ({ symbol: q.symbol, changePct: Math.round(q.changePct * 100) / 100 })),
+    markets: Object.values(c.quotes || {}).map((q) => ({ name: q.name || q.symbol, changePct: Math.round(q.changePct * 100) / 100 })),
+    investmentsVsSP500: c.perf && c.perf.groups && c.perf.groups.all ? Object.fromEntries(['d1', 'w1', 'm1', 'ytd'].map((k) => [k, { you: c.perf.groups.all[k] ? Math.round(c.perf.groups.all[k].pct * 10) / 10 : null, sp500: c.perf.spx && c.perf.spx[k] != null ? Math.round(c.perf.spx[k] * 10) / 10 : null }])) : null,
+    focusSessionsYesterday: Number((store.local().focusLog || {})[dayKey(new Date(Date.now() - 86400000))] || 0),
+    headlines: (c.news || []).slice(0, 5).map((n) => n.title),
     isaAllowanceLeftGBP: Math.max(0, 20000 - Number(store.local().allowances.isaUsed || 0))
   };
 }
@@ -222,12 +285,14 @@ async function tick(force = false) {
   const now = Date.now();
   const mins = Number(store.settings().syncMinutes || 15);
   const jobs = [];
-  if (force || now - last.quotes > 20 * 60000) { last.quotes = now; jobs.push(guarded('quotes', syncQuotes)); }
+  if (force || now - last.quotes > 15 * 60000) { last.quotes = now; jobs.push(guarded('quotes', syncQuotes)); }
+  if (force || now - last.news > 30 * 60000) { last.news = now; jobs.push(guarded('news', syncNews)); }
   if (force || now - last.cal > mins * 60000) { last.cal = now; jobs.push(guarded('cal', syncCalendars)); }
   if (force || now - last.fin > 30 * 60000) { last.fin = now; jobs.push(guarded('fin', syncFinance)); }
   if (jobs.length) {
     emit({ syncing: true });
     await Promise.allSettled(jobs);
+    if (force || now - last.hist > 60 * 60000) { last.hist = now; await guarded('hist', () => syncHistory(false)); }
     store.setCache({ lastSync: Date.now() });
   }
   notifyUpcoming();
@@ -243,6 +308,6 @@ function start(onUpdate) {
 }
 
 module.exports = {
-  start, tick, syncCalendars, syncFinance, syncQuotes, getSeries, makeBriefing, recordNetWorth, netWorth,
+  start, tick, syncCalendars, syncFinance, syncQuotes, syncNews, syncHistory, computePerf, getSeries, makeBriefing, recordNetWorth, netWorth,
   googleCreds, spotifyCreds, running: () => running.size > 0, stop: () => clearInterval(timer)
 };

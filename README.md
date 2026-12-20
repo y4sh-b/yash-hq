@@ -1,6 +1,6 @@
-# YASH HQ — setup guide
+# Yash's Command Centre — setup guide
 
-Your world. One intelligent system. A Windows app that sits in your tray, syncs in the background and brings your money, diary, mail, markets, music and daily verse into one place.
+A Windows app that sits in your tray, syncs in the background and brings your money, work, markets, music and daily verse into one place. Five sections: **Command Centre, Net Worth, Work, Dharma, Settings**.
 
 ---
 
@@ -28,7 +28,6 @@ Suggested order (quickest wins first):
 
 | Connection | What you need | Time |
 |---|---|---|
-| **Twelve Data** (live prices) | Free key from twelvedata.com | 2 min |
 | **Trading 212** | One API key + secret **per account** (Stocks ISA and each Invest account): in the app, switch account → Settings → API (Beta). Read permissions only. Add more accounts with "Add account" | 3 min each |
 | **Starling** | Personal access token from developer.starlingbank.com (`account:read`, `balance:read`) | 5 min |
 | **iCloud Calendar** | App-specific password from account.apple.com | 3 min |
@@ -75,18 +74,19 @@ Also in Settings → Accounts: enter your ISA, Lifetime ISA and pension contribu
 ## 6. Good to know
 
 - Calendars are read-only: edit events in Apple Calendar, Google Calendar or Outlook.
-- Market data uses ETFs for indices on the free plan (SPY for the S&P 500, QQQ for the Nasdaq 100).
+- Market data, holding price history and the S&P 500 baseline come from Yahoo Finance's public chart data (free, no key, may be delayed). Company logos are by [Parqet](https://parqet.com). Headlines come from FT and BBC public RSS feeds; add more in Settings → Connections → News.
 - Want festivals in the Dharma page? Add a Hindu festival calendar (.ics link) under Other calendar links.
 - Your data lives in `%APPDATA%\YASH HQ` (Settings → General → Open data folder). Uninstalling the app keeps it.
 - Nothing in YASH HQ is financial advice.
 
 ---
 
-## 7. Private wealth
+## 7. Net Worth
 
 - **Overview:** net worth with its change today, this week, this month, this year and all time, plus history, allocation and largest accounts.
 - **Accounts:** every account grouped by type, with logos and its 1-day, 1-week, 1-month and 1-year change. Click one for its own page with full history, details and holdings.
-- **Holdings:** all your Trading 212 positions, or one account at a time.
+- **Investments:** today, 1 week, 1 month, year to date, 1 year and all time — your return against the S&P 500 for each, a chart of your holdings vs the S&P 500, and every holding with its company logo and returns.
+- **Markets:** watchlist, candlestick charts and FT/BBC headlines (headlines about your holdings are tagged).
 - **Tax wrappers:** ISA, Lifetime ISA and pension allowances, plus a list of all your ISAs.
 
 Changes build up from the day you install: YASH HQ saves a snapshot of every account each day. Trading 212 accounts show their all-time investment return straight away.

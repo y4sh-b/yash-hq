@@ -11,7 +11,7 @@ async function briefing({ key, model, facts }) {
       max_tokens: 380,
       system: 'You write a calm, concise morning briefing for a UK university student\'s personal dashboard. ' +
         'Use only the facts given. Plain text, 4–6 short bullet lines starting with "• ", then one encouraging closing line. ' +
-        'Mention clashes, deadlines and emails needing replies. Never give buy/sell instructions; you may note notable market moves. Use £ and UK spelling.',
+        'Mention clashes, deadlines and emails needing replies, and how the portfolio did against the S&P 500. Never give buy/sell instructions; you may note notable market moves or headlines. Use £ and UK spelling.',
       messages: [{ role: 'user', content: 'Facts for today (JSON):\n' + JSON.stringify(facts) }]
     })
   });

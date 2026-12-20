@@ -15,31 +15,13 @@ const uid = () => Math.random().toString(36).slice(2, 10);
 const SRC = { google: ['Google', '#A78BFA'], icloud: ['iCloud', '#80E4FF'], outlook: ['Outlook', '#7AA2F7'], ics: ['Calendar link', '#D4B47B'], local: ['Local', '#6EE7B7'] };
 const srcOf = (s) => SRC[s] || ['Calendar', '#8996A8'];
 
-const ICONS = {
-  command: 'M4 4h7v7H4zM13 4h7v4h-7zM13 10h7v10h-7zM4 13h7v7H4z', wealth: 'M3 17l5-5 4 4 8-8M15 8h5v5', investments: 'M4 20V11M10 20V5M16 20v-6M21 20H3',
-  markets: 'M3 12h4l3-8 4 16 3-8h4', swing: 'M7 3v4M7 17v4M5 7h4v10H5zM17 5v3M17 16v3M15 8h4v8h-4z', diary: 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4',
-  mail: 'M3 6h18v12H3zM3 7l9 6 9-6', university: 'M2 9l10-5 10 5-10 5zM6 11v5c3 2 9 2 12 0v-5', career: 'M4 8h16v11H4zM9 8V5h6v3M4 13h16',
-  projects: 'M3 7h7l2 2h9v10H3z', health: 'M3 12h4l2-4 4 8 2-4h6', dharma: 'M12 3v3M12 18v3M3 12h3M18 12h3M12 8a4 4 0 1 0 0 8a4 4 0 1 0 0-8',
-  goals: 'M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18M12 7a5 5 0 1 0 0 10a5 5 0 1 0 0-10M12 11a1 1 0 1 0 0 2a1 1 0 1 0 0-2',
-  settings: 'M12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2'
-};
-const NAV_GROUPS = [
-  ['Overview', [['command', 'Command centre']]],
-  ['Money', [['wealth', 'Private wealth'], ['investments', 'Holdings'], ['markets', 'Market intelligence'], ['swing', 'Swing trading']]],
-  ['Life', [['diary', 'Calendar'], ['mail', 'Gmail'], ['university', 'University'], ['career', 'Career'], ['projects', 'Projects'], ['health', 'Health'], ['goals', 'Goals'], ['dharma', 'Dharma']]],
-  ['', [['settings', 'Settings']]]
-];
-const NAV = NAV_GROUPS.flatMap((g) => g[1]);
-const AREAS = { university: 'Modules, coursework and deadlines', career: 'Applications, interviews and prep', projects: 'Ventures and side projects', health: 'Training, sleep and recovery', goals: 'Long-range targets' };
-const TITLES = { command: 'Command centre', wealth: 'Private wealth', markets: 'Market intelligence', diary: 'Diary', mail: 'Gmail', dharma: 'Dharma', settings: 'Settings', university: 'University', career: 'Career', projects: 'Projects', health: 'Health', goals: 'Goals' };
 const svgIcon = (d, size = 20, sw = 1.6) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"/></svg>`;
-const MONO = `<svg width="36" height="36" viewBox="0 0 48 48" fill="none" aria-hidden="true"><circle cx="24" cy="24" r="21" stroke="#80E4FF" stroke-opacity=".35" stroke-width="1.2" stroke-dasharray="104 28" transform="rotate(-62 24 24)"/><path d="M14 13 L24 24 L34 13 M24 24 V37" stroke="#F2F5F9" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><circle cx="24" cy="24" r="2.6" fill="#80E4FF"/><circle cx="41.5" cy="14" r="1.8" fill="#A78BFA"/></svg>`;
 
 // ---------------------------------------------------------------- state
 let D = null; // snapshot from the main process
 let mouseDown = false;
 const UI = {
-  view: 'command', navOpen: false, rightOpen: true, range: '1Y', wtab: 'overview', sym: null, bars: null, barsErr: '',
+  view: 'home', wtab2: 'today', area: 'all', prange: '1Y', focusEnd: null, focusLeft: null, hacct: 'all', range: '1Y', wtab: 'overview', sym: null, bars: null, barsErr: '',
   ind: { sma: true, ema: false, bb: false }, dview: 'day', dayOff: 0, focus: false, openEv: null,
   pal: false, q: '', sel: 0, ai: false, orb: 'idle', msgs: [], verseOff: 0, medi: 300, mediOn: false,
   sp: null, spLists: null, toast: '', stab: 'connections', pending: false, results: {}
@@ -82,125 +64,106 @@ function upcoming() { const now = Date.now(); return events().filter((e) => !e.a
 function dayChange() { const h = netHistory(); if (h.length < 2) return null; return h[h.length - 1].v - h[h.length - 2].v; }
 
 // ---------------------------------------------------------------- shell
+const SECTIONS = [['home', 'Command Centre'], ['money', 'Net Worth'], ['work', 'Work'], ['dharma', 'Dharma'], ['settings', 'Settings']];
+const MARK = (s = 34) => `<svg width="${s}" height="${s}" viewBox="0 0 48 48" aria-hidden="true"><defs><linearGradient id="mkb" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#80E4FF" stop-opacity=".9"/><stop offset=".55" stop-color="#80E4FF" stop-opacity=".08"/><stop offset="1" stop-color="#80E4FF" stop-opacity=".35"/></linearGradient></defs><rect x="1.5" y="1.5" width="45" height="45" rx="13" fill="#0B0F16" stroke="url(#mkb)" stroke-width="1.2"/><path d="M13.5 12.5 L24 25 L34.5 12.5" fill="none" stroke="#F2F5F9" stroke-width="4.4" stroke-linecap="square"/><path d="M24 24 V35.5" stroke="#F2F5F9" stroke-width="4.4" stroke-linecap="square"/><rect class="cursor" x="29.5" y="32.6" width="6.5" height="3" rx=".6" fill="#80E4FF"/></svg>`;
+
 function render(quiet = false) {
   if (!D) return;
   if (quiet && UI.view === 'settings') { UI.pending = false; return; }
   const a = document.activeElement;
   if (quiet && ((a && $('#app').contains(a) && /INPUT|TEXTAREA|SELECT/.test(a.tagName)) || mouseDown)) { UI.pending = true; return; }
   UI.pending = false;
-  const view = UI.view;
-  const keepMain = $('#main') ? $('#main').scrollTop : 0, keepSide = $('.side') ? $('.side').scrollTop : 0;
-  const showSide = UI.rightOpen && !UI.focus && !['dharma', 'settings'].includes(view);
-  $('#app').innerHTML = `
-  <div class="shell ${view === 'dharma' ? 'dharma' : ''} ${D.settings.reducedMotion ? 'rm' : ''} ${quiet ? 'quiet' : ''}">
-    <div class="body">
-      ${navHtml()}
-      <main class="main" id="main">${headHtml()}${viewHtml()}</main>
-      ${showSide ? `<aside class="side" aria-label="Personal intelligence">${sideHtml()}</aside>` : ''}
-    </div>
-    ${UI.focus ? '' : statusHtml()}
-  </div>`;
+  const keepMain = $('#main') ? $('#main').scrollTop : 0;
+  $('#app').innerHTML = `<div class="shell ${UI.view === 'dharma' ? 'dharma' : ''} ${D.settings.reducedMotion ? 'rm' : ''} ${quiet ? 'quiet' : ''}">${topbarHtml()}<main class="page" id="main"><div class="pagewrap">${viewHtml()}</div></main></div>`;
   document.body.classList.toggle('rm', !!D.settings.reducedMotion);
   if ($('#main')) $('#main').scrollTop = keepMain;
-  if ($('.side')) $('.side').scrollTop = keepSide;
   afterRender();
 }
 
-function navHtml() {
-  const active = view2nav();
-  const open = D.settings.navOpen !== false;
-  return `<nav class="nav ${open ? 'open' : ''}" aria-label="Main">
-    <div class="row between" style="padding:2px 4px 14px"><div class="brand">${MONO}${open ? '<span><b>YASH HQ</b><small>Your world. One intelligent system.</small></span>' : ''}</div></div>
-    ${NAV_GROUPS.map(([g, items]) => `<div class="navgroup">${open && g ? `<span class="navlabel">${g}</span>` : '<span class="navsep"></span>'}${items.map(([id, label]) => `<button class="navi ${active === id ? 'on' : ''}" data-act="go" data-arg="${id}" title="${label}" aria-label="${label}"${active === id ? ' aria-current="page"' : ''}>${svgIcon(ICONS[id])}${open ? `<span>${label}</span>` : ''}</button>`).join('')}</div>`).join('')}
-    <button class="navi navtoggle" data-act="toggleNav" aria-label="${open ? 'Collapse' : 'Expand'} menu">${svgIcon(open ? 'M15 6l-6 6 6 6' : 'M9 6l6 6-6 6')}${open ? '<span>Collapse menu</span>' : ''}</button>
-  </nav>`;
-}
-function view2nav() { if (UI.view === 'wealth' && UI.wtab === 'holdings' && !UI.acct) return 'investments'; return UI.view; }
-
-function headHtml() {
-  const d = new Date();
-  const date = d.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
-  const title = UI.view === 'command' ? `${greeting()}, ${esc(D.settings.name || 'Yash')}` : TITLES[UI.view];
-  return `<header class="head">
-    <div class="col" style="min-width:0">
-      <span class="lbl" id="clock">${date} · ${hm(Date.now())}</span>
-      <h1>${title}</h1>
-      <p>${headline()}</p>
-    </div>
-    <div class="tools">
-      <button class="search" data-act="openPal">${svgIcon('M11 4a7 7 0 1 0 0 14a7 7 0 1 0 0-14M20 20l-3.5-3.5', 16, 1.8)}<span style="flex:1;text-align:left">Ask or jump to…</span><span class="kbd">Ctrl K</span></button>
-      <button class="btn iconbtn ${UI.rightOpen ? 'on' : ''}" data-act="toggleRight" aria-label="Toggle side panel">${svgIcon('M3 4h18v16H3zM15 4v16', 18)}</button>
-      <button class="orb ${UI.orb}" data-act="openAI" aria-label="Open YASH AI"><span class="r1"></span><span class="r2"></span><span class="pt"></span><span class="core"></span></button>
-    </div>
+function topbarHtml() {
+  const u = D.update || {};
+  const s = statusSummary();
+  const health = !s.total ? '#8996A8' : s.bad.length ? '#FB7185' : '#6EE7B7';
+  const tip = (D.syncing ? 'Syncing…' : 'Synced ' + ago(D.cache.lastSync) + ' · click to refresh') + (s.bad.length ? ` · ${s.bad.length} connection${s.bad.length > 1 ? 's need' : ' needs'} attention` : '');
+  return `<header class="topbar">
+    <button class="brandbtn" data-act="go" data-arg="home" aria-label="Yash's Command Centre">${MARK(34)}<span class="wm"><b>YASH</b><small>Command Centre</small></span></button>
+    <nav class="sections" aria-label="Sections">${SECTIONS.map(([id, l]) => `<button class="${UI.view === id ? 'on' : ''}" data-act="go" data-arg="${id}"${UI.view === id ? ' aria-current="page"' : ''}>${l}</button>`).join('')}</nav>
+    <div class="tbr">${u.state === 'ready' ? `<button class="updpill" data-act="installUpdate">Update ${esc(u.version)} · Restart</button>` : ''}<div id="sp">${spotifyChip()}</div>
+      <button class="iconbtn2" data-act="syncNow" title="${esc(tip)}" aria-label="${esc(tip)}"><span class="dot ${D.syncing ? 'pulse' : ''}" style="background:${health};box-shadow:0 0 8px ${health};margin:0"></span></button>
+      <button class="iconbtn2" data-act="openPal" aria-label="Search and commands, Ctrl K" title="Search and commands · Ctrl K">${svgIcon('M11 4a7 7 0 1 0 0 14a7 7 0 1 0 0-14M20 20l-3.5-3.5', 17, 1.8)}</button>
+      <button class="orb sm ${UI.orb}" data-act="openAI" aria-label="Open YASH AI"><span class="r1"></span><span class="r2"></span><span class="core"></span></button></div>
   </header>`;
 }
 
-function headline() {
-  const v = UI.view;
-  if (v === 'command') {
-    const parts = [];
-    const ch = dayChange();
-    if (ch !== null && Math.abs(ch) >= 1) parts.push(`${ch >= 0 ? 'Up' : 'Down'} ${gbp(Math.abs(ch))} since yesterday.`);
-    const nx = upcoming()[0];
-    if (nx) parts.push(`Next: ${esc(nx.title)} at ${hm(nx.start)}${nx.start >= dayStart(1) ? (nx.start < dayStart(2) ? ' tomorrow' : ' on ' + new Date(nx.start).toLocaleDateString('en-GB', { weekday: 'long' })) : ''}.`);
-    const unread = (D.cache.mail || []).length;
-    if (unread) parts.push(`${unread} unread email${unread > 1 ? 's' : ''} worth a look.`);
-    if (!parts.length) parts.push('Connect your accounts in Settings and this becomes your live morning view.');
-    return parts.join(' ') + ` <button class="linkbtn" data-act="openAI" style="font-size:15px">Today's briefing →</button>`;
-  }
-  return ({ wealth: 'Every account in one place — balances, holdings and tax wrappers.', markets: 'Live prices, charts and your holdings.', diary: 'iCloud, Google, Outlook and calendar links on one timeline.', mail: 'Unread mail from the last three days, without promotions or social.', dharma: 'A new verse every day. Read slowly.', settings: 'Connections, accounts, the daily briefing and app behaviour.' })[v] || AREAS[v] || '';
+function pageHead(title, sub, right = '') {
+  const d = new Date();
+  return `<div class="phead"><div class="col" style="min-width:0"><span class="lbl" id="clock">${d.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })} · ${hm(Date.now())}</span><h1>${title}</h1>${sub ? `<p>${sub}</p>` : ''}</div>${right}</div>`;
 }
+function subTabs(cur, act, list) { return `<div class="tabs">${list.map(([k, l]) => `<button class="${cur === k ? 'on' : ''}" data-act="${act}" data-arg="${k}">${l}</button>`).join('')}</div>`; }
 
-function statusHtml() {
-  const s = statusSummary();
-  const q = quotesList();
-  const tick = q.length ? q.concat(q).map((x) => `<span>${esc(x.symbol)} <span style="color:var(--text)">${fmtPrice(x.price)}</span> <span class="${x.changePct >= 0 ? 'pos' : 'neg'}">${pct(x.changePct)}</span></span>`).join('') : '<span>Add a Twelve Data key in Settings for live prices</span>';
-  const health = !s.total ? ['#8996A8', 'No connections yet'] : s.bad.length ? ['#FB7185', `${s.bad.length} connection${s.bad.length > 1 ? 's need' : ' needs'} attention`] : ['#6EE7B7', `All ${s.total} connections healthy`];
-  const lse = lseOpen();
-  const u = D.update || {};
-  const upd = u.state === 'ready' ? `<button class="plain updbtn" data-act="installUpdate">Update ${esc(u.version)} ready · Restart</button>` : u.state === 'downloading' ? `<span style="color:var(--ice)">Downloading update ${esc(u.version)} · ${u.progress || 0}%</span>` : '';
-  return `<footer class="status">${upd}
-    <button class="plain" data-act="go" data-arg="settings"><span class="dot" style="background:${health[0]};box-shadow:0 0 6px ${health[0]}"></span>${health[1]}</button>
-    <button class="plain" data-act="syncNow">${D.syncing ? 'Syncing…' : 'Synced ' + ago(D.cache.lastSync) + ' ↻'}</button>
-    <span style="color:${lse ? '#6EE7B7' : '#8996A8'}">LSE ${lse ? 'open' : 'closed'}</span>
-    <span>Local data · ${D.encrypted ? 'keys encrypted' : 'keys not encrypted'}</span>
-    <div class="tickwrap"><div class="tick">${tick}</div></div>
-  </footer>`;
+function headline() {
+  const parts = [];
+  const ch = dayChange();
+  if (ch !== null && Math.abs(ch) >= 1) parts.push(`${ch >= 0 ? 'Up' : 'Down'} ${gbp(Math.abs(ch))} since yesterday.`);
+  const pf = D.cache.perf && D.cache.perf.groups && D.cache.perf.groups.all && D.cache.perf.groups.all.d1;
+  const sp = D.cache.perf && D.cache.perf.spx && D.cache.perf.spx.d1;
+  if (pf && sp != null) parts.push(`Investments ${pct(pf.pct)} today vs S&P ${pct(sp)}.`);
+  const nx = upcoming()[0];
+  if (nx) parts.push(`Next: ${esc(nx.title)} at ${hm(nx.start)}${nx.start >= dayStart(1) ? (nx.start < dayStart(2) ? ' tomorrow' : ' on ' + new Date(nx.start).toLocaleDateString('en-GB', { weekday: 'long' })) : ''}.`);
+  if (!parts.length) parts.push('Connect your accounts in Settings and this becomes your live morning view.');
+  return parts.join(' ');
 }
 function lseOpen() { const d = new Date(); const m = d.getHours() * 60 + d.getMinutes(); return d.getDay() > 0 && d.getDay() < 6 && m >= 480 && m < 990; }
 function fmtPrice(p) { return p >= 1000 ? p.toLocaleString('en-GB', { maximumFractionDigits: 0 }) : p >= 10 ? p.toFixed(2) : p.toFixed(4); }
 
-// ---------------------------------------------------------------- side panel
-function sideHtml() {
-  const today = withClashes(dayEvents(0)).filter((e) => !e.allDay);
-  const now = Date.now();
-  const tasks = (D.local.tasks || []).filter((t) => !t.done || t.doneDay === dayKey()).sort((a, b) => (b.key ? 1 : 0) - (a.key ? 1 : 0)).slice(0, 6);
-  const log = (D.local.habitLog || {})[dayKey()] || {};
-  const habits = D.local.habits || [];
-  const done = habits.filter((h) => log[h]).length;
-  return `
-  <div id="sp">${spotifyHtml()}</div>
-  <section class="col g12">
-    <div class="row between"><span class="lbl">Today</span><button class="linkbtn" data-act="go" data-arg="diary" style="font-size:12px">Diary →</button></div>
-    ${today.length ? `<div class="tl">${today.map((e) => `<button class="tle ${e.important ? 'imp' : ''} ${e.end < now ? 'past' : ''}" data-act="openEvent" data-arg="${esc(e.id)}">
-      <i style="background:${e.important ? '#D4B47B' : srcOf(e.src)[1]};${e.important ? 'box-shadow:0 0 10px rgba(212,180,123,.8)' : ''}"></i>
-      <span class="row g8"><span class="mono" style="font-size:11px;color:var(--muted)">${hm(e.start)}</span>${e.important ? '<span class="chip gold">Priority</span>' : ''}${e.clash ? '<span class="chip neg">Clash</span>' : ''}</span>
-      <span style="font-size:13px;${e.important ? 'font-weight:600' : 'color:var(--soft)'}">${esc(e.title)}</span></button>`).join('')}</div>` : `<div class="empty">${D.cache.events && D.cache.events.length ? 'Nothing else today.' : 'Connect a calendar in Settings to see your day here.'}</div>`}
-  </section>
-  <section class="col g4">
-    <div class="row between"><span class="lbl">Priorities</span><span class="lbl">${(D.local.tasks || []).filter((t) => t.done && t.doneDay === dayKey()).length}/${tasks.length}</span></div>
-    ${tasks.map((t) => `<button class="item" data-act="toggleTask" data-arg="${t.id}" style="justify-content:flex-start"><span style="width:18px;height:18px;border-radius:50%;border:1.5px solid ${t.done ? '#6EE7B7' : '#3A4658'};background:${t.done ? '#6EE7B7' : 'transparent'};display:grid;place-items:center;flex:0 0 auto;color:#050609;font-size:11px;font-weight:700">${t.done ? '✓' : ''}</span><span class="t" style="font-size:13px;${t.done ? 'color:var(--muted);text-decoration:line-through' : ''}">${esc(t.t)}</span>${t.key && !t.done ? '<span class="chip gold" style="margin-left:auto">Key</span>' : ''}</button>`).join('')}
-    <input type="text" id="quickTask" placeholder="Add a priority and press Enter" style="margin-top:6px;min-height:38px;font-size:13px">
-  </section>
-  <section class="col g8">
-    <div class="row between"><span class="lbl">Unread mail</span>${(D.cache.mail || []).length ? `<button class="linkbtn" data-act="go" data-arg="mail" style="font-size:12px">All →</button>` : ''}</div>
-    ${(D.cache.mail || []).slice(0, 3).map((m) => `<button class="plain" data-act="openMail" data-arg="${esc(m.id)}" style="text-align:left;padding:12px 14px;border-radius:16px;background:rgba(255,255,255,.03);display:flex;flex-direction:column;gap:3px;${m.important ? 'box-shadow:inset 0 0 0 1px rgba(212,180,123,.3)' : ''}"><span class="row between" style="font-size:12px"><span style="font-weight:500">${esc(m.from)}</span><span class="mono muted" style="font-size:11px">${hm(m.at)}</span></span><span style="font-size:12px;color:var(--soft)">${esc(m.subject)}</span></button>`).join('') || `<div class="empty">${D.secrets.googleRefresh ? 'Inbox zero for the last three days.' : 'Connect Google to see Gmail here.'}</div>`}
-  </section>
-  <section class="col g8">
-    <div class="row between"><span class="lbl">Habits</span><span class="lbl">${done}/${habits.length}</span></div>
-    <div class="row wrap g8">${habits.map((h) => `<button data-act="toggleHabit" data-arg="${esc(h)}" style="min-height:34px;padding:6px 12px;border-radius:999px;font-size:12px;border:1px solid ${log[h] ? 'rgba(110,231,183,.45)' : '#242D3A'};background:${log[h] ? 'rgba(110,231,183,.08)' : 'transparent'};color:${log[h] ? '#6EE7B7' : 'var(--soft)'}">${log[h] ? '✓ ' : ''}${esc(h)}</button>`).join('')}</div>
-  </section>
-  ${insight() ? `<section style="padding:18px;border-radius:20px;background:linear-gradient(140deg,rgba(167,139,250,.1),rgba(128,228,255,.04))" class="col g8"><span class="lbl" style="color:var(--violet)">Insight</span><span style="font-size:13px;line-height:1.6;color:#D5DCE6">${insight()}</span></section>` : ''}`;
+function spotifyChip() {
+  if (!D.secrets.spotifyRefresh) return '';
+  const s = UI.sp || {};
+  const play = s.playing;
+  return `<div class="spchip" title="${esc(s.title ? s.title + ' — ' + (s.artist || '') : s.error || 'Spotify')}">${s.art ? `<img src="${esc(s.art)}" alt="">` : `<span class="art">${svgIcon('M9 18V5l12-2v13M9 18a3 3 0 1 1-6 0a3 3 0 0 1 6 0M21 16a3 3 0 1 1-6 0a3 3 0 0 1 6 0', 13)}</span>`}
+    <span class="sptxt"><b>${esc(s.title || (s.error ? 'Spotify' : 'Nothing playing'))}</b><small>${esc(s.artist || (s.error ? s.error : 'Open Spotify on any device'))}</small></span>
+    <button class="spb" data-act="sp" data-arg="previous" aria-label="Previous track">${svgIcon('M19 20L9 12l10-8zM5 19V5', 12, 2)}</button><button class="spb main" data-act="sp" data-arg="${play ? 'pause' : 'play'}" aria-label="${play ? 'Pause' : 'Play'}">${svgIcon(play ? 'M6 4h4v16H6zM14 4h4v16h-4z' : 'M6 4l14 8-14 8z', 12, 2)}</button><button class="spb" data-act="sp" data-arg="next" aria-label="Next track">${svgIcon('M5 4l10 8-10 8zM19 5v14', 12, 2)}</button></div>`;
+}
+
+function viewHtml() {
+  if (UI.view === 'home') return homeView();
+  if (UI.view === 'money') return moneyView();
+  if (UI.view === 'work') return workView();
+  if (UI.view === 'dharma') return dharmaView();
+  if (UI.view === 'settings') return settingsView();
+  return homeView();
+}
+
+// ---------------------------------------------------------------- motivation: day score, streaks, focus
+function streak(h) {
+  const log = D.local.habitLog || {};
+  let n = 0; let off = log[dayKey()] && log[dayKey()][h] ? 0 : -1;
+  for (;;) { const k = dayKey(new Date(dayStart(off))); if (log[k] && log[k][h]) { n++; off--; } else break; if (n > 999) break; }
+  return n;
+}
+function focusToday() { return Number((D.local.focusLog || {})[dayKey()] || 0); }
+function dayScore() {
+  const tasks = D.local.tasks || [];
+  const key = tasks.filter((t) => t.key && (!t.done || t.doneDay === dayKey()));
+  const done = key.filter((t) => t.done).length;
+  const habits = D.local.habits || []; const log = (D.local.habitLog || {})[dayKey()] || {};
+  const hd = habits.filter((h) => log[h]).length;
+  const t = key.length ? done / key.length : 0, hb = habits.length ? hd / habits.length : 0, f = Math.min(focusToday(), 4) / 4;
+  return Math.round(t * 40 + hb * 40 + f * 20);
+}
+function ring(pctVal, size, stroke, color, inner) {
+  const r = (size - stroke) / 2, c = 2 * Math.PI * r, off = c * (1 - Math.max(0, Math.min(1, pctVal)));
+  return `<div class="ringwrap" style="width:${size}px;height:${size}px"><svg width="${size}" height="${size}" aria-hidden="true"><circle cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="rgba(255,255,255,.07)" stroke-width="${stroke}"/><circle cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="${color}" stroke-width="${stroke}" stroke-linecap="round" stroke-dasharray="${c.toFixed(1)}" stroke-dashoffset="${off.toFixed(1)}" transform="rotate(-90 ${size / 2} ${size / 2})" class="ringarc"/></svg><div class="ringin">${inner}</div></div>`;
+}
+const FOCUS_MIN = 25;
+function focusRemaining() { return UI.focusEnd ? Math.max(0, Math.round((UI.focusEnd - Date.now()) / 1000)) : (UI.focusLeft != null ? UI.focusLeft : FOCUS_MIN * 60); }
+const mmss = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+function focusCard() {
+  const rem = focusRemaining();
+  return `<section class="card col g12 focuscard" style="align-items:center;text-align:center"><span class="lbl" style="align-self:flex-start">Focus</span>
+    <div id="focusRing">${ring(rem / (FOCUS_MIN * 60), 150, 6, UI.focusEnd ? '#80E4FF' : 'rgba(128,228,255,.45)', `<span class="mono" id="focusTime" style="font-size:32px;font-weight:300">${mmss(rem)}</span><span class="muted" style="font-size:11px">${UI.focusEnd ? 'deep work' : 'ready'}</span>`)}</div>
+    <div class="row g8"><button class="btn ${UI.focusEnd ? '' : 'primary'}" data-act="focusToggle">${UI.focusEnd ? 'Pause' : rem < FOCUS_MIN * 60 ? 'Resume' : 'Start 25 min'}</button>${rem < FOCUS_MIN * 60 ? '<button class="btn" data-act="focusReset">Reset</button>' : ''}</div>
+    <span class="muted" style="font-size:12px">${focusToday()} session${focusToday() === 1 ? '' : 's'} today${D.secrets.spotifyRefresh ? ' · starts your Spotify' : ''}</span></section>`;
 }
 
 function insight() {
@@ -214,32 +177,6 @@ function insight() {
   if (cfd && t.nw > 0) return `Your CFD notional exposure (${gbp(cfd.notional)}) is ${(cfd.notional / t.nw * 100).toFixed(0)}% of your net worth. A 5% move against it costs about ${gbp(cfd.notional * 0.05)}.`;
   const nx = upcoming()[0];
   if (nx && nx.start - Date.now() > 2 * 3600000 && nx.start < dayStart(1)) return `You have ${Math.round((nx.start - Date.now()) / 3600000)} clear hours before ${esc(nx.title)} — good time for deep work.`;
-  return '';
-}
-
-function spotifyHtml() {
-  if (!D.secrets.spotifyRefresh) return `<button class="sp plain" data-act="go" data-arg="settings" style="width:100%;text-align:left"><span class="art" style="display:grid;place-items:center;color:#1ED760">${svgIcon('M9 18V5l12-2v13M9 18a3 3 0 1 1-6 0a3 3 0 0 1 6 0M21 16a3 3 0 1 1-6 0a3 3 0 0 1 6 0', 22)}</span><span class="col g4"><span style="font-size:13px">Connect Spotify</span><span class="muted" style="font-size:12px">Now playing and controls, right here</span></span></button>`;
-  const s = UI.sp;
-  const art = s && s.art ? `<img src="${esc(s.art)}" alt="">` : `<span class="art"></span>`;
-  const title = s && s.title ? esc(s.title) : (s && s.error ? esc(s.error) : 'Nothing playing');
-  const artist = s && s.artist ? esc(s.artist) + (s.device ? ' · ' + esc(s.device) : '') : 'Open Spotify on any device';
-  const play = s && s.playing;
-  return `<div class="sp">${art}<div class="col g4" style="flex:1;min-width:0"><span style="font-size:13px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${title}</span><span class="muted" style="font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${artist}</span>
-    <div class="row g8" style="margin-top:4px"><button class="spbtn" data-act="sp" data-arg="previous" aria-label="Previous">${svgIcon('M19 20L9 12l10-8zM5 19V5', 14, 2)}</button><button class="spbtn" data-act="sp" data-arg="${play ? 'pause' : 'play'}" aria-label="${play ? 'Pause' : 'Play'}" style="background:#1ED760;color:#04140A">${svgIcon(play ? 'M6 4h4v16H6zM14 4h4v16h-4z' : 'M6 4l14 8-14 8z', 14, 2)}</button><button class="spbtn" data-act="sp" data-arg="next" aria-label="Next">${svgIcon('M5 4l10 8-10 8zM19 5v14', 14, 2)}</button><button class="spbtn" data-act="spLists" aria-label="Playlists" style="margin-left:auto">${svgIcon('M3 6h13M3 12h13M3 18h8M18 15v6M15 18h6', 14, 2)}</button></div></div></div>
-    ${UI.spLists ? `<div class="col g4 fade" style="margin-top:8px;max-height:200px;overflow:auto">${UI.spLists.map((p, i) => `<button class="item" data-act="spPlay" data-arg="${i}" style="padding:6px 4px;font-size:12px"><span class="t muted">${esc(p.name)}</span><span class="muted">▶</span></button>`).join('') || '<span class="empty">No playlists found.</span>'}</div>` : ''}`;
-}
-
-// ---------------------------------------------------------------- views
-function viewHtml() {
-  const v = UI.view;
-  if (v === 'command') return commandView();
-  if (v === 'wealth') return wealthView();
-  if (v === 'markets') return marketsView();
-  if (v === 'diary') return diaryView();
-  if (v === 'dharma') return dharmaView();
-  if (v === 'mail') return mailView();
-  if (v === 'settings') return settingsView();
-  if (AREAS[v]) return areaView(v);
   return '';
 }
 
@@ -265,38 +202,6 @@ function heroChart(id) {
     <path d="${d}L1000 300L0 300Z" fill="url(#g_${id})"/><path class="draw" d="${d}" fill="none" stroke="#80E4FF" stroke-width="2" vector-effect="non-scaling-stroke" style="filter:drop-shadow(0 0 8px rgba(128,228,255,.5))"/></svg><div class="hov"></div></div>`;
 }
 
-function commandView() {
-  const t = totals();
-  const h = rangeSlice(netHistory());
-  const ret = h.length > 1 ? (h[h.length - 1].v / h[0].v - 1) * 100 : null;
-  const ch = dayChange();
-  const nx = upcoming();
-  const q = quotesList().slice(0, 4);
-  const acc = t.acc.slice().sort((a, b) => b.bal - a.bal).slice(0, 4);
-  return `<div class="col fade" style="gap:32px">
-  <section class="col g8">
-    <div class="row between wrap" style="align-items:flex-end;gap:24px">
-      <div class="col" style="gap:14px"><span class="lbl">Net worth · all accounts</span>
-        <div class="nw" data-count="${t.nw}">${gbp(t.nw)}</div>
-        <div class="row g12 wrap" style="font-size:13px;color:var(--muted)">${ch !== null ? `<span class="pill ${ch >= 0 ? 'pos' : 'neg'}">${ch >= 0 ? '▲' : '▼'} ${gbp(Math.abs(ch))}</span><span>since yesterday</span>` : ''}${ret !== null ? `<span class="pill ${ret >= 0 ? 'pos' : 'neg'}">${pct(ret)}</span><span>over this range</span>` : ''}<span>${t.acc.length} account${t.acc.length === 1 ? '' : 's'}</span></div>
-      </div>
-      <div class="seg">${['1M', '3M', '6M', '1Y', 'ALL'].map((k) => `<button class="${UI.range === k ? 'on' : ''}" data-act="range" data-arg="${k}">${k}</button>`).join('')}</div>
-    </div>
-    ${heroChart('hero')}
-  </section>
-  <div class="grid3">
-    <section class="card col g16"><span class="lbl">Next up${nx[0] ? ' · ' + (nx[0].start < dayStart(1) ? 'Today' : nx[0].start < dayStart(2) ? 'Tomorrow' : new Date(nx[0].start).toLocaleDateString('en-GB', { weekday: 'long' })) : ''}</span>
-      ${nx[0] ? `<button class="plain col g4" data-act="openEvent" data-arg="${esc(nx[0].id)}" style="text-align:left"><span class="mono" style="font-size:30px;letter-spacing:-.02em">${hm(nx[0].start)}</span><span style="font-size:17px;font-weight:500">${esc(nx[0].title)}</span><span class="row g8 muted" style="font-size:12px"><span class="dot" style="background:${srcOf(nx[0].src)[1]};margin:0"></span>${srcOf(nx[0].src)[0]}${nx[0].loc ? ' · ' + esc(nx[0].loc) : ''}</span></button>
-      <div class="col" style="border-top:1px solid var(--line);padding-top:10px">${nx.slice(1, 4).map((e) => `<button class="item" data-act="openEvent" data-arg="${esc(e.id)}"><span class="t" style="font-size:13px;color:var(--soft)">${esc(e.title)}</span><span class="mono muted" style="font-size:12px">${e.start >= dayStart(1) ? new Date(e.start).toLocaleDateString('en-GB', { weekday: 'short' }) + ' ' : ''}${hm(e.start)}</span></button>`).join('')}</div>` : `<div class="empty">No upcoming events. ${D.cache.events && D.cache.events.length ? '' : '<button class="linkbtn" data-act="go" data-arg="settings">Connect a calendar →</button>'}</div>`}
-    </section>
-    <section class="card col g12"><div class="row between"><span class="lbl">Markets</span><span class="lbl" style="color:${lseOpen() ? '#6EE7B7' : 'var(--muted)'}">LSE ${lseOpen() ? 'open' : 'closed'}</span></div>
-      ${q.length ? q.map((x) => `<button class="item" data-act="pickSym" data-arg="${esc(x.symbol)}"><span class="t" style="font-size:14px;flex:1">${esc(x.symbol)}</span><span class="mono" style="font-size:14px">${fmtPrice(x.price)}</span><span class="pill ${x.changePct >= 0 ? 'pos' : 'neg'}" style="width:74px">${pct(x.changePct)}</span></button>`).join('') + `<button class="linkbtn" data-act="go" data-arg="markets" style="align-self:flex-start">Open terminal →</button>` : `<div class="empty">Add a free Twelve Data key to see live prices. <button class="linkbtn" data-act="go" data-arg="settings">Set up →</button></div>`}
-    </section>
-    <section class="card col g12"><div class="row between"><span class="lbl">Accounts</span><span class="lbl">${t.acc.length} tracked</span></div>
-      ${acc.length ? acc.map((a) => `<button class="item" data-act="openAcct" data-arg="${esc(a.id)}"><span class="row g12">${logo(a)}<span class="col"><span style="font-size:14px">${esc(a.name)}</span><span class="muted" style="font-size:12px">${esc(a.type || '')}${a.live ? '' : ' · manual'}</span></span></span><span class="mono ${a.bal < 0 ? 'neg' : ''}" style="font-size:14px">${gbp(a.bal)}</span></button>`).join('') + `<button class="linkbtn" data-act="go" data-arg="wealth" style="align-self:flex-start">All accounts →</button>` : `<div class="empty">No balances yet. <button class="linkbtn" data-act="go" data-arg="settings">Connect or add accounts →</button></div>`}
-    </section>
-  </div></div>`;
-}
 const initials = (n) => String(n || '?').split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
 // Provider logos: each company's own site icon, loaded from their domain. Falls back to initials offline.
 function logo(a, size = 34) {
@@ -313,6 +218,161 @@ document.addEventListener('error', (e) => {
   const box = img.parentElement; const tint = img.dataset.tint || '#80E4FF';
   box.className = 'badge'; box.style.background = hexA(tint, 0.12); box.style.color = tint; box.textContent = img.dataset.ini;
 }, true);
+
+// ---------------------------------------------------------------- Command Centre
+function homeView() {
+  const t = totals();
+  const ch = dayChange();
+  const perf = D.cache.perf || {};
+  const pAll = perf.groups && perf.groups.all;
+  const nx = upcoming();
+  const q = quotesList().slice(0, 5);
+  const tasks = (D.local.tasks || []).filter((x) => x.key && (!x.done || x.doneDay === dayKey())).slice(0, 5);
+  const habits = D.local.habits || []; const log = (D.local.habitLog || {})[dayKey()] || {};
+  const mail = D.cache.mail || [];
+  const v = verse();
+  const score = dayScore();
+  const h3 = netHistory().slice(-92).map((x) => x.v);
+  let spark = '';
+  if (h3.length > 1) { const mn = Math.min(...h3), mx = Math.max(...h3); const d = linePath(h3, 300, 60, 4, mn, mx); spark = `<svg viewBox="0 0 300 60" preserveAspectRatio="none" style="width:100%;height:60px" aria-hidden="true"><path d="${d}L300 60L0 60Z" fill="rgba(128,228,255,.07)"/><path d="${d}" fill="none" stroke="#80E4FF" stroke-width="1.6" vector-effect="non-scaling-stroke"/></svg>`; }
+  const right = `<div class="row g16" style="align-items:center"><div class="col" style="align-items:flex-end"><span class="mono clockbig" id="bigclock">${hm(Date.now())}</span><span class="muted" style="font-size:12px">${lseOpen() ? 'London market open' : 'London market closed'}</span></div>${ring(score / 100, 92, 6, score >= 70 ? '#6EE7B7' : '#80E4FF', `<span class="mono" style="font-size:22px">${score}</span><span class="muted" style="font-size:10px;letter-spacing:.1em">DAY SCORE</span>`)}</div>`;
+  return `<div class="col fade" style="gap:28px">
+  ${pageHead(`${greeting()}, ${esc(D.settings.name || 'Yash')}.`, headline() + ` <button class="linkbtn" data-act="openAI" style="font-size:15px">Today's briefing →</button>`, right)}
+  <div class="bento">
+    <section class="card s5 col g12 click" data-act="go" data-arg="money"><div class="row between"><span class="lbl">Net worth</span><span class="lbl">${t.acc.length} accounts</span></div>
+      <div class="nwmid" data-count="${t.nw}">${gbp(t.nw)}</div>
+      <div class="row g8 wrap" style="font-size:12px">${ch !== null ? `<span class="pill ${ch >= 0 ? 'pos' : 'neg'}">${ch >= 0 ? '▲' : '▼'} ${gbp(Math.abs(ch))} today</span>` : ''}${pAll && pAll.d1 ? `<span class="pill ${pAll.d1.pct >= 0 ? 'pos' : 'neg'}">Investments ${pct(pAll.d1.pct)}</span>` : ''}${perf.spx && perf.spx.d1 != null ? `<span class="pill flat">S&amp;P 500 ${pct(perf.spx.d1)}</span>` : ''}</div>
+      ${spark}</section>
+    <section class="card s4 col g12"><span class="lbl">Up next${nx[0] ? ' · ' + (nx[0].start < dayStart(1) ? 'today' : nx[0].start < dayStart(2) ? 'tomorrow' : new Date(nx[0].start).toLocaleDateString('en-GB', { weekday: 'long' })) : ''}</span>
+      ${nx[0] ? `<button class="plain col g4" data-act="openEvent" data-arg="${esc(nx[0].id)}" style="text-align:left"><span class="mono" style="font-size:30px;font-weight:300">${hm(nx[0].start)}</span><span style="font-size:16px;font-weight:500">${esc(nx[0].title)}</span><span class="row g8 muted" style="font-size:12px"><span class="dot" style="background:${srcOf(nx[0].src)[1]};margin:0"></span>${srcOf(nx[0].src)[0]}${nx[0].loc ? ' · ' + esc(nx[0].loc) : ''}</span></button>
+      <div class="col" style="border-top:1px solid var(--line);padding-top:8px">${nx.slice(1, 4).map((e) => `<button class="item" data-act="openEvent" data-arg="${esc(e.id)}"><span class="t" style="font-size:13px;color:var(--soft)">${esc(e.title)}</span><span class="mono muted" style="font-size:12px">${e.start >= dayStart(1) ? new Date(e.start).toLocaleDateString('en-GB', { weekday: 'short' }) + ' ' : ''}${hm(e.start)}</span></button>`).join('')}</div>` : `<div class="empty">Nothing coming up. ${(D.cache.events || []).length ? '' : '<button class="linkbtn" data-act="settingsTab" data-arg="connections">Connect a calendar →</button>'}</div>`}</section>
+    <div class="s3">${focusCard()}</div>
+    <section class="card s4 col g4"><div class="row between" style="margin-bottom:6px"><span class="lbl">Priorities</span><span class="lbl">${tasks.filter((x) => x.done).length}/${tasks.length}</span></div>
+      ${tasks.map((x) => `<button class="item" data-act="toggleTask" data-arg="${x.id}" style="justify-content:flex-start"><span class="chk ${x.done ? 'on' : ''}">${x.done ? '✓' : ''}</span><span class="t" style="font-size:13px;${x.done ? 'color:var(--muted);text-decoration:line-through' : ''}">${esc(x.t)}</span></button>`).join('') || '<span class="empty">Nothing set. Add your top priorities for today.</span>'}
+      <input type="text" id="quickTask" placeholder="Add a priority and press Enter" style="margin-top:6px;min-height:38px;font-size:13px"></section>
+    <section class="card s4 col g8"><div class="row between"><span class="lbl">Markets</span><button class="linkbtn" data-act="mtab" data-arg="markets" style="font-size:12px">Open →</button></div>
+      ${q.length ? q.map((x) => `<button class="item" data-act="pickSym" data-arg="${esc(x.symbol)}" style="padding:7px 0"><span class="t" style="font-size:13px;flex:1">${esc(x.name || x.symbol)}</span><span class="mono" style="font-size:13px">${fmtPrice(x.price)}</span><span class="pill ${x.changePct >= 0 ? 'pos' : 'neg'}" style="width:72px">${pct(x.changePct)}</span></button>`).join('') : '<span class="empty">Prices arrive on the next sync.</span>'}</section>
+    <section class="card s4 col g12 versecard click" data-act="go" data-arg="dharma"><span class="lbl gold">Gītā ${esc(v.ref)}</span><p style="margin:0;font:500 20px/1.45 'Cormorant Garamond',serif;color:#F2EBDD">${esc(v.en)}</p><span class="muted" style="font-size:12px;font-style:italic">${esc(v.reflect)}</span></section>
+    <section class="card s6 col g12"><div class="row between"><span class="lbl">Habits</span><span class="lbl">${habits.filter((h) => log[h]).length}/${habits.length} today</span></div>
+      <div class="row wrap g8">${habits.map((h) => { const st = streak(h); return `<button class="habit ${log[h] ? 'on' : ''}" data-act="toggleHabit" data-arg="${esc(h)}">${log[h] ? '✓ ' : ''}${esc(h)}${st ? `<span class="mono streak">${st}d</span>` : ''}</button>`; }).join('')}</div></section>
+    <section class="card s6 col g8"><div class="row between"><span class="lbl">Inbox</span>${mail.length ? `<button class="linkbtn" data-act="wtab2" data-arg="inbox" style="font-size:12px">${mail.length} unread →</button>` : ''}</div>
+      ${mail.slice(0, 2).map((m) => `<button class="item" data-act="openMail" data-arg="${esc(m.id)}"><span class="col" style="min-width:0"><span style="font-size:13px;font-weight:500">${esc(m.from)}${m.important ? ' <span class="chip gold">Important</span>' : ''}</span><span class="muted t" style="font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(m.subject)}</span></span><span class="mono muted" style="font-size:11px">${hm(m.at)}</span></button>`).join('') || `<span class="empty">${D.secrets.googleRefresh ? 'Inbox zero for the last three days.' : 'Connect Google to see Gmail here.'}</span>`}</section>
+  </div>
+  ${insight() ? `<div class="insight"><span class="lbl" style="color:var(--ice)">Insight</span><span>${insight()}</span></div>` : ''}
+  </div>`;
+}
+
+// ---------------------------------------------------------------- Work
+function workView() {
+  const tabs = [['today', 'Today'], ['calendar', 'Calendar'], ['inbox', 'Inbox'], ['tasks', 'Tasks']];
+  let body = '';
+  if (UI.wtab2 === 'calendar') body = diaryView();
+  else if (UI.wtab2 === 'inbox') body = mailView();
+  else if (UI.wtab2 === 'tasks') body = tasksView();
+  else body = workToday();
+  return `<div class="col g16 fade">${pageHead('Work', 'Your day, your calendar, your inbox and everything you need to get done.')}${subTabs(UI.wtab2, 'wtab2', tabs)}${body}</div>`;
+}
+function workToday() {
+  const list = withClashes(dayEvents(0));
+  const now = Date.now();
+  const open = (D.local.tasks || []).filter((t) => !t.done).sort((a, b) => (b.key ? 1 : 0) - (a.key ? 1 : 0)).slice(0, 8);
+  return `<div class="bento">
+    <section class="card s5 col g12"><span class="lbl">Today's agenda</span>${list.length ? `<div class="tl">${list.map((e) => `<button class="tle ${e.important ? 'imp' : ''} ${e.end < now ? 'past' : ''}" data-act="openEvent" data-arg="${esc(e.id)}"><i style="background:${e.important ? '#D4B47B' : srcOf(e.src)[1]}"></i><span class="row g8"><span class="mono" style="font-size:11px;color:var(--muted)">${e.allDay ? 'All day' : hm(e.start) + '–' + hm(e.end)}</span>${e.important ? '<span class="chip gold">Priority</span>' : ''}${e.clash ? '<span class="chip neg">Clash</span>' : ''}</span><span style="font-size:14px">${esc(e.title)}</span></button>`).join('')}</div>` : '<span class="empty">Nothing in the diary today.</span>'}</section>
+    <div class="s3">${focusCard()}</div>
+    <section class="card s4 col g4"><div class="row between" style="margin-bottom:6px"><span class="lbl">Open tasks</span><button class="linkbtn" data-act="wtab2" data-arg="tasks" style="font-size:12px">All →</button></div>
+      ${open.map((t) => `<button class="item" data-act="toggleTask" data-arg="${t.id}" style="justify-content:flex-start"><span class="chk"></span><span class="t" style="font-size:13px">${esc(t.t)}</span>${t.area ? `<span class="chip muted" style="margin-left:auto">${esc(t.area)}</span>` : ''}${t.key ? '<span class="chip gold" style="margin-left:6px">Key</span>' : ''}</button>`).join('') || '<span class="empty">All clear.</span>'}</section>
+  </div>`;
+}
+const AREA_LIST = [['all', 'All'], ['university', 'University'], ['career', 'Career'], ['projects', 'Projects'], ['health', 'Health'], ['goals', 'Goals']];
+function tasksView() {
+  const area = UI.area || 'all';
+  const all = (D.local.tasks || []).filter((t) => area === 'all' || t.area === area).sort((a, b) => (a.done ? 1 : 0) - (b.done ? 1 : 0) || (b.key ? 1 : 0) - (a.key ? 1 : 0));
+  return `<section class="card col g12"><div class="row g8 wrap">${AREA_LIST.map(([k, l]) => `<button class="tabchip ${area === k ? 'on' : ''}" data-act="area" data-arg="${k}" style="padding:0 14px">${l} <span class="mono muted">${(D.local.tasks || []).filter((t) => !t.done && (k === 'all' || t.area === k)).length}</span></button>`).join('')}</div>
+    ${all.map((t) => `<div class="row g12" style="padding:6px 0;border-top:1px solid #141A23"><button class="plain chk ${t.done ? 'on' : ''}" data-act="toggleTask" data-arg="${t.id}" aria-label="Done">${t.done ? '✓' : ''}</button><span style="flex:1;font-size:14px;${t.done ? 'color:var(--muted);text-decoration:line-through' : ''}">${esc(t.t)}</span>${t.area ? `<span class="chip muted">${esc(t.area)}</span>` : ''}<button class="btn ${t.key ? 'on' : ''}" data-act="keyTask" data-arg="${t.id}" style="min-height:30px;font-size:11px;padding:0 10px">Priority</button><button class="btn danger" data-act="delTask" data-arg="${t.id}" style="min-height:30px;font-size:11px;padding:0 10px">Delete</button></div>`).join('') || '<span class="empty">Nothing here yet.</span>'}
+    <div class="row g8"><input type="text" id="areaTask" data-area="${area === 'all' ? '' : area}" placeholder="Add a task${area === 'all' ? '' : ' to ' + area} and press Enter"></div>
+    <span class="help">Tasks marked Priority show on the Command Centre and in your daily briefing.</span></section>`;
+}
+
+// ---------------------------------------------------------------- Investments (real performance vs S&P 500)
+function holdingLogo(p, size = 32) {
+  const ini = esc(initials(p.name || p.ticker));
+  const fb = `<span class="badge" style="width:${size}px;height:${size}px;background:rgba(128,228,255,.1);color:#80E4FF;font-size:${Math.max(9, Math.round(size / 3.2))}px">${ini}</span>`;
+  const id = /^[A-Z]{2}[A-Z0-9]{9}[0-9]$/.test(p.isin || '') ? `isin/${p.isin}` : (p.ysym && /^[A-Z.-]{1,10}$/.test(p.ysym) ? `symbol/${p.ysym.replace(/\..*$/, '')}` : '');
+  if (!id) return fb;
+  return `<span class="logo" style="width:${size}px;height:${size}px;border-radius:${Math.round(size * 0.28)}px"><img data-logo="1" data-ini="${ini}" data-tint="#80E4FF" src="https://assets.parqet.com/logos/${id}" alt="${esc(p.name || p.ticker)} logo"></span>`;
+}
+const PARQET = `<span class="help" style="font-size:12px">Company logos by <a href="https://parqet.com" data-ext="1">Parqet</a></span>`;
+const PKEYS = [['d1', 'Today'], ['w1', '1 week'], ['m1', '1 month'], ['ytd', 'Year to date'], ['y1', '1 year'], ['all', 'All time']];
+function perfTable(group, accts) {
+  const perf = D.cache.perf || {};
+  const g = (perf.groups || {})[group] || {};
+  const ret = t212Return(accts);
+  const cell = (v, money) => v == null ? '<span class="muted">—</span>' : `<span class="${v >= 0 ? 'pos' : 'neg'}">${money ? (v >= 0 ? '+' : '−') + gbp(Math.abs(v)).replace('−', '') : pct(v)}</span>`;
+  const rows = PKEYS.map(([k, l]) => {
+    const me = k === 'all' ? ret : g[k];
+    const sp = (perf.spx || {})[k];
+    const diff = me && sp != null ? me.pct - sp : null;
+    return `<tr><th scope="row">${l}</th><td class="mono r">${cell(me ? me.abs : null, true)}</td><td class="mono r">${cell(me ? me.pct : null)}</td><td class="mono r">${sp == null ? '<span class="muted">—</span>' : pct(sp)}</td><td class="mono r">${diff == null ? '<span class="muted">—</span>' : `<span class="pill ${diff >= 0 ? 'pos' : 'neg'}">${diff >= 0 ? '+' : '−'}${Math.abs(diff).toFixed(1)} pts</span>`}</td></tr>`;
+  }).join('');
+  const since = perf.spxSince ? new Date(perf.spxSince).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '';
+  return `<table class="t perft"><thead><tr><th scope="col" style="width:22%">Period</th><th scope="col" class="r" style="width:20%">Your change</th><th scope="col" class="r" style="width:18%">Your return</th><th scope="col" class="r" style="width:18%">S&amp;P 500</th><th scope="col" class="r" style="width:22%">vs S&amp;P 500</th></tr></thead><tbody>${rows}</tbody></table>
+    <span class="help">Today to 1 year: your current holdings valued on each date using market prices (in £, after currency moves), so deposits and withdrawals don't distort it. All time: your Trading 212 investment return on money invested${since ? `; S&amp;P 500 since ${since}` : ''}${!D.settings.investingSince ? ' — set the date you started investing in Settings → Accounts for a fair comparison' : ''}.</span>`;
+}
+function perfChart(group) {
+  const perf = D.cache.perf || {};
+  const s = perf.series || [];
+  if (group !== 'all' || s.length < 10) return '';
+  const range = { '1M': 31, '3M': 92, '6M': 183, '1Y': 366 }[UI.prange || '1Y'];
+  const cut = Date.now() - range * 86400000;
+  const d = s.filter((x) => x[0] >= cut);
+  if (d.length < 3) return '';
+  const a = d.map((x) => x[1]), b = d.map((x) => x[2]);
+  const ra = a.map((v) => v / a[0] * 100), rb = b.map((v) => v / b[0] * 100);
+  const mn = Math.min(...ra, ...rb), mx = Math.max(...ra, ...rb), pad = (mx - mn) * 0.08 || 1;
+  const pa = linePath(ra, 1000, 260, 10, mn - pad, mx + pad), pb = linePath(rb, 1000, 260, 10, mn - pad, mx + pad);
+  const ea = ra[ra.length - 1] - 100, eb = rb[rb.length - 1] - 100;
+  return `<section class="card col g12"><div class="row between wrap g8"><div class="col g4"><span class="lbl">Your holdings vs S&amp;P 500</span><span class="row g12" style="font-size:13px"><span><span class="key" style="background:#80E4FF"></span>Your holdings <b class="mono ${ea >= 0 ? 'pos' : 'neg'}">${pct(ea)}</b></span><span><span class="key dashed"></span>S&amp;P 500 <b class="mono">${pct(eb)}</b></span></span></div><div class="seg">${['1M', '3M', '6M', '1Y'].map((k) => `<button class="${(UI.prange || '1Y') === k ? 'on' : ''}" data-act="prange" data-arg="${k}">${k}</button>`).join('')}</div></div>
+    <div style="position:relative;height:260px"><svg viewBox="0 0 1000 260" preserveAspectRatio="none" style="position:absolute;inset:0;width:100%;height:100%" role="img" aria-label="Your holdings compared with the S&amp;P 500"><path d="${pb}" fill="none" stroke="#8996A8" stroke-width="1.5" stroke-dasharray="5 5" vector-effect="non-scaling-stroke"/><path class="draw" d="${pa}" fill="none" stroke="#80E4FF" stroke-width="2.2" vector-effect="non-scaling-stroke" style="filter:drop-shadow(0 0 6px rgba(128,228,255,.45))"/></svg></div>
+    <span class="help">Both lines start at 100 on the first day shown. "Your holdings" is what today's portfolio would have done over this period.</span></section>`;
+}
+function investmentsHtml() {
+  const t = totals();
+  const t212 = t.acc.filter((a) => a.t212);
+  const sel = UI.hacct && t212.some((a) => a.id === UI.hacct) ? UI.hacct : 'all';
+  const all = D.cache.positions || [];
+  const pos = (sel === 'all' ? all : all.filter((p) => p.acct === sel)).slice().sort((a, b) => b.value - a.value);
+  const tot = pos.reduce((s, p) => s + p.value, 0);
+  const hp = (D.cache.perf || {}).holdings || {};
+  const cov = (D.cache.perf || {}).coverage;
+  const pc = (h, k) => h && h[k] ? `<span class="${h[k].pct >= 0 ? 'pos' : 'neg'}">${pct(h[k].pct)}</span>` : '<span class="muted">—</span>';
+  if (!t212.length) return `<section class="card col g12"><span class="lbl">Investments</span><p class="empty" style="margin:0">Connect your Trading 212 accounts in Settings → Connections. Each account (your Stocks ISA and every Invest account) uses its own API key.</p><button class="btn primary" data-act="settingsTab" data-arg="connections" style="align-self:flex-start">Open Settings</button></section>`;
+  return `${t212.length > 1 ? `<div class="row g8 wrap"><button class="tabchip ${sel === 'all' ? 'on' : ''}" data-act="hacct" data-arg="all" style="padding:0 14px">All Trading 212 <span class="mono muted">${gbp(t212.reduce((s, a) => s + a.bal, 0))}</span></button>${t212.map((a) => `<button class="tabchip ${sel === a.id ? 'on' : ''}" data-act="hacct" data-arg="${esc(a.id)}">${logo(a, 20)}${esc(a.type)} <span class="mono muted">${gbp(a.bal)}</span></button>`).join('')}</div>` : ''}
+    <section class="card col g12"><span class="lbl">Performance vs S&amp;P 500${sel === 'all' ? '' : ' · ' + esc((t212.find((a) => a.id === sel) || {}).type || '')}</span>${D.cache.perf ? perfTable(sel === 'all' ? 'all' : sel, sel === 'all' ? t212 : t212.filter((a) => a.id === sel)) : '<span class="empty">Performance appears after the first price sync (a minute or two after connecting).</span>'}</section>
+    ${sel === 'all' ? perfChart('all') : ''}
+    <section class="card col g8" style="overflow-x:auto"><div class="row between"><span class="lbl">Holdings · ${pos.length}</span>${PARQET}</div>
+      ${pos.length ? `<table class="t" style="min-width:900px"><thead><tr><th scope="col" style="width:30%">Holding</th>${sel === 'all' && t212.length > 1 ? '<th scope="col" style="width:14%">Account</th>' : ''}<th scope="col" class="r">Value</th><th scope="col" class="r">Weight</th><th scope="col" class="r">Today</th><th scope="col" class="r">1 month</th><th scope="col" class="r">1 year</th><th scope="col" class="r">Total return</th></tr></thead><tbody>
+      ${pos.map((p) => { const h = hp[p.acct + '|' + p.ticker]; return `<tr><td><div class="row g12">${holdingLogo(p)}<div class="col"><span>${esc(p.name)}</span><span class="mono muted" style="font-size:11px">${esc(p.ysym || p.ticker)} · ${p.qty.toLocaleString('en-GB', { maximumFractionDigits: 4 })} shares</span></div></div></td>${sel === 'all' && t212.length > 1 ? `<td class="muted" style="font-size:13px">${esc(p.acctLabel || '')}</td>` : ''}<td class="mono r">${gbp(p.value, 2)}</td><td class="mono r">${tot ? (p.value / tot * 100).toFixed(1) + '%' : '—'}</td><td class="mono r">${pc(h, 'd1')}</td><td class="mono r">${pc(h, 'm1')}</td><td class="mono r">${pc(h, 'y1')}</td><td class="mono r ${p.pl >= 0 ? 'pos' : 'neg'}">${p.pl >= 0 ? '+' : ''}${gbp(p.pl, 2)}${p.cost ? ' · ' + pct(p.pl / p.cost * 100) : ''}</td></tr>`; }).join('')}
+      </tbody></table>` : '<span class="empty">No open positions in this account.</span>'}
+      ${cov && cov.missing && cov.missing.length ? `<span class="help">No price history for: ${esc(cov.missing.join(', '))} — these are left out of the period figures.</span>` : ''}</section>`;
+}
+function marketsHtml() {
+  const q = quotesList();
+  if (!UI.sym) UI.sym = (D.settings.watchlist || [])[0];
+  const news = D.cache.news || [];
+  const names = (D.cache.positions || []).map((p) => (p.name || '').split(/\s+/)[0]).filter((w) => w && w.length > 3);
+  const mine = (n) => names.some((w) => new RegExp(`\\b${w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(n.title));
+  const sel = (D.cache.quotes || {})[UI.sym];
+  return `<div class="col g16">
+    <div style="display:grid;grid-template-columns:minmax(0,1fr) 330px;gap:16px">
+      <section class="card col g12" style="min-height:460px"><div class="row between wrap g8"><div class="row g12" style="align-items:baseline"><span style="font:500 22px var(--head)">${esc((sel && sel.name) || UI.sym || '')}</span>${sel ? `<span class="mono" style="font-size:22px">${fmtPrice(sel.price)}</span><span class="pill ${sel.changePct >= 0 ? 'pos' : 'neg'}">${pct(sel.changePct)}</span>` : ''}</div><div class="seg">${['sma', 'ema', 'bb'].map((k) => `<button class="${UI.ind[k] ? 'on' : ''}" data-act="ind" data-arg="${k}">${{ sma: 'SMA 20', ema: 'EMA 50', bb: 'Bollinger' }[k]}</button>`).join('')}</div></div>${candleSvg()}</section>
+      <section class="card col g4" style="padding:18px"><span class="lbl" style="padding:4px 4px 8px">Watchlist</span>
+        ${q.map((x) => `<button class="item" data-act="pickSym" data-arg="${esc(x.symbol)}" style="padding:10px 8px;${x.symbol === UI.sym ? 'background:rgba(255,255,255,.05)' : ''}"><span class="col"><span class="t" style="font-size:13px">${esc(x.name || x.symbol)}</span><span class="mono muted" style="font-size:11px">${esc(x.symbol)}</span></span><span class="col" style="align-items:flex-end"><span class="mono" style="font-size:13px">${fmtPrice(x.price)}</span><span class="mono ${x.changePct >= 0 ? 'pos' : 'neg'}" style="font-size:11px">${pct(x.changePct)}</span></span></button>`).join('') || '<div class="empty">Prices arrive on the next sync.</div>'}
+        <button class="linkbtn" data-act="settingsTab" data-arg="connections" style="font-size:12px;align-self:flex-start;margin-top:6px">Edit watchlist →</button></section>
+    </div>
+    <section class="card col g8"><div class="row between"><span class="lbl">Headlines · FT, BBC and your feeds</span><span class="lbl">${news.length}</span></div>
+      ${news.slice(0, 14).map((n) => `<a class="newsrow" href="${esc(n.link)}" data-ext="1"><span class="chip muted" style="width:110px;flex:0 0 auto">${esc(n.source)}</span><span style="flex:1">${esc(n.title)}${mine(n) ? ' <span class="chip" style="color:var(--ice)">Your holdings</span>' : ''}</span><span class="mono muted" style="font-size:11px">${n.at ? ago(n.at) : ''}</span></a>`).join('') || '<span class="empty">Headlines arrive on the next sync. Choose feeds in Settings → Connections → News.</span>'}</section>
+    <div class="help">Prices from Yahoo Finance (may be delayed). Research only — nothing here is a recommendation to buy or sell.</div></div>`;
+}
 
 // ---------- Private wealth ----------
 function seriesFor(id) {
@@ -333,11 +393,13 @@ function changeOver(series, days) {
   return { abs: last.v - base.v, pct: base.v ? (last.v - base.v) / Math.abs(base.v) * 100 : 0, since: base.d };
 }
 const PERIODS = [['Today', 1], ['This week', 7], ['This month', 30], ['This year', 365], ['All time', Infinity]];
-function perfStrip(series, allTimeOverride) {
+function perfStrip(series, allTimeOverride, est) {
   const first = series[0];
+  const ekey = { 1: 'd1', 7: 'w1', 30: 'm1', 365: 'y1' };
   return `<div class="perf">${PERIODS.map(([label, days]) => {
     let c = changeOver(series, days);
     if (days === Infinity && allTimeOverride) c = allTimeOverride;
+    if (!c && est && est[ekey[days]]) c = { ...est[ekey[days]], note: 'Investments, from market prices' };
     const cls = !c ? 'flat' : c.abs >= 0 ? 'pos' : 'neg';
     return `<div class="perfcell"><span class="lbl">${label}</span>${c ? `<span class="mono ${cls}" style="font-size:20px">${c.abs >= 0 ? '+' : '−'}${gbp(Math.abs(c.abs)).replace('−', '')}</span><span class="pill ${cls}">${pct(c.pct)}</span>${c.note ? `<span class="muted" style="font-size:11px">${esc(c.note)}</span>` : ''}` : `<span class="mono muted" style="font-size:20px">—</span><span class="muted" style="font-size:11px">${first ? 'Builds up from ' + new Date(first.d).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : 'No data yet'}</span>`}</div>`;
   }).join('')}</div>`;
@@ -364,10 +426,10 @@ function acctRow(a) {
     <span class="mono ${a.bal < 0 ? 'neg' : ''}" style="font-size:15px;text-align:right">${gbp(a.bal, 2)}</span>${cell(1)}${cell(7)}${cell(30)}${cell(365)}<span class="muted" style="text-align:right">›</span></button>`;
 }
 
-function wealthView() {
+function moneyView() {
   const t = totals();
-  if (UI.acct) return accountDetail(UI.acct);
-  const tabs = [['overview', 'Overview'], ['accounts', 'Accounts'], ['holdings', 'Holdings'], ['tax', 'Tax wrappers']];
+  if (UI.acct) return `<div class="col g16 fade">${pageHead('Net Worth', '')}${accountDetail(UI.acct)}</div>`;
+  const tabs = [['overview', 'Overview'], ['accounts', 'Accounts'], ['investments', 'Investments'], ['markets', 'Markets'], ['allowances', 'Allowances']];
   let body = '';
   if (UI.wtab === 'overview') {
     const cats = Object.entries(t.byCat).sort((a, b) => b[1] - a[1]);
@@ -377,7 +439,7 @@ function wealthView() {
     body = `
     <section class="col g16"><div class="row between wrap" style="align-items:flex-end;gap:20px"><div class="col g12"><span class="lbl">Net worth · ${t.acc.length} accounts</span><div class="nw" style="font-size:84px">${gbp(t.nw)}</div></div>
       <div class="row g16 wrap"><div class="col g4"><span class="lbl">Assets</span><span class="mono" style="font-size:18px">${gbp(t.assets)}</span></div><div class="col g4"><span class="lbl">Owed</span><span class="mono neg" style="font-size:18px">${gbp(t.liab)}</span></div><div class="col g4"><span class="lbl">Dividends · 12m</span><span class="mono pos" style="font-size:18px">${gbp(D.cache.dividends12m || 0, 2)}</span></div></div></div>
-      ${perfStrip(netHistory())}
+      ${perfStrip(netHistory(), null, (D.cache.perf || {}).groups ? D.cache.perf.groups.all : null)}
       <span class="help">Changes in value include money you've added or withdrawn. ${ret ? `Trading 212 investment return to date: <span class="${ret.abs >= 0 ? 'pos' : 'neg'}">${ret.abs >= 0 ? '+' : '−'}${gbp(Math.abs(ret.abs)).replace('−', '')} (${pct(ret.pct)})</span>.` : ''}</span></section>
     <div class="grid2">
       <section class="card col g12" style="min-height:360px"><div class="row between wrap g8"><span class="lbl">Net worth history</span><div class="seg">${['1M', '3M', '6M', '1Y', 'ALL'].map((k) => `<button class="${UI.range === k ? 'on' : ''}" data-act="range" data-arg="${k}">${k}</button>`).join('')}</div></div>${heroChart('wchart')}</section>
@@ -389,16 +451,10 @@ function wealthView() {
     body = groups.length ? groups.map(([c, l]) => `<section class="card col" style="padding:18px 20px"><div class="row between" style="padding:0 6px 10px"><span class="row g8"><span style="width:8px;height:8px;border-radius:2px;background:${CAT_COLOR[c]}"></span><span class="lbl">${esc(c)}</span></span><span class="mono" style="font-size:14px">${gbp(l.reduce((s, a) => s + Number(a.bal || 0), 0))}</span></div>
       <div class="arow head"><span class="lbl">Account</span><span class="lbl" style="text-align:right">Balance</span><span class="lbl">1D</span><span class="lbl">1W</span><span class="lbl">1M</span><span class="lbl">1Y</span><span></span></div>${l.map(acctRow).join('')}</section>`).join('') + `<div class="help">Click an account for its full history and holdings. Manual balances are edited in <button class="linkbtn" data-act="settingsTab" data-arg="accounts" style="font-size:12px">Settings → Accounts</button>.</div>`
       : '<div class="empty">No accounts yet — connect Trading 212 or Starling, or enter balances in Settings → Accounts.</div>';
-  } else if (UI.wtab === 'holdings') {
-    const all = D.cache.positions || [];
-    const t212 = t.acc.filter((a) => a.t212);
-    const sel = UI.hacct && t212.some((a) => a.id === UI.hacct) ? UI.hacct : 'all';
-    const pos = sel === 'all' ? all : all.filter((p) => p.acct === sel);
-    const showAcct = sel === 'all' && t212.length > 1;
-    body = `${t212.length > 1 ? `<div class="row g8 wrap"><button class="tabchip ${sel === 'all' ? 'on' : ''}" data-act="hacct" data-arg="all">All Trading 212</button>${t212.map((a) => `<button class="tabchip ${sel === a.id ? 'on' : ''}" data-act="hacct" data-arg="${esc(a.id)}">${logo(a, 20)}${esc(a.type)} <span class="mono muted">${gbp(a.bal)}</span></button>`).join('')}</div>` : ''}
-      <section class="card col g12" style="overflow-x:auto">${pos.length ? `<table class="t" style="min-width:860px"><thead><tr><th scope="col">Instrument</th>${showAcct ? '<th scope="col">Account</th>' : ''}<th scope="col" class="r">Quantity</th><th scope="col" class="r">Avg price</th><th scope="col" class="r">Price</th><th scope="col" class="r">Value</th><th scope="col" class="r">Return</th></tr></thead><tbody>
-      ${pos.map((p) => `<tr><td><div class="col"><span>${esc(p.name)}</span><span class="mono muted" style="font-size:11px">${esc(p.ticker)}</span></div></td>${showAcct ? `<td class="muted">${esc(p.acctLabel || '')}</td>` : ''}<td class="mono r">${p.qty.toLocaleString('en-GB', { maximumFractionDigits: 4 })}</td><td class="mono r">${p.avg.toFixed(2)} ${esc(p.ccy)}</td><td class="mono r">${p.price.toFixed(2)} ${esc(p.ccy)}</td><td class="mono r">${gbp(p.value, 2)}</td><td class="mono r ${p.pl >= 0 ? 'pos' : 'neg'}">${p.pl >= 0 ? '+' : ''}${gbp(p.pl, 2)}${p.cost ? ' · ' + pct(p.pl / p.cost * 100) : ''}</td></tr>`).join('')}
-      </tbody></table>` : `<div class="empty">${t212.length ? 'No open positions in this account.' : 'Connect your Trading 212 accounts in Settings → Connections to see holdings. Each account (ISA and every Invest account) uses its own API key.'}</div>`}</section>`;
+  } else if (UI.wtab === 'investments') {
+    body = investmentsHtml();
+  } else if (UI.wtab === 'markets') {
+    body = marketsHtml();
   } else {
     const al = D.local.allowances || {};
     const w = [['ISA allowance', al.isaUsed || 0, 20000, 'Across all your ISAs this tax year (Trading 212 ISA, HL ISA, Nutmeg ISA and Lifetime ISA).', 'linear-gradient(90deg,#80E4FF,#A78BFA)'], ['Lifetime ISA', al.lisaUsed || 0, 4000, `Counts toward the £20,000. 25% government bonus on this so far: ${gbp((al.lisaUsed || 0) * 0.25)}.`, 'linear-gradient(90deg,#F07BAA,#A78BFA)'], ['Pension contributions', al.sippUsed || 0, 3600, 'Gross. £3,600 is the limit with no earnings; higher with earnings — check your own position.', 'linear-gradient(90deg,#6EE7B7,#80E4FF)']];
@@ -407,21 +463,22 @@ function wealthView() {
       ${isas.length ? `<section class="card col"><span class="lbl" style="padding-bottom:8px">Your ISAs · ${gbp(isas.reduce((s, a) => s + Number(a.bal || 0), 0))} total</span>${isas.map((a) => `<button class="item" data-act="openAcct" data-arg="${esc(a.id)}"><span class="row g12">${logo(a, 28)}<span class="t" style="font-size:13px">${esc(a.name)} <span class="muted">· ${esc(a.type)}</span></span></span><span class="mono">${gbp(a.bal)}</span></button>`).join('')}</section>` : ''}
       <div class="help">Update contributions in <button class="linkbtn" data-act="settingsTab" data-arg="accounts" style="font-size:12px">Settings → Accounts</button>. Limits are the published HMRC figures when YASH HQ was built — check gov.uk if rules change. Not financial advice.</div>`;
   }
-  return `<div class="col g16 fade"><div class="tabs">${tabs.map(([k, l]) => `<button class="${UI.wtab === k ? 'on' : ''}" data-act="wtab" data-arg="${k}">${l}</button>`).join('')}</div>${body}</div>`;
+  return `<div class="col g16 fade">${pageHead('Net Worth', 'Every account, every investment and how they compare with the S&amp;P 500.')}${subTabs(UI.wtab, 'wtab', tabs)}${body}</div>`;
 }
 
 function accountDetail(id) {
   const a = accounts().find((x) => x.id === id);
-  if (!a) { UI.acct = null; return wealthView(); }
+  if (!a) { UI.acct = null; return moneyView(); }
   const s = seriesFor(a.id);
   const pos = (D.cache.positions || []).filter((p) => p.acct === a.id);
   const ret = a.t212 && a.cost ? { abs: (a.pl || 0) + (a.realized || 0), pct: ((a.pl || 0) + (a.realized || 0)) / a.cost * 100, note: 'Investment return to date' } : null;
   const st = a.t212 ? (D.cache.status || {})['t212:' + a.t212] : null;
   return `<div class="col g16 fade">
-    <button class="linkbtn" data-act="closeAcct" style="align-self:flex-start">‹ Back to Private wealth</button>
+    <button class="linkbtn" data-act="closeAcct" style="align-self:flex-start">‹ Back to Net Worth</button>
     <section class="row between wrap g16" style="align-items:flex-end"><div class="row g16">${logo(a, 56)}<div class="col g4"><span style="font:500 26px var(--head)">${esc(a.name)}</span><span class="muted">${esc(a.type || '')} · ${a.live ? (st ? 'synced ' + ago(st.at) : 'live') : 'manual balance' + (a.updated ? ', updated ' + ago(a.updated) : '')}</span></div></div>
       <div class="mono ${a.bal < 0 ? 'neg' : ''}" style="font-size:52px;letter-spacing:-.03em">${gbp(a.bal, 2)}</div></section>
-    ${perfStrip(s, ret)}
+    ${perfStrip(s, ret, a.t212 && D.cache.perf && D.cache.perf.groups ? D.cache.perf.groups[a.id] : null)}
+    ${a.t212 && D.cache.perf ? `<section class="card col g12"><span class="lbl">Performance vs S&amp;P 500</span>${perfTable(a.id, [a])}</section>` : ''}
     <div class="grid2">
       <section class="card col g12"><span class="lbl">History</span>${miniChart(s)}</section>
       <section class="card col g12"><span class="lbl">Details</span>
@@ -431,27 +488,7 @@ function accountDetail(id) {
         ${a.holdings && a.holdings.length ? a.holdings.map((h) => `<div class="row between" style="font-size:13px"><span>${esc(h.name)}</span><span class="mono">${gbp(h.gbp)}</span></div>`).join('') : ''}
         ${a.note ? `<span class="help">${esc(a.note)}</span>` : ''}</section>
     </div>
-    ${pos.length ? `<section class="card col g12" style="overflow-x:auto"><span class="lbl">Holdings · ${pos.length}</span><table class="t" style="min-width:760px"><thead><tr><th scope="col">Instrument</th><th scope="col" class="r">Quantity</th><th scope="col" class="r">Value</th><th scope="col" class="r">Weight</th><th scope="col" class="r">Return</th></tr></thead><tbody>${pos.map((p) => `<tr><td><div class="col"><span>${esc(p.name)}</span><span class="mono muted" style="font-size:11px">${esc(p.ticker)}</span></div></td><td class="mono r">${p.qty.toLocaleString('en-GB', { maximumFractionDigits: 4 })}</td><td class="mono r">${gbp(p.value, 2)}</td><td class="mono r">${a.invested ? (p.value / a.invested * 100).toFixed(1) + '%' : '—'}</td><td class="mono r ${p.pl >= 0 ? 'pos' : 'neg'}">${p.pl >= 0 ? '+' : ''}${gbp(p.pl, 2)}${p.cost ? ' · ' + pct(p.pl / p.cost * 100) : ''}</td></tr>`).join('')}</tbody></table></section>` : ''}
-  </div>`;
-}
-
-function marketsView() {
-  const q = quotesList();
-  if (!D.secrets.twelveKey) return `<section class="card col g12 fade" style="max-width:640px"><span class="lbl">Live market data</span><p class="empty" style="margin:0">Market intelligence uses a free Twelve Data key (about 800 price requests a day). Add it in Settings and your watchlist, charts and indicators come alive.</p><button class="btn primary" data-act="go" data-arg="settings" style="align-self:flex-start">Open Settings</button></section>`;
-  if (!UI.sym) UI.sym = (D.settings.watchlist || [])[0];
-  const chart = candleSvg();
-  const pos = (D.cache.positions || []).slice(0, 8);
-  return `<div class="col g16 fade">
-    <div class="row g8 wrap"><div class="seg">${['sma', 'ema', 'bb'].map((k) => `<button class="${UI.ind[k] ? 'on' : ''}" data-act="ind" data-arg="${k}">${{ sma: 'SMA 20', ema: 'EMA 50', bb: 'Bollinger' }[k]}</button>`).join('')}</div><span class="muted" style="font-size:12px;margin-left:8px">Daily candles · 90 sessions · Twelve Data</span></div>
-    <div style="display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:16px">
-      <section class="card col g12" style="min-height:460px"><div class="row between wrap g8"><div class="row g12" style="align-items:baseline"><span style="font:500 22px var(--head)">${esc(UI.sym || '')}</span>${(D.cache.quotes || {})[UI.sym] ? `<span class="mono" style="font-size:22px">${fmtPrice(D.cache.quotes[UI.sym].price)}</span><span class="pill ${D.cache.quotes[UI.sym].changePct >= 0 ? 'pos' : 'neg'}">${pct(D.cache.quotes[UI.sym].changePct)}</span>` : ''}</div></div>${chart}</section>
-      <section class="card col g4" style="padding:18px"><span class="lbl" style="padding:4px 4px 8px">Watchlist</span>
-        ${q.map((x) => `<button class="item" data-act="pickSym" data-arg="${esc(x.symbol)}" style="padding:10px 8px;${x.symbol === UI.sym ? 'background:rgba(255,255,255,.05)' : ''}"><span class="col"><span class="mono t" style="font-size:13px">${esc(x.symbol)}</span><span class="muted" style="font-size:11px">${esc(x.name)}</span></span><span class="col" style="align-items:flex-end"><span class="mono" style="font-size:13px">${fmtPrice(x.price)}</span><span class="mono ${x.changePct >= 0 ? 'pos' : 'neg'}" style="font-size:11px">${pct(x.changePct)}</span></span></button>`).join('') || '<div class="empty">Prices arrive on the next sync.</div>'}
-        <button class="linkbtn" data-act="settingsTab" data-arg="connections" style="font-size:12px;align-self:flex-start;margin-top:6px">Edit watchlist →</button>
-      </section>
-    </div>
-    ${pos.length ? `<section class="card col g8"><span class="lbl">Your largest holdings</span><div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px">${pos.map((p) => `<div class="col g4" style="padding:12px;border-radius:14px;background:rgba(255,255,255,.02)"><span style="font-size:13px">${esc(p.name)}</span><span class="row between"><span class="mono">${gbp(p.value)}</span><span class="mono ${p.pl >= 0 ? 'pos' : 'neg'}" style="font-size:12px">${p.cost ? pct(p.pl / p.cost * 100) : ''}</span></span></div>`).join('')}</div></section>` : ''}
-    <div class="help">Research tool only — nothing here is a recommendation to buy or sell.</div>
+    ${pos.length ? `<section class="card col g12" style="overflow-x:auto"><div class="row between"><span class="lbl">Holdings · ${pos.length}</span>${PARQET}</div><table class="t" style="min-width:760px"><thead><tr><th scope="col">Instrument</th><th scope="col" class="r">Quantity</th><th scope="col" class="r">Value</th><th scope="col" class="r">Weight</th><th scope="col" class="r">Return</th></tr></thead><tbody>${pos.map((p) => `<tr><td><div class="row g12">${holdingLogo(p, 28)}<div class="col"><span>${esc(p.name)}</span><span class="mono muted" style="font-size:11px">${esc(p.ysym || p.ticker)}</span></div></div></td><td class="mono r">${p.qty.toLocaleString('en-GB', { maximumFractionDigits: 4 })}</td><td class="mono r">${gbp(p.value, 2)}</td><td class="mono r">${a.invested ? (p.value / a.invested * 100).toFixed(1) + '%' : '—'}</td><td class="mono r ${p.pl >= 0 ? 'pos' : 'neg'}">${p.pl >= 0 ? '+' : ''}${gbp(p.pl, 2)}${p.cost ? ' · ' + pct(p.pl / p.cost * 100) : ''}</td></tr>`).join('')}</tbody></table></section>` : ''}
   </div>`;
 }
 
@@ -504,8 +541,7 @@ function diaryView() {
   const toolbar = `<div class="row g8 wrap"><div class="seg">${['day', 'week', 'month'].map((k) => `<button class="${UI.dview === k ? 'on' : ''}" data-act="dview" data-arg="${k}">${k[0].toUpperCase() + k.slice(1)}</button>`).join('')}</div>
     <button class="btn iconbtn" data-act="dayNav" data-arg="-1" aria-label="Previous" style="min-height:40px;min-width:40px">‹</button><button class="btn" data-act="dayNav" data-arg="0">Today</button><button class="btn iconbtn" data-act="dayNav" data-arg="1" aria-label="Next" style="min-height:40px;min-width:40px">›</button>
     <span style="font:500 18px var(--head);margin-left:8px">${title}</span><span style="flex:1"></span>
-    ${Object.keys(SRC).filter((k) => k !== 'local').map((k) => `<span class="row muted" style="font-size:12px"><span class="dot" style="background:${SRC[k][1]}"></span>${SRC[k][0]}</span>`).join('')}
-    <button class="btn ${UI.focus ? 'on' : ''}" data-act="focus">Focus agenda</button></div>`;
+    ${Object.keys(SRC).filter((k) => k !== 'local').map((k) => `<span class="row muted" style="font-size:12px"><span class="dot" style="background:${SRC[k][1]}"></span>${SRC[k][0]}</span>`).join('')}</div>`;
   let body = '';
   if (UI.dview === 'day') {
     const list = withClashes(dayEvents(off));
@@ -533,7 +569,7 @@ function diaryView() {
     body = `<section class="card" style="padding:18px;display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px">${['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((w) => `<span class="lbl" style="padding:4px 8px">${w}</span>`).join('')}
       ${Array.from({ length: 42 }, (_, c) => { const cd = new Date(first.getFullYear(), first.getMonth(), 1 - startOff + c); const o = Math.round((cd.getTime() - dayStart()) / 86400000); const list = dayEvents(o); const isT = o === 0; return `<button data-act="openDay" data-arg="${o}" style="min-height:86px;border-radius:10px;padding:8px;text-align:left;background:${isT ? 'rgba(128,228,255,.08)' : '#0B0E14'};border:1px solid ${isT ? 'rgba(128,228,255,.4)' : '#161C26'};display:flex;flex-direction:column;gap:6px;opacity:${cd.getMonth() === first.getMonth() ? 1 : 0.4}"><span class="mono" style="font-size:12px;color:${isT ? 'var(--ice)' : 'var(--soft)'}">${cd.getDate()}</span><span class="row wrap g4">${list.slice(0, 8).map((e) => `<span style="width:6px;height:6px;border-radius:50%;background:${e.important ? '#D4B47B' : srcOf(e.src)[1]}"></span>`).join('')}</span></button>`; }).join('')}</section>`;
   }
-  return `<div class="col g16 fade">${toolbar}${body}</div>`;
+  return `<div class="col g16">${toolbar}${body}</div>`;
 }
 
 function dharmaView() {
@@ -564,18 +600,11 @@ function mailView() {
   return `<section class="card col g4 fade" style="padding:16px">${m.map((x) => `<button class="item" data-act="openMail" data-arg="${esc(x.id)}" style="padding:12px;border-bottom:1px solid #161C26;border-radius:0"><span class="col g4" style="min-width:0"><span class="row g8"><span style="font-size:14px;font-weight:500">${esc(x.from)}</span>${x.important ? '<span class="chip gold">Important</span>' : ''}</span><span style="font-size:13px">${esc(x.subject)}</span><span class="muted" style="font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(x.snippet)}</span></span><span class="mono muted" style="font-size:11px;flex:0 0 auto">${new Date(x.at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })} ${hm(x.at)}</span></button>`).join('') || '<div class="empty" style="padding:12px">No unread mail in the last three days.</div>'}</section>`;
 }
 
-function areaView(area) {
-  const all = (D.local.tasks || []).filter((t) => t.area === area);
-  return `<section class="card col g12 fade" style="max-width:820px"><span class="lbl">${esc(TITLES[area])} · tasks</span>
-    ${all.map((t) => `<div class="row g12" style="padding:6px 0"><button class="plain" data-act="toggleTask" data-arg="${t.id}" aria-label="Done" style="width:20px;height:20px;border-radius:50%;border:1.5px solid ${t.done ? '#6EE7B7' : '#3A4658'};background:${t.done ? '#6EE7B7' : 'transparent'};color:#050609;font-size:11px">${t.done ? '✓' : ''}</button><span style="flex:1;font-size:14px;${t.done ? 'color:var(--muted);text-decoration:line-through' : ''}">${esc(t.t)}</span><button class="btn ${t.key ? 'on' : ''}" data-act="keyTask" data-arg="${t.id}" style="min-height:30px;font-size:11px;padding:0 10px">Priority</button><button class="btn danger" data-act="delTask" data-arg="${t.id}" style="min-height:30px;font-size:11px;padding:0 10px">Delete</button></div>`).join('') || '<div class="empty">Nothing here yet.</div>'}
-    <input type="text" id="areaTask" data-area="${area}" placeholder="Add a task and press Enter"><span class="help">Tasks marked Priority also show in the side panel and in your daily briefing.</span></section>`;
-}
-
 // ---------------------------------------------------------------- settings
 function settingsView() {
   const tabs = [['connections', 'Connections'], ['accounts', 'Accounts'], ['ai', 'Daily briefing'], ['general', 'General']];
   const body = { connections: connectionsHtml, accounts: accountsHtml, ai: aiHtml, general: generalHtml }[UI.stab]();
-  return `<div class="col g16 fade"><div class="tabs">${tabs.map(([k, l]) => `<button class="${UI.stab === k ? 'on' : ''}" data-act="settingsTab" data-arg="${k}">${l}</button>`).join('')}</div>${body}</div>`;
+  return `<div class="col g16 fade">${pageHead('Settings', 'Connections, accounts, the daily briefing and how the app behaves.')}${subTabs(UI.stab, 'settingsTab', tabs)}${body}</div>`;
 }
 function statusLine(keys) {
   const st = D.cache.status || {};
@@ -600,9 +629,10 @@ function connectionsHtml() {
   ${connCard('cdc', 'Crypto.com Exchange', S.cdcKey ? 'Connected' : 'Not connected', sec('cdcKey', 'API key') + sec('cdcSecret', 'Secret key'),
     `<button class="btn primary" data-act="saveConn" data-test="cdc">Save &amp; test</button>${S.cdcKey ? '<button class="btn danger" data-act="disconnect" data-arg="cdc">Disconnect</button>' : ''}`,
     `<ol><li>crypto.com/exchange → Settings → <b>API Keys</b> → create a key with read-only permission (no trading, no withdrawals).</li><li>Paste the key and secret here.</li></ol>Coins kept only in the Crypto.com <b>App</b> aren't visible to this API — add that balance under Settings → Accounts instead.`)}
-  ${connCard('market', 'Live market data (Twelve Data)', S.twelveKey ? 'Connected' : 'Not connected', sec('twelveKey', 'API key') + `<div class="field"><label for="f_watchlist">Watchlist (up to 7, comma separated)</label><input type="text" id="f_watchlist" data-setting="watchlist" data-list="1" value="${esc((D.settings.watchlist || []).join(', '))}"></div>`,
+  ${connCard('market', 'Market data · built in', 'Yahoo Finance · no key needed', `<div class="field"><label for="f_watchlist">Watchlist (up to 8, comma separated)</label><input type="text" id="f_watchlist" data-setting="watchlist" data-list="1" value="${esc((D.settings.watchlist || []).join(', '))}"></div>`,
     `<button class="btn primary" data-act="saveConn" data-test="market">Save &amp; test</button>`,
-    `<ol><li>Create a free account at twelvedata.com → API Keys.</li><li>Paste the key. Free plan: about 800 credits a day; YASH HQ refreshes your watchlist every 20 minutes, which stays inside that.</li></ol>Symbols: XAU/USD (gold), BTC/USD, SPY (S&amp;P 500 ETF), QQQ, NVDA, GBP/USD. Indices themselves aren't on the free plan — use the ETFs.`)}
+    `Prices, daily history for your holdings, and the S&amp;P 500 baseline come from Yahoo Finance's public chart data — free, no account, may be delayed. Symbols: <b>^GSPC</b> S&amp;P 500, <b>^FTSE</b> FTSE 100, <b>^IXIC</b> Nasdaq, <b>GC=F</b> gold, <b>BTC-USD</b> Bitcoin, <b>GBPUSD=X</b> pound/dollar, <b>VUSA.L</b> for London listings, <b>NVDA</b> for US shares.`)}
+  ${newsCard()}
   ${connCard('google', 'Google Calendar + Gmail', S.googleRefresh ? 'Connected' : 'Not connected', set('googleClientId', 'OAuth client ID', 'xxxx.apps.googleusercontent.com') + sec('googleClientSecret', 'OAuth client secret'),
     `<button class="btn" data-act="saveConn">Save</button><button class="btn primary" data-act="connectGoogle">${S.googleRefresh ? 'Reconnect' : 'Sign in with Google'}</button>${S.googleRefresh ? '<button class="btn danger" data-act="disconnect" data-arg="google">Disconnect</button>' : ''}`,
     `<ol><li>Go to console.cloud.google.com → create a project.</li><li>APIs &amp; Services → Library → enable <b>Google Calendar API</b> and <b>Gmail API</b>.</li><li>OAuth consent screen → External → add yourself as a test user, then click <b>Publish app</b> (otherwise Google signs you out every 7 days). You'll see an "unverified app" warning — that's expected for a personal app.</li><li>Credentials → Create credentials → OAuth client ID → <b>Desktop app</b>. Paste the client ID and secret here, Save, then Sign in.</li></ol>`)}
@@ -616,6 +646,15 @@ function connectionsHtml() {
     `<button class="btn" data-act="saveConn">Save</button><button class="btn primary" data-act="connectSpotify">${S.spotifyRefresh ? 'Reconnect' : 'Sign in with Spotify'}</button>${S.spotifyRefresh ? '<button class="btn danger" data-act="disconnect" data-arg="spotify">Disconnect</button>' : ''}`,
     `<ol><li>developer.spotify.com/dashboard → Create app (needs Spotify Premium).</li><li>Redirect URI: <b>http://127.0.0.1:43117/callback</b> — exactly this. Tick "Web API".</li><li>Copy the Client ID here, Save, then Sign in.</li></ol>`)}
   </div>`;
+}
+
+function newsCard() {
+  const feeds = D.settings.newsFeeds || [];
+  return `<section class="card conn" data-conn="news"><div class="col g4"><span style="font:500 17px var(--head)">News · FT, BBC and your feeds</span><span class="muted" style="font-size:12px">Headlines only, free · shown in Net Worth → Markets</span></div>
+    ${feeds.map((f, i) => `<button class="switch ${f.on ? 'on' : ''}" data-act="toggleFeed" data-arg="${i}"><span>${esc(f.name)}<span class="muted" style="display:block;font-size:11px">${esc(f.url)}</span></span><span class="k"></span></button>`).join('')}
+    <div class="grid2" style="grid-template-columns:minmax(0,1fr) minmax(0,2fr)"><input type="text" id="feedName" placeholder="Name, e.g. FT Lex"><input type="text" id="feedUrl" placeholder="https://… RSS or Atom link"></div>
+    <div class="row g8 wrap"><button class="btn" data-act="addFeed">Add feed</button><button class="btn primary" data-act="testNews">Test feeds</button></div>${statusLine(['news'])}
+    <details class="help"><summary style="cursor:pointer">Good feeds to add</summary>FT Lex: https://www.ft.com/lex?format=rss · FT Global Economy: https://www.ft.com/global-economy?format=rss · FT Companies: https://www.ft.com/companies?format=rss · Bank of England news: https://www.bankofengland.co.uk/rss/news. The FT has no personal API; these are its public headline feeds — full articles open on ft.com (subscription may be needed).</details></section>`;
 }
 
 function t212Card() {
@@ -637,7 +676,9 @@ function accountsHtml() {
     <div class="field"><label for="al_isa">ISA contributions (£, all ISAs)</label><input type="number" id="al_isa" data-al="isaUsed" value="${al.isaUsed || 0}"></div>
     <div class="field"><label for="al_lisa">Lifetime ISA contributions (£)</label><input type="number" id="al_lisa" data-al="lisaUsed" value="${al.lisaUsed || 0}"></div>
     <div class="field"><label for="al_sipp">Pension contributions, gross (£)</label><input type="number" id="al_sipp" data-al="sippUsed" value="${al.sippUsed || 0}"></div></div>
-    <button class="btn primary" data-act="saveAllow" style="align-self:flex-start">Save contributions</button></section>`;
+    <button class="btn primary" data-act="saveAllow" style="align-self:flex-start">Save contributions</button></section>
+  <section class="card col g12"><span class="lbl">Performance baseline</span><div class="field" style="max-width:320px"><label for="f_since">When did you start investing?</label><input type="date" id="f_since" value="${esc(D.settings.investingSince || '')}"></div>
+    <span class="help">Used for the all-time comparison with the S&amp;P 500 in Net Worth → Investments.</span><button class="btn primary" data-act="saveSince" style="align-self:flex-start">Save date</button></section>`;
 }
 
 function aiHtml() {
@@ -677,16 +718,21 @@ function updateLine() {
 
 // ---------------------------------------------------------------- overlays: palette + assistant
 function commands() {
-  const go = (v, extra) => () => { Object.assign(UI, { view: v }, extra || {}); closePal(); render(); };
+  const go = (v, extra) => () => { Object.assign(UI, { view: v, acct: null }, extra || {}); closePal(); render(); };
   return [
-    ['Wealth', 'Show my net worth', go('wealth', { wtab: 'overview' })],
-    ['Wealth', 'Open Trading 212 holdings', go('wealth', { wtab: 'holdings' })],
-    ['Wealth', 'Show my ISA contributions', go('wealth', { wtab: 'tax' })],
-    ['Markets', 'Open market intelligence', go('markets')],
-    ['Diary', 'Show today’s diary', go('diary', { dview: 'day', dayOff: 0 })],
-    ['Diary', 'Show tomorrow’s diary', go('diary', { dview: 'day', dayOff: 1 })],
-    ['Diary', 'Show this week', go('diary', { dview: 'week', dayOff: 0 })],
-    ['Mail', 'Find important emails', go('mail')],
+    ['Go to', 'Command Centre', go('home')],
+    ['Net Worth', 'Show my net worth', go('money', { wtab: 'overview' })],
+    ['Net Worth', 'Compare my portfolio against the S&P 500', go('money', { wtab: 'investments', hacct: 'all' })],
+    ['Net Worth', 'Open Trading 212 holdings', go('money', { wtab: 'investments' })],
+    ['Net Worth', 'All accounts', go('money', { wtab: 'accounts' })],
+    ['Net Worth', 'Markets and headlines', go('money', { wtab: 'markets' })],
+    ['Net Worth', 'Show my ISA contributions', go('money', { wtab: 'allowances' })],
+    ['Work', 'Show today', go('work', { wtab2: 'today' })],
+    ['Work', 'Show tomorrow’s diary', go('work', { wtab2: 'calendar', dview: 'day', dayOff: 1 })],
+    ['Work', 'Show this week', go('work', { wtab2: 'calendar', dview: 'week', dayOff: 0 })],
+    ['Work', 'Find important emails', go('work', { wtab2: 'inbox' })],
+    ['Work', 'All tasks', go('work', { wtab2: 'tasks', area: 'all' })],
+    ['Work', 'Start a 25-minute focus session', () => { closePal(); if (!UI.focusEnd) ACT.focusToggle(); }],
     ['AI', 'Open today’s briefing', () => { closePal(); openAI(); }],
     ['Dharma', 'Open today’s Bhagavad Gita verse', go('dharma', { verseOff: 0 })],
     ['Spotify', 'Play / pause music', () => { closePal(); spotify(UI.sp && UI.sp.playing ? 'pause' : 'play'); }],
@@ -694,9 +740,9 @@ function commands() {
     ['System', 'Refresh all connected accounts', () => { closePal(); syncNow(); }],
     ['System', 'Connections and settings', go('settings', { stab: 'connections' })],
     ['System', 'Update manual balances', go('settings', { stab: 'accounts' })],
-    ['System', 'Toggle focus mode', () => { UI.focus = !UI.focus; closePal(); render(); }],
+    ['System', 'Check for updates', () => { closePal(); ACT.checkUpdates(); }],
     ['System', 'Toggle reduced motion', () => { closePal(); toggleSetting('reducedMotion'); }],
-    ...NAV.filter(([id]) => AREAS[id]).map(([id, l]) => ['Go to', l, go(id)])
+    ...AREA_LIST.filter(([k]) => k !== 'all').map(([k, l]) => ['Tasks', l, go('work', { wtab2: 'tasks', area: k })])
   ];
 }
 function filtered() {
@@ -778,21 +824,24 @@ async function spotify(action, arg) {
   if (!D.secrets.spotifyRefresh) { toast('Connect Spotify in Settings first'); return; }
   const r = await window.yash.spotifyControl(action, arg);
   if (r.ok) UI.sp = r.data; else { toast(r.error); }
-  const el = $('#sp'); if (el) el.innerHTML = spotifyHtml();
+  const el = $('#sp'); if (el) el.innerHTML = spotifyChip();
 }
 async function pollSpotify() {
   if (!D || !D.secrets.spotifyRefresh || document.visibilityState !== 'visible') return;
   const r = await window.yash.spotifyNow();
   UI.sp = r.ok ? r.data : { error: r.error };
-  const el = $('#sp'); if (el && !el.contains(document.activeElement)) el.innerHTML = spotifyHtml();
+  const el = $('#sp'); if (el && !el.contains(document.activeElement)) el.innerHTML = spotifyChip();
 }
 
 const ACT = {
-  go: (v) => { UI.view = v === 'investments' ? 'wealth' : v === 'swing' ? 'markets' : v; UI.acct = null; if (v === 'investments') UI.wtab = 'holdings'; if (v === 'wealth') UI.wtab = 'overview'; render(); $('#main').scrollTop = 0; },
-  openAcct: (id) => { UI.view = 'wealth'; UI.acct = id; render(); $('#main').scrollTop = 0; },
+  go: (v) => {
+    const alias = { wealth: ['money', { wtab: 'overview' }], investments: ['money', { wtab: 'investments' }], markets: ['money', { wtab: 'markets' }], swing: ['money', { wtab: 'markets' }], diary: ['work', { wtab2: 'calendar' }], mail: ['work', { wtab2: 'inbox' }], university: ['work', { wtab2: 'tasks', area: 'university' }], career: ['work', { wtab2: 'tasks', area: 'career' }], projects: ['work', { wtab2: 'tasks', area: 'projects' }], health: ['work', { wtab2: 'tasks', area: 'health' }], goals: ['work', { wtab2: 'tasks', area: 'goals' }], command: ['home', {}] };
+    const [view, extra] = alias[v] || [v, {}];
+    Object.assign(UI, { view, acct: null }, extra); render(); $('#main').scrollTop = 0;
+  },
+  openAcct: (id) => { UI.view = 'money'; UI.acct = id; render(); $('#main').scrollTop = 0; },
   closeAcct: () => { UI.acct = null; render(); },
   hacct: (id) => { UI.hacct = id; render(); },
-  toggleNav: () => { D.settings.navOpen = D.settings.navOpen === false; window.yash.setSettings({ navOpen: D.settings.navOpen }); render(); },
   toggleRight: () => { UI.rightOpen = !UI.rightOpen; render(); },
   openPal, openAI,
   closeAI: () => { UI.ai = false; renderOverlay(); },
@@ -801,14 +850,29 @@ const ACT = {
   sendAI: () => { const i = $('#aiq'); askAI(i.value); i.value = ''; i.focus(); },
   chip: (c) => askAI(c),
   range: (k) => { UI.range = k; render(); },
-  wtab: (k) => { UI.wtab = k; UI.acct = null; UI.view = 'wealth'; render(); },
-  pickSym: (s) => { UI.sym = s; UI.bars = null; UI.barsErr = ''; UI.view = 'markets'; render(); },
+  wtab: (k) => { UI.wtab = ({ holdings: 'investments', tax: 'allowances' })[k] || k; UI.acct = null; UI.view = 'money'; render(); },
+  mtab: (k) => { UI.wtab = k; UI.acct = null; UI.view = 'money'; render(); $('#main').scrollTop = 0; },
+  wtab2: (k) => { UI.wtab2 = k; UI.view = 'work'; render(); },
+  area: (k) => { UI.area = k; render(); },
+  prange: (k) => { UI.prange = k; render(); },
+  focusToggle: () => {
+    if (UI.focusEnd) { UI.focusLeft = focusRemaining(); UI.focusEnd = null; clearInterval(UI.focusT); render(); return; }
+    const left = UI.focusLeft && UI.focusLeft > 0 ? UI.focusLeft : FOCUS_MIN * 60;
+    UI.focusEnd = Date.now() + left * 1000; UI.focusLeft = null;
+    if (D.secrets.spotifyRefresh && !(UI.sp && UI.sp.playing)) spotify('play');
+    clearInterval(UI.focusT); UI.focusT = setInterval(focusTick, 1000); render();
+  },
+  focusReset: () => { clearInterval(UI.focusT); UI.focusEnd = null; UI.focusLeft = null; render(); },
+  toggleFeed: async (i) => { const feeds = (D.settings.newsFeeds || []).map((f, n) => n === Number(i) ? { ...f, on: !f.on } : f); D.settings.newsFeeds = feeds; await window.yash.setSettings({ newsFeeds: feeds }); render(); },
+  addFeed: async () => { const name = $('#feedName').value.trim(), url = $('#feedUrl').value.trim(); if (!/^https:\/\//i.test(url)) { toast('Feed links must start with https://'); return; } const feeds = [...(D.settings.newsFeeds || []), { name: name || new URL(url).hostname, url, on: true }]; D.settings.newsFeeds = feeds; await window.yash.setSettings({ newsFeeds: feeds }); render(); },
+  testNews: async () => { UI.results.news = { ok: true, msg: 'Testing…' }; render(); const r = await window.yash.test('news'); UI.results.news = { ok: r.ok, msg: '● ' + (r.ok ? r.data : r.error) }; const st = await window.yash.getState(); if (st.ok) D = st.data; render(); },
+  saveSince: async () => { const v = $('#f_since').value; D.settings.investingSince = v; await window.yash.setSettings({ investingSince: v }); toast('Saved — the comparison updates on the next sync'); window.yash.syncNow().then((x) => { if (x.ok) { D = x.data; render(true); } }); },
+  pickSym: (s) => { UI.sym = s; UI.bars = null; UI.barsErr = ''; UI.view = 'money'; UI.wtab = 'markets'; UI.acct = null; render(); },
   ind: (k) => { UI.ind[k] = !UI.ind[k]; render(); },
   dview: (k) => { UI.dview = k; render(); },
   dayNav: (d) => { const n = Number(d); if (!n) UI.dayOff = 0; else UI.dayOff += n * (UI.dview === 'week' ? 7 : UI.dview === 'month' ? 30 : 1); render(); },
   openDay: (o) => { UI.dayOff = Number(o); UI.dview = 'day'; render(); },
-  openEvent: (id) => { const e = events().find((x) => x.id === id); UI.openEv = id; UI.view = 'diary'; UI.dview = 'day'; if (e) UI.dayOff = Math.floor((e.start - dayStart()) / 86400000); render(); },
-  focus: () => { UI.focus = !UI.focus; render(); },
+  openEvent: (id) => { const e = events().find((x) => x.id === id); UI.openEv = id; UI.view = 'work'; UI.wtab2 = 'calendar'; UI.dview = 'day'; if (e) UI.dayOff = Math.floor((e.start - dayStart()) / 86400000); render(); },
   verse: (d) => { UI.verseOff += Number(d); render(); },
   medi: () => {
     if (UI.mediOn) { clearInterval(UI.medT); UI.mediOn = false; render(); return; }
@@ -825,10 +889,9 @@ const ACT = {
   toggleHabit: (h) => { const log = { ...(D.local.habitLog || {}) }; const d = { ...(log[dayKey()] || {}) }; d[h] = !d[h]; log[dayKey()] = d; saveLocal({ habitLog: log }); render(); },
   openMail: (id) => { const m = (D.cache.mail || []).find((x) => x.id === id); if (m) window.yash.openExternal(m.link); },
   sp: (a) => spotify(a),
-  spLists: async () => { if (UI.spLists) { UI.spLists = null; } else { const r = await window.yash.spotifyPlaylists(); UI.spLists = r.ok ? r.data : []; if (!r.ok) toast(r.error); } const el = $('#sp'); if (el) el.innerHTML = spotifyHtml(); },
   spPlay: (i) => { const p = UI.spLists && UI.spLists[Number(i)]; if (p) { UI.spLists = null; spotify('play', p.uri); } },
   syncNow,
-  settingsTab: (k) => { UI.view = 'settings'; UI.stab = k; render(); },
+  settingsTab: (k) => { UI.view = 'settings'; UI.stab = k; UI.acct = null; render(); },
   toggleSetting: (k) => toggleSetting(k),
   saveConn: async (a, el) => {
     const card = el.closest('.conn'); const id = card.dataset.conn;
@@ -877,6 +940,8 @@ const ACT = {
 
 // ---------------------------------------------------------------- events
 document.addEventListener('click', (e) => {
+  const ext = e.target.closest('a[data-ext]');
+  if (ext) { e.preventDefault(); window.yash.openExternal(ext.getAttribute('href')); return; }
   const el = e.target.closest('[data-act]');
   if (!el) return;
   const fn = ACT[el.dataset.act];
@@ -920,12 +985,25 @@ document.addEventListener('mousemove', (e) => {
   c.querySelector('.hov').innerHTML = `<div style="position:absolute;top:0;bottom:0;left:${x}%;width:1px;background:rgba(242,245,249,.18);pointer-events:none"></div><div style="position:absolute;top:${y}%;left:${x}%;width:10px;height:10px;margin:-5px 0 0 -5px;border-radius:50%;background:#F2F5F9;box-shadow:0 0 0 5px rgba(128,228,255,.18);pointer-events:none"></div><div class="tip" style="left:${x}%;transform:${x > 70 ? 'translateX(calc(-100% - 14px))' : 'translateX(14px)'}"><div class="muted" style="font-size:11px">${new Date(h[i].d).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}</div><div class="mono" style="font-size:16px">${gbp(h[i].v)}</div></div>`;
 });
 
+function focusTick() {
+  const rem = focusRemaining();
+  const el = $('#focusTime'); if (el) el.textContent = mmss(rem);
+  const arc = $('#focusRing .ringarc'); if (arc) { const c = Number(arc.getAttribute('stroke-dasharray')); arc.setAttribute('stroke-dashoffset', (c * (1 - rem / (FOCUS_MIN * 60))).toFixed(1)); }
+  if (rem <= 0) {
+    clearInterval(UI.focusT); UI.focusEnd = null; UI.focusLeft = null;
+    const focusLog = { ...(D.local.focusLog || {}) }; focusLog[dayKey()] = (focusLog[dayKey()] || 0) + 1; saveLocal({ focusLog });
+    toast('Focus session complete — take a 5-minute break');
+    try { new Notification('Focus session complete', { body: 'Nice work. Take a 5-minute break.' }); } catch (e) { /* notifications off */ }
+    render();
+  }
+}
+
 function afterRender() {
   // count-up for the hero figure, once per app start
-  const el = $('.nw[data-count]');
+  const el = $('[data-count]');
   if (el && !UI.counted && !D.settings.reducedMotion && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
     UI.counted = true; const target = Number(el.dataset.count); const t0 = performance.now();
-    const step = (t) => { const p = Math.min(1, (t - t0) / 1200); const v = target * (1 - Math.pow(1 - p, 3)); const n = $('.nw[data-count]'); if (n) n.textContent = gbp(v); if (p < 1) requestAnimationFrame(step); };
+    const step = (t) => { const p = Math.min(1, (t - t0) / 1200); const v = target * (1 - Math.pow(1 - p, 3)); const n = $('[data-count]'); if (n) n.textContent = gbp(v); if (p < 1) requestAnimationFrame(step); };
     requestAnimationFrame(step);
   }
 }
@@ -937,7 +1015,7 @@ function afterRender() {
   D = r.data;
   render();
   window.yash.onUpdate((s) => { const keepToast = s.toast; delete s.toast; D = s; if (keepToast) toast(keepToast); render(true); if (UI.ai && !$('#overlay').contains(document.activeElement)) renderOverlay(); });
-  setInterval(() => { const c = $('#clock'); if (c) c.textContent = `${new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })} · ${hm(Date.now())}`; }, 20000);
+  setInterval(() => { const c = $('#clock'); if (c) c.textContent = `${new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })} · ${hm(Date.now())}`; const b = $('#bigclock'); if (b) b.textContent = hm(Date.now()); }, 15000);
   pollSpotify(); setInterval(pollSpotify, 15000);
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { pollSpotify(); render(true); } });
 })();

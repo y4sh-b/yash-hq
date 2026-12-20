@@ -8,7 +8,8 @@ const spotify = require('./src/connectors/spotify');
 const finance = require('./src/connectors/finance');
 const icloud = require('./src/connectors/icloud');
 const { fetchIcsUrl } = require('./src/connectors/ics');
-const market = require('./src/connectors/market');
+const yahoo = require('./src/connectors/yahoo');
+const news = require('./src/connectors/news');
 
 // ---------------- Automatic updates (GitHub Releases) ----------------
 let updater = null;
@@ -51,7 +52,7 @@ function applyLoginItem() {
 function createWindow() {
   win = new BrowserWindow({
     width: 1680, height: 1000, minWidth: 1100, minHeight: 720,
-    backgroundColor: '#07080C', show: false, autoHideMenuBar: true, title: 'YASH HQ',
+    backgroundColor: '#06070A', show: false, autoHideMenuBar: true, title: "Yash's Command Centre",
     icon: ICON,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true,
@@ -78,9 +79,9 @@ function showWindow() {
 function buildTray() {
   const img = nativeImage.createFromPath(ICON).resize({ width: 16, height: 16 });
   tray = new Tray(img);
-  tray.setToolTip('YASH HQ');
+  tray.setToolTip("Yash's Command Centre");
   const menu = () => Menu.buildFromTemplate([
-    { label: 'Open YASH HQ', click: showWindow },
+    { label: "Open Yash's Command Centre", click: showWindow },
     { label: 'Sync now', click: () => sync.tick(true) },
     ...(update.state === 'ready' ? [{ label: `Restart to update (v${update.version})`, click: () => { quitting = true; updater.quitAndInstall(false, true); } }] : [{ label: 'Check for updates', click: () => updater && updater.checkForUpdates().catch(() => {}) }]),
     { label: 'Make today\'s briefing', click: () => sync.makeBriefing({ manual: true }).then(() => push({ toast: 'Briefing ready — open YASH AI to read it' })).catch((e) => push({ toast: e.message })) },
@@ -164,7 +165,8 @@ ipcMain.handle('test', ok(async (which) => {
   if (which === 'cdc') { const r = await finance.cryptocom({ key: store.secret('cdcKey'), secret: store.secret('cdcSecret') }); return `Connected · ≈ £${Math.round(r.bal).toLocaleString('en-GB')}`; }
   if (which === 'icloud') { const r = await icloud.fetchEvents({ user: s.icloudUser, appPassword: store.secret('icloudAppPassword'), from: now, to: now + 14 * 86400000 }); return `Connected · ${r.length} events in the next 2 weeks`; }
   if (which === 'outlook') { const r = await fetchIcsUrl(s.outlookIcsUrl, 'outlook', now, now + 14 * 86400000); return `Connected · ${r.length} events in the next 2 weeks`; }
-  if (which === 'market') { const r = await market.quotes({ key: store.secret('twelveKey'), symbols: ['GBP/USD'] }); return r['GBP/USD'] ? `Connected · GBP/USD ${r['GBP/USD'].price.toFixed(4)}` : 'Connected'; }
+  if (which === 'market') { const r = await yahoo.quote('^GSPC'); return `Working · S&P 500 ${r.price.toLocaleString('en-GB', { maximumFractionDigits: 0 })}`; }
+  if (which === 'news') { const feeds = (s.newsFeeds || []).filter((f) => f.on); let n = 0; const bad = []; for (const f of feeds) { try { n += (await news.fetchFeed(f.url, f.name)).length; } catch (e) { bad.push(f.name); } } await sync.syncNews(); if (!n) throw new Error('No headlines came back' + (bad.length ? ' from ' + bad.join(', ') : '')); return `Working · ${n} headlines${bad.length ? ' · failed: ' + bad.join(', ') : ''}`; }
   if (which === 'spotify') { const r = await spotify.nowPlaying(sync.spotifyCreds()); return r.title ? `Connected · ${r.title}` : 'Connected · nothing playing'; }
   throw new Error('Nothing to test');
 }));

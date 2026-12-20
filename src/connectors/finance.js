@@ -46,7 +46,7 @@ async function trading212({ key, secret, acctId = 'isa', label = 'Stocks & Share
       const w = p.walletImpact || {};
       return {
         acct: id, acctLabel: label,
-        ticker: (p.instrument && p.instrument.ticker) || '', name: (p.instrument && p.instrument.name) || '',
+        ticker: (p.instrument && p.instrument.ticker) || '', name: (p.instrument && p.instrument.name) || '', isin: (p.instrument && p.instrument.isin) || '',
         qty: Number(p.quantity || 0), price: Number(p.currentPrice || 0), avg: Number(p.averagePricePaid || 0),
         value: Number(w.currentValue || 0), pl: Number(w.unrealizedProfitLoss || 0), cost: Number(w.totalCost || 0),
         ccy: (p.instrument && p.instrument.currency) || ''

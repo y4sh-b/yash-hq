@@ -27,7 +27,13 @@ const DEFAULTS = {
     aiMonthlyCapUSD: 1,
     aiPriceInPerMTok: 1,
     aiPriceOutPerMTok: 5,
-    watchlist: ['XAU/USD', 'BTC/USD', 'SPY', 'QQQ', 'NVDA', 'GBP/USD'],
+    watchlist: ['^GSPC', '^FTSE', 'GC=F', 'BTC-USD', '^IXIC', 'GBPUSD=X'],
+    investingSince: '',
+    newsFeeds: [
+      { name: 'FT · Markets', url: 'https://www.ft.com/markets?format=rss', on: true },
+      { name: 'FT · UK', url: 'https://www.ft.com/rss/home/uk', on: true },
+      { name: 'BBC Business', url: 'https://feeds.bbci.co.uk/news/business/rss.xml', on: true }
+    ],
     googleClientId: '',
     icloudUser: '',
     outlookIcsUrl: '',
@@ -42,7 +48,7 @@ const DEFAULTS = {
     ]
   },
   cache: {
-    events: [], mail: [], accounts: [], positions: [], dividends12m: 0, quotes: {}, series: {},
+    events: [], mail: [], accounts: [], positions: [], dividends12m: 0, quotes: {}, series: {}, prices: {}, perf: null, news: [],
     spotify: null, briefing: null, status: {}, lastSync: 0
   },
   local: {
@@ -64,6 +70,7 @@ const DEFAULTS = {
     ],    allowances: { isaUsed: 0, lisaUsed: 0, sippUsed: 0 },
     history: [],
     acctHistory: {},
+    focusLog: {},
     migrated: 0,
     aiUsage: { month: '', calls: 0, inTok: 0, outTok: 0, costUSD: 0 },
     notified: {}
@@ -112,6 +119,15 @@ function migrate() {
     const n = L.manual.find((a) => a.id === 'nutmeg'); if (n) n.name = 'Nutmeg';
     const cfd = L.manual.find((a) => a.id === 't212cfd'); if (cfd && cfd.name === 'Trading 212 CFD') { cfd.name = 'Trading 212'; cfd.type = 'CFD account (not available via API)'; }
     L.migrated = 2;
+  }
+  if ((L.migrated || 0) < 3) {
+    // 1.3: market data moved to Yahoo symbols
+    const map = { 'XAU/USD': 'GC=F', 'BTC/USD': 'BTC-USD', 'ETH/USD': 'ETH-USD', 'GBP/USD': 'GBPUSD=X', 'EUR/USD': 'EURUSD=X' };
+    const wl = (data.settings.watchlist || []).map((x) => map[x] || x);
+    if (!wl.includes('^GSPC')) wl.unshift('^GSPC');
+    data.settings.watchlist = Array.from(new Set(wl)).slice(0, 8);
+    data.cache.quotes = {};
+    L.migrated = 3;
   }
 }
 
