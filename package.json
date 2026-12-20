@@ -1,7 +1,7 @@
 {
   "name": "yash-hq",
   "productName": "YASH HQ",
-  "version": "1.2.1",
+  "version": "1.2.2",
   "description": "Your world. One intelligent system.",
   "main": "main.js",
   "author": "Yash",
@@ -59,7 +59,7 @@
         "provider": "github",
         "owner": "y4sh-b",
         "repo": "yash-hq",
-        "releaseType": "release"
+        "releaseType": "draft"
       }
     ]
   },

@@ -23,7 +23,7 @@ jobs:
         run: |
           V=$(node -p "require('./package.json').version")
           echo "version=$V" >> "$GITHUB_OUTPUT"
-          if gh release view "v$V" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' 2>/dev/null | grep -q '\.exe$'; then
+          if gh api "repos/$GITHUB_REPOSITORY/releases?per_page=30" --jq ".[] | select(.draft | not) | select(.tag_name == \"v$V\") | .assets[].name" 2>/dev/null | grep -q '\.exe$'; then
             echo "skip=true" >> "$GITHUB_OUTPUT"; echo "v$V is already released — nothing to build."
           else
             echo "skip=false" >> "$GITHUB_OUTPUT"; echo "Building v$V"
@@ -50,3 +50,12 @@ jobs:
         if: steps.ver.outputs.skip == 'false'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish the release
+        if: steps.ver.outputs.skip == 'false'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          V="v${{ steps.ver.outputs.version }}"
+          ID=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=30" --jq "[.[] | select(.draft and .tag_name == \"$V\")][0].id")
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$ID" -F draft=false -f make_latest=true --jq '"Published \(.tag_name): \(.assets | map(.name) | join(", "))"'
