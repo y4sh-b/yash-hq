@@ -191,6 +191,23 @@ async function getSeries(symbol) {
   return bars;
 }
 
+// What each holding is (ETF, sector, industry) — fetched once a month per holding, used for themes.
+async function syncProfiles() {
+  const profiles = { ...(store.cache().profiles || {}) };
+  let changed = 0;
+  for (const p of store.cache().positions || []) {
+    const id = p.isin || p.ysym || p.ticker;
+    if (!id || (profiles[id] && Date.now() - profiles[id].at < 30 * 86400000)) continue;
+    try {
+      let r = p.isin ? await yahoo.profile(p.isin, p.ysym) : null;
+      if (!r && p.ysym) r = await yahoo.profile(p.ysym, p.ysym);
+      profiles[id] = { ...(r || {}), at: Date.now() }; changed++;
+    } catch (e) { /* try again next time */ }
+    await wait(400);
+  }
+  if (changed) store.setCache({ profiles });
+}
+
 // ---------------- News (FT, BBC and your own feeds) ----------------
 async function syncNews() {
   const feeds = (store.settings().newsFeeds || []).filter((f) => f.on && f.url);
@@ -292,7 +309,7 @@ async function tick(force = false) {
   if (jobs.length) {
     emit({ syncing: true });
     await Promise.allSettled(jobs);
-    if (force || now - last.hist > 60 * 60000) { last.hist = now; await guarded('hist', () => syncHistory(false)); }
+    if (force || now - last.hist > 60 * 60000) { last.hist = now; await guarded('hist', () => syncHistory(false)); await guarded('profiles', syncProfiles); }
     store.setCache({ lastSync: Date.now() });
   }
   notifyUpcoming();
@@ -308,6 +325,6 @@ function start(onUpdate) {
 }
 
 module.exports = {
-  start, tick, syncCalendars, syncFinance, syncQuotes, syncNews, syncHistory, computePerf, getSeries, makeBriefing, recordNetWorth, netWorth,
+  start, tick, syncProfiles, syncCalendars, syncFinance, syncQuotes, syncNews, syncHistory, computePerf, getSeries, makeBriefing, recordNetWorth, netWorth,
   googleCreds, spotifyCreds, running: () => running.size > 0, stop: () => clearInterval(timer)
 };

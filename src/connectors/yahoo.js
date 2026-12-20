@@ -54,4 +54,21 @@ function fromT212(ticker) {
 // Friendly names for common symbols in the watchlist.
 const NAMES = { 'GC=F': 'Gold', 'SI=F': 'Silver', 'CL=F': 'Crude oil', 'BTC-USD': 'Bitcoin', 'ETH-USD': 'Ethereum', '^GSPC': 'S&P 500', '^FTSE': 'FTSE 100', '^IXIC': 'Nasdaq', '^NDX': 'Nasdaq 100', '^DJI': 'Dow Jones', '^VIX': 'VIX', 'GBPUSD=X': 'GBP/USD', 'GBPEUR=X': 'GBP/EUR' };
 
-module.exports = { chart, quote, fromT212, NAMES };
+// What a security is: type (EQUITY/ETF…), sector and industry, from Yahoo's public search. Used for themes.
+async function profile(q, preferSymbol) {
+  let lastErr;
+  for (const host of HOSTS) {
+    try {
+      const res = await fetch(`${host}/v1/finance/search?q=${encodeURIComponent(q)}&quotesCount=6&newsCount=0&listsCount=0`, { headers: { 'User-Agent': UA, Accept: 'application/json' } });
+      if (!res.ok) throw new Error(`Yahoo search HTTP ${res.status}`);
+      const j = await res.json();
+      const list = (j.quotes || []).filter((x) => x.symbol);
+      const hit = list.find((x) => preferSymbol && x.symbol === preferSymbol) || list[0];
+      if (!hit) return null;
+      return { symbol: hit.symbol, name: hit.longname || hit.shortname || '', quoteType: hit.quoteType || '', sector: hit.sectorDisp || hit.sector || '', industry: hit.industryDisp || hit.industry || '' };
+    } catch (e) { lastErr = e; }
+  }
+  throw lastErr || new Error('Yahoo search unavailable');
+}
+
+module.exports = { chart, quote, profile, fromT212, NAMES };

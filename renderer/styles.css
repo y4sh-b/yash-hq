@@ -213,3 +213,15 @@ button.arow:hover{background:rgba(255,255,255,.03)}
 .chip.muted{color:var(--muted)}
 @media (max-width:1250px){.s3,.s4,.s5{grid-column:span 6}.s6{grid-column:span 12}.wm small{display:none}.sections button{padding:0 12px}}
 @media (max-width:900px){.topbar{grid-template-columns:auto 1fr;height:auto;padding:10px 16px}.sections{grid-column:1 / -1;order:3;overflow-x:auto}.s3,.s4,.s5,.s6{grid-column:span 12}.pagewrap{padding:24px 18px}}
+
+/* Themes */
+.themebar{display:flex;height:10px;border-radius:999px;overflow:hidden;gap:2px;background:#10151E}
+.themebar span{min-width:3px}
+.themegrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px}
+.themecard{display:flex;flex-direction:column;align-items:flex-start;gap:8px;padding:16px;border-radius:18px;border:1px solid var(--line);background:linear-gradient(160deg,color-mix(in srgb,var(--tc) 9%,transparent),rgba(255,255,255,.015) 70%);text-align:left;transition:border-color .15s,transform .15s}
+.themecard:hover{border-color:color-mix(in srgb,var(--tc) 45%,transparent);transform:translateY(-1px)}
+.themecard.on{border-color:var(--tc);box-shadow:0 0 0 1px var(--tc) inset}
+.themecard b{font:500 14px var(--sans)}
+.tdot{width:9px;height:9px;border-radius:3px;background:var(--tc);flex:0 0 auto}
+.themesel{min-height:32px;font-size:12px;padding:0 8px;border-radius:999px;border:1px solid color-mix(in srgb,var(--tc) 45%,transparent);background:color-mix(in srgb,var(--tc) 8%,#0B0E14);color:var(--text);width:auto;max-width:180px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}

@@ -11,7 +11,7 @@ A Windows app that sits in your tray, syncs in the background and brings your mo
 
 YASH HQ starts with Windows, hidden in the tray. Open it from the tray icon, the Start menu, or **Ctrl + Shift + Y** from anywhere. Closing the window keeps it running; quit from the tray icon.
 
-**Updates are automatic.** The app checks GitHub when it starts and every 4 hours, downloads new versions quietly, and shows *Update ready · Restart* in the status bar. Your keys and data are always kept. You can also check in Settings → General.
+**Updates are automatic.** The app checks GitHub every hour and downloads new versions quietly. With *Install updates automatically when I'm away* on (Settings → General, on by default), it installs them itself while the app is in the tray or the PC has been idle for 10 minutes, then comes back as it was. Otherwise it shows *Update · Restart* at the top right. Your keys and data are always kept.
 
 <details><summary>Building it yourself instead</summary>
 
@@ -86,6 +86,7 @@ Also in Settings → Accounts: enter your ISA, Lifetime ISA and pension contribu
 - **Overview:** net worth with its change today, this week, this month, this year and all time, plus history, allocation and largest accounts.
 - **Accounts:** every account grouped by type, with logos and its 1-day, 1-week, 1-month and 1-year change. Click one for its own page with full history, details and holdings.
 - **Investments:** today, 1 week, 1 month, year to date, 1 year and all time — your return against the S&P 500 for each, a chart of your holdings vs the S&P 500, and every holding with its company logo and returns.
+- **Themes:** your holdings split into AI & tech, Robotics & automation, Defence, Broad-market ETFs, Commodities, Real estate, Energy, Healthcare, Financials, Consumer, Industrials, Crypto and your own themes — each with its value, share and returns. Themes are set automatically; change any holding's theme from the table.
 - **Markets:** watchlist, candlestick charts and FT/BBC headlines (headlines about your holdings are tagged).
 - **Tax wrappers:** ISA, Lifetime ISA and pension allowances, plus a list of all your ISAs.
 

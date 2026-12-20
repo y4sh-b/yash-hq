@@ -29,6 +29,7 @@ const DEFAULTS = {
     aiPriceOutPerMTok: 5,
     watchlist: ['^GSPC', '^FTSE', 'GC=F', 'BTC-USD', '^IXIC', 'GBPUSD=X'],
     investingSince: '',
+    autoInstallUpdates: true,
     newsFeeds: [
       { name: 'FT · Markets', url: 'https://www.ft.com/markets?format=rss', on: true },
       { name: 'FT · UK', url: 'https://www.ft.com/rss/home/uk', on: true },
@@ -48,7 +49,7 @@ const DEFAULTS = {
     ]
   },
   cache: {
-    events: [], mail: [], accounts: [], positions: [], dividends12m: 0, quotes: {}, series: {}, prices: {}, perf: null, news: [],
+    events: [], mail: [], accounts: [], positions: [], dividends12m: 0, quotes: {}, series: {}, prices: {}, perf: null, news: [], profiles: {},
     spotify: null, briefing: null, status: {}, lastSync: 0
   },
   local: {
@@ -71,6 +72,9 @@ const DEFAULTS = {
     history: [],
     acctHistory: {},
     focusLog: {},
+    themeOverrides: {},
+    customThemes: [],
+    justUpdated: null,
     migrated: 0,
     aiUsage: { month: '', calls: 0, inTok: 0, outTok: 0, costUSD: 0 },
     notified: {}
@@ -132,6 +136,13 @@ function migrate() {
 }
 
 let saveTimer = null;
+function flush() {
+  clearTimeout(saveTimer);
+  fs.mkdirSync(app.getPath('userData'), { recursive: true });
+  const tmp = file('yash-data.json.tmp');
+  fs.writeFileSync(tmp, JSON.stringify(data));
+  fs.renameSync(tmp, file('yash-data.json'));
+}
 function save() {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
@@ -155,6 +166,7 @@ module.exports = {
   SECRET_NAMES,
   load,
   save,
+  flush,
   get data() { return load(); },
   settings() { return load().settings; },
   setSettings(patch) { Object.assign(load().settings, patch); save(); },

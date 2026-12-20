@@ -1,5 +1,5 @@
 // YASH HQ — Electron main process: window, system tray, start with Windows, background sync and IPC.
-const { app, BrowserWindow, Tray, Menu, ipcMain, nativeImage, shell, globalShortcut, nativeTheme, Notification } = require('electron');
+const { app, BrowserWindow, Tray, Menu, ipcMain, nativeImage, shell, globalShortcut, nativeTheme, Notification, powerMonitor } = require('electron');
 const path = require('path');
 const store = require('./src/store');
 const sync = require('./src/sync');
@@ -25,12 +25,27 @@ function setupUpdates() {
   updater.on('download-progress', (p) => { update.progress = Math.round(p.percent || 0); push(); });
   updater.on('update-downloaded', (i) => {
     Object.assign(update, { state: 'ready', version: i.version, progress: 100 }); push();
-    if (Notification.isSupported()) new Notification({ title: 'YASH HQ update ready', body: `Version ${i.version} is downloaded. Restart YASH HQ to finish updating.` }).show();
+    if (!store.settings().autoInstallUpdates && Notification.isSupported()) new Notification({ title: 'Update ready', body: `Version ${i.version} is downloaded. Restart to finish updating.` }).show();
+    maybeAutoInstall();
   });
   updater.on('error', (e) => { Object.assign(update, { state: 'error', error: String((e && e.message) || e).split('\n')[0].slice(0, 160), checkedAt: Date.now() }); push(); });
   const check = () => updater.checkForUpdates().catch(() => {});
   setTimeout(check, 20 * 1000);
-  setInterval(check, 4 * 3600 * 1000);
+  setInterval(check, 3600 * 1000);
+  setInterval(maybeAutoInstall, 5 * 60 * 1000);
+}
+
+// Installs a downloaded update by itself when you're not using the app: window hidden in the tray,
+// or the PC idle for 10 minutes. The app comes back exactly as it was (hidden stays hidden).
+function maybeAutoInstall() {
+  if (!updater || update.state !== 'ready' || !store.settings().autoInstallUpdates) return;
+  const hidden = !win || win.isDestroyed() || !win.isVisible();
+  let idle = false; try { idle = powerMonitor.getSystemIdleTime() > 600; } catch (e) { idle = false; }
+  if (!hidden && !idle) return;
+  store.setLocal({ justUpdated: { to: update.version, hidden } });
+  try { store.flush(); } catch (e) { /* still install */ }
+  quitting = true;
+  updater.quitAndInstall(true, true);
 }
 
 const gotLock = app.requestSingleInstanceLock();
@@ -41,7 +56,7 @@ nativeTheme.themeSource = 'dark';
 let win = null;
 let tray = null;
 let quitting = false;
-const startHidden = process.argv.includes('--hidden');
+let startHidden = process.argv.includes('--hidden');
 const ICON = path.join(__dirname, 'build', 'icon.png');
 
 function applyLoginItem() {
@@ -62,6 +77,7 @@ function createWindow() {
   win.removeMenu();
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
   win.once('ready-to-show', () => { if (!startHidden) { win.maximize(); win.show(); } });
+  win.on('hide', () => setTimeout(maybeAutoInstall, 2000));
   win.on('close', (e) => {
     if (!quitting && store.settings().closeToTray) { e.preventDefault(); win.hide(); }
   });
@@ -125,7 +141,7 @@ ipcMain.handle('settings:set', ok((patch) => {
 }));
 ipcMain.handle('secret:set', ok((name, value) => { store.setSecret(name, value); push(); return true; }));
 ipcMain.handle('local:set', ok((patch) => {
-  const allowed = ['tasks', 'habits', 'habitLog', 'journal', 'manual', 'allowances'];
+  const allowed = ['tasks', 'habits', 'habitLog', 'journal', 'manual', 'allowances', 'focusLog', 'themeOverrides', 'customThemes'];
   const clean = {};
   for (const k of Object.keys(patch || {})) if (allowed.includes(k)) clean[k] = patch[k];
   store.setLocal(clean);
@@ -192,6 +208,12 @@ app.on('window-all-closed', () => { /* stay in the tray */ });
 app.whenReady().then(() => {
   if (!gotLock) return;
   store.load();
+  const ju = store.local().justUpdated;
+  if (ju) {
+    if (ju.hidden) startHidden = true;
+    store.setLocal({ justUpdated: null });
+    setTimeout(() => { if (Notification.isSupported()) new Notification({ title: "Yash's Command Centre updated", body: `Now on version ${app.getVersion()}.` }).show(); }, 4000);
+  }
   applyLoginItem();
   createWindow();
   buildTray();

@@ -335,23 +335,94 @@ function perfChart(group) {
     <div style="position:relative;height:260px"><svg viewBox="0 0 1000 260" preserveAspectRatio="none" style="position:absolute;inset:0;width:100%;height:100%" role="img" aria-label="Your holdings compared with the S&amp;P 500"><path d="${pb}" fill="none" stroke="#8996A8" stroke-width="1.5" stroke-dasharray="5 5" vector-effect="non-scaling-stroke"/><path class="draw" d="${pa}" fill="none" stroke="#80E4FF" stroke-width="2.2" vector-effect="non-scaling-stroke" style="filter:drop-shadow(0 0 6px rgba(128,228,255,.45))"/></svg></div>
     <span class="help">Both lines start at 100 on the first day shown. "Your holdings" is what today's portfolio would have done over this period.</span></section>`;
 }
+// ---------------------------------------------------------------- Investment themes
+const THEMES = [['AI & tech', '#80E4FF'], ['Robotics & automation', '#A78BFA'], ['Defence', '#C9A76A'], ['Broad-market ETFs', '#6EE7B7'], ['Commodities', '#F2C14E'], ['Real estate', '#F59E8B'], ['Energy', '#FB923C'], ['Healthcare', '#F472B6'], ['Financials', '#60A5FA'], ['Consumer', '#34D399'], ['Industrials', '#94A3B8'], ['Crypto', '#FBBF24'], ['Other', '#64748B']];
+const EXTRA_COLOURS = ['#22D3EE', '#E879F9', '#A3E635', '#FCA5A5', '#93C5FD', '#FDE68A'];
+function themeList() { return [...THEMES.map((t) => t[0]), ...(D.local.customThemes || [])]; }
+function themeColour(name) { const f = THEMES.find((t) => t[0] === name); if (f) return f[1]; const i = (D.local.customThemes || []).indexOf(name); return EXTRA_COLOURS[(i < 0 ? 0 : i) % EXTRA_COLOURS.length]; }
+const holdingId = (p) => p.isin || p.ysym || p.ticker;
+const KNOWN = {
+  'AI & tech': 'NVDA MSFT AAPL GOOGL GOOG META AMZN AMD AVGO TSM ASML PLTR ORCL CRM ARM SMCI INTC IBM ADBE NOW SNOW MU QCOM NET CRWD PANW DDOG SHOP TSLA AI PATH SOUN MRVL ANET DELL HPE',
+  Defence: 'BA RR LMT NOC RTX GD HII LHX RHM LDO SAAB QQ CHG BAB KTOS AVAV HAG AIR HO',
+  'Robotics & automation': 'ISRG ROK TER SYM FANUY ABBN',
+  Crypto: 'COIN MSTR MARA RIOT IBIT BTCE',
+  'Real estate': 'O PLD AMT EQIX SPG VICI LAND BLND SGRO PSA WELL DLR',
+  Financials: 'JPM BAC GS MS V MA BRK.B BRK.A HSBA LLOY BARC NWG WFC C AXP BLK SCHW PYPL'
+};
+const KNOWN_MAP = Object.fromEntries(Object.entries(KNOWN).flatMap(([t, list]) => list.split(' ').map((s) => [s, t])));
+function autoTheme(p) {
+  const base = String(p.ysym || String(p.ticker || '').replace(/_US_EQ$|[a-z]?_EQ$/, '')).replace(/\..*$/, '').replace(/-/g, '.').toUpperCase();
+  const knownTheme = KNOWN_MAP[base];
+  const prof = (D.cache.profiles || {})[holdingId(p)] || {};
+  const name = `${p.name || ''} ${prof.name || ''}`;
+  const ind = `${prof.industry || ''}`, sec = `${prof.sector || ''}`, type = String(prof.quoteType || '').toUpperCase();
+  const fund = type === 'ETF' || type === 'MUTUALFUND' || /\b(ETF|UCITS|ETC|ETP|Fund|Trust|iShares|Vanguard|SPDR|Invesco|Xtrackers|Amundi|WisdomTree|Global X|L&G|HANetf|VanEck)\b/i.test(name);
+  if (/bitcoin|ethereum|crypto|blockchain|solana/i.test(name) || type === 'CRYPTOCURRENCY') return 'Crypto';
+  if (knownTheme) return knownTheme;
+  if (/defen[cs]e|aerospace|military|armament/i.test(name + ' ' + ind)) return 'Defence';
+  if (/robot|automation/i.test(name)) return 'Robotics & automation';
+  if (/\bgold\b|silver|platinum|bullion|precious|commodit|\boil\b|brent|copper|metals?\b|agricultur/i.test(name) || /gold|silver|precious|copper|aluminum|steel/i.test(ind)) return 'Commodities';
+  if (/real estate|reit|propert/i.test(name) || /real estate/i.test(sec)) return 'Real estate';
+  if (/uranium|nuclear|clean energy|solar|hydrogen|renewable|energy/i.test(name) || /energy/i.test(sec)) return 'Energy';
+  if (/artificial intelligence|\bA\.?I\.?\b|semiconductor|cloud|cyber|software|technology|tech\b/i.test(name) || /semiconductor|software|information technology/i.test(ind) || /technology|communication/i.test(sec)) return 'AI & tech';
+  if (fund && /s&p|all[- ]world|world|ftse|msci|stoxx|total (stock )?market|nasdaq|russell|global|index|core|dax|nikkei|emerging/i.test(name)) return 'Broad-market ETFs';
+  if (/health|biotech|pharma|medical/i.test(name + ' ' + sec)) return 'Healthcare';
+  if (/financial|bank|insurance/i.test(sec + ' ' + name)) return 'Financials';
+  if (/consumer/i.test(sec)) return 'Consumer';
+  if (/industrials|basic materials/i.test(sec)) return 'Industrials';
+  if (fund) return 'Broad-market ETFs';
+  return 'Other';
+}
+function themeOf(p) { const o = (D.local.themeOverrides || {})[holdingId(p)]; return o && themeList().includes(o) ? o : autoTheme(p); }
+function themeGroups(pos, includeCrypto) {
+  const hp = (D.cache.perf || {}).holdings || {};
+  const g = {};
+  const add = (theme, value, h) => {
+    const t = g[theme] = g[theme] || { name: theme, value: 0, n: 0, pv: { d1: [0, 0], m1: [0, 0], y1: [0, 0] } };
+    t.value += value; t.n += 1;
+    for (const k of ['d1', 'm1', 'y1']) if (h && h[k]) { t.pv[k][0] += value * h[k].pct; t.pv[k][1] += value; }
+  };
+  for (const p of pos) add(themeOf(p), p.value, hp[p.acct + '|' + p.ticker]);
+  if (includeCrypto) for (const a of accounts().filter((x) => x.cat === 'Crypto' && Number(x.bal) > 0)) add('Crypto', Number(a.bal), null);
+  const total = Object.values(g).reduce((s, x) => s + x.value, 0);
+  return Object.values(g).map((x) => ({ ...x, weight: total ? x.value / total * 100 : 0, d1: x.pv.d1[1] ? x.pv.d1[0] / x.pv.d1[1] : null, m1: x.pv.m1[1] ? x.pv.m1[0] / x.pv.m1[1] : null, y1: x.pv.y1[1] ? x.pv.y1[0] / x.pv.y1[1] : null })).sort((a, b) => b.value - a.value);
+}
+function themesSection(pos, includeCrypto) {
+  const groups = themeGroups(pos, includeCrypto);
+  if (!groups.length) return '';
+  const total = groups.reduce((s, x) => s + x.value, 0);
+  const cur = UI.theme && groups.some((x) => x.name === UI.theme) ? UI.theme : null;
+  const v = (x) => x == null ? '<span class="muted">—</span>' : `<span class="${x >= 0 ? 'pos' : 'neg'}">${pct(x)}</span>`;
+  return `<section class="card col g16"><div class="row between wrap g8"><div class="col g4"><span class="lbl">Themes</span><span class="muted" style="font-size:12px">${groups.length} themes · ${gbp(total)}${includeCrypto && accounts().some((x) => x.cat === 'Crypto') ? ' · includes crypto balances' : ''}</span></div>
+      <div class="row g8">${cur ? `<button class="btn" data-act="theme" data-arg="">Show all holdings</button>` : ''}<input type="text" id="newTheme" placeholder="New theme, e.g. Space" style="width:200px;min-height:38px;font-size:13px"></div></div>
+    <div class="themebar" role="img" aria-label="Portfolio split by theme">${groups.map((x) => `<span style="flex:${x.value};background:${themeColour(x.name)}" title="${esc(x.name)} ${x.weight.toFixed(1)}%"></span>`).join('')}</div>
+    <div class="themegrid">${groups.map((x) => `<button class="themecard ${cur === x.name ? 'on' : ''}" data-act="theme" data-arg="${esc(x.name)}" style="--tc:${themeColour(x.name)}">
+      <span class="row between" style="width:100%"><span class="row g8"><span class="tdot"></span><b>${esc(x.name)}</b></span><span class="mono muted" style="font-size:12px">${x.weight.toFixed(1)}%</span></span>
+      <span class="mono" style="font-size:20px">${gbp(x.value)}</span>
+      <span class="row g12 mono" style="font-size:12px"><span class="muted">Today</span>${v(x.d1)}<span class="muted">1M</span>${v(x.m1)}<span class="muted">1Y</span>${v(x.y1)}</span>
+      <span class="muted" style="font-size:11px">${x.n} holding${x.n === 1 ? '' : 's'}</span></button>`).join('')}</div>
+    <span class="help">Themes are set automatically from each holding's name, type and sector. Change any holding's theme in the table below — your choice sticks. Click a theme to see just its holdings.</span></section>`;
+}
+
 function investmentsHtml() {
   const t = totals();
   const t212 = t.acc.filter((a) => a.t212);
   const sel = UI.hacct && t212.some((a) => a.id === UI.hacct) ? UI.hacct : 'all';
   const all = D.cache.positions || [];
-  const pos = (sel === 'all' ? all : all.filter((p) => p.acct === sel)).slice().sort((a, b) => b.value - a.value);
-  const tot = pos.reduce((s, p) => s + p.value, 0);
+  const acctPos = (sel === 'all' ? all : all.filter((p) => p.acct === sel)).slice().sort((a, b) => b.value - a.value);
+  const pos = UI.theme ? acctPos.filter((p) => themeOf(p) === UI.theme) : acctPos;
+  const tot = acctPos.reduce((s, p) => s + p.value, 0);
   const hp = (D.cache.perf || {}).holdings || {};
   const cov = (D.cache.perf || {}).coverage;
   const pc = (h, k) => h && h[k] ? `<span class="${h[k].pct >= 0 ? 'pos' : 'neg'}">${pct(h[k].pct)}</span>` : '<span class="muted">—</span>';
   if (!t212.length) return `<section class="card col g12"><span class="lbl">Investments</span><p class="empty" style="margin:0">Connect your Trading 212 accounts in Settings → Connections. Each account (your Stocks ISA and every Invest account) uses its own API key.</p><button class="btn primary" data-act="settingsTab" data-arg="connections" style="align-self:flex-start">Open Settings</button></section>`;
   return `${t212.length > 1 ? `<div class="row g8 wrap"><button class="tabchip ${sel === 'all' ? 'on' : ''}" data-act="hacct" data-arg="all" style="padding:0 14px">All Trading 212 <span class="mono muted">${gbp(t212.reduce((s, a) => s + a.bal, 0))}</span></button>${t212.map((a) => `<button class="tabchip ${sel === a.id ? 'on' : ''}" data-act="hacct" data-arg="${esc(a.id)}">${logo(a, 20)}${esc(a.type)} <span class="mono muted">${gbp(a.bal)}</span></button>`).join('')}</div>` : ''}
     <section class="card col g12"><span class="lbl">Performance vs S&amp;P 500${sel === 'all' ? '' : ' · ' + esc((t212.find((a) => a.id === sel) || {}).type || '')}</span>${D.cache.perf ? perfTable(sel === 'all' ? 'all' : sel, sel === 'all' ? t212 : t212.filter((a) => a.id === sel)) : '<span class="empty">Performance appears after the first price sync (a minute or two after connecting).</span>'}</section>
+    ${themesSection(acctPos, sel === 'all')}
     ${sel === 'all' ? perfChart('all') : ''}
-    <section class="card col g8" style="overflow-x:auto"><div class="row between"><span class="lbl">Holdings · ${pos.length}</span>${PARQET}</div>
-      ${pos.length ? `<table class="t" style="min-width:900px"><thead><tr><th scope="col" style="width:30%">Holding</th>${sel === 'all' && t212.length > 1 ? '<th scope="col" style="width:14%">Account</th>' : ''}<th scope="col" class="r">Value</th><th scope="col" class="r">Weight</th><th scope="col" class="r">Today</th><th scope="col" class="r">1 month</th><th scope="col" class="r">1 year</th><th scope="col" class="r">Total return</th></tr></thead><tbody>
-      ${pos.map((p) => { const h = hp[p.acct + '|' + p.ticker]; return `<tr><td><div class="row g12">${holdingLogo(p)}<div class="col"><span>${esc(p.name)}</span><span class="mono muted" style="font-size:11px">${esc(p.ysym || p.ticker)} · ${p.qty.toLocaleString('en-GB', { maximumFractionDigits: 4 })} shares</span></div></div></td>${sel === 'all' && t212.length > 1 ? `<td class="muted" style="font-size:13px">${esc(p.acctLabel || '')}</td>` : ''}<td class="mono r">${gbp(p.value, 2)}</td><td class="mono r">${tot ? (p.value / tot * 100).toFixed(1) + '%' : '—'}</td><td class="mono r">${pc(h, 'd1')}</td><td class="mono r">${pc(h, 'm1')}</td><td class="mono r">${pc(h, 'y1')}</td><td class="mono r ${p.pl >= 0 ? 'pos' : 'neg'}">${p.pl >= 0 ? '+' : ''}${gbp(p.pl, 2)}${p.cost ? ' · ' + pct(p.pl / p.cost * 100) : ''}</td></tr>`; }).join('')}
+    <section class="card col g8" style="overflow-x:auto"><div class="row between"><span class="lbl">Holdings · ${pos.length}${UI.theme ? ' · ' + esc(UI.theme) : ''}</span>${PARQET}</div>
+      ${pos.length ? `<table class="t" style="min-width:900px"><thead><tr><th scope="col" style="width:30%">Holding</th>${sel === 'all' && t212.length > 1 ? '<th scope="col" style="width:14%">Account</th>' : ''}<th scope="col" style="width:15%">Theme</th><th scope="col" class="r">Value</th><th scope="col" class="r">Weight</th><th scope="col" class="r">Today</th><th scope="col" class="r">1 month</th><th scope="col" class="r">1 year</th><th scope="col" class="r">Total return</th></tr></thead><tbody>
+      ${pos.map((p) => { const h = hp[p.acct + '|' + p.ticker]; return `<tr><td><div class="row g12">${holdingLogo(p)}<div class="col"><span>${esc(p.name)}</span><span class="mono muted" style="font-size:11px">${esc(p.ysym || p.ticker)} · ${p.qty.toLocaleString('en-GB', { maximumFractionDigits: 4 })} shares</span></div></div></td>${sel === 'all' && t212.length > 1 ? `<td class="muted" style="font-size:13px">${esc(p.acctLabel || '')}</td>` : ''}<td><label class="sr" for="th_${esc(holdingId(p))}_${esc(p.acct)}">Theme for ${esc(p.name)}</label><select class="themesel" id="th_${esc(holdingId(p))}_${esc(p.acct)}" data-themekey="${esc(holdingId(p))}" style="--tc:${themeColour(themeOf(p))}">${themeList().map((t) => `<option ${t === themeOf(p) ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></td><td class="mono r">${gbp(p.value, 2)}</td><td class="mono r">${tot ? (p.value / tot * 100).toFixed(1) + '%' : '—'}</td><td class="mono r">${pc(h, 'd1')}</td><td class="mono r">${pc(h, 'm1')}</td><td class="mono r">${pc(h, 'y1')}</td><td class="mono r ${p.pl >= 0 ? 'pos' : 'neg'}">${p.pl >= 0 ? '+' : ''}${gbp(p.pl, 2)}${p.cost ? ' · ' + pct(p.pl / p.cost * 100) : ''}</td></tr>`; }).join('')}
       </tbody></table>` : '<span class="empty">No open positions in this account.</span>'}
       ${cov && cov.missing && cov.missing.length ? `<span class="help">No price history for: ${esc(cov.missing.join(', '))} — these are left out of the period figures.</span>` : ''}</section>`;
 }
@@ -701,7 +772,7 @@ function generalHtml() {
   const s = D.settings;
   const sw = (k, l) => `<button class="switch ${s[k] ? 'on' : ''}" data-act="toggleSetting" data-arg="${k}"><span>${l}</span><span class="k"></span></button>`;
   return `<div class="grid2"><section class="card col g8"><span class="lbl">Behaviour</span>
-    ${sw('startWithWindows', 'Start with Windows (in the background)')}${sw('closeToTray', 'Closing the window keeps YASH HQ running in the tray')}${sw('notifications', 'Remind me 10 minutes before events')}${sw('reducedMotion', 'Reduce motion')}
+    ${sw('startWithWindows', 'Start with Windows (in the background)')}${sw('autoInstallUpdates', 'Install updates automatically when I\'m away')}${sw('closeToTray', 'Closing the window keeps YASH HQ running in the tray')}${sw('notifications', 'Remind me 10 minutes before events')}${sw('reducedMotion', 'Reduce motion')}
     <span class="help">Show the window from anywhere with <b>Ctrl + Shift + Y</b>. Quit fully from the tray icon.</span></section>
   <section class="card conn" data-conn="general"><span class="lbl">Details</span>${set('name', 'Your name', 'Yash')}${set('syncMinutes', 'Calendar and mail refresh (minutes)', '15', 'number')}
     <div class="grid2" style="grid-template-columns:repeat(2,minmax(0,1fr))">${set('aiPriceInPerMTok', 'AI input price ($ per million tokens)', '1', 'number')}${set('aiPriceOutPerMTok', 'AI output price ($ per million tokens)', '5', 'number')}</div>
@@ -709,7 +780,7 @@ function generalHtml() {
     <span class="help">YASH HQ ${esc(D.version)} · data stays in your Windows profile.</span></section>
   <section class="card col g12"><span class="lbl">Updates</span><span style="font-size:15px">Version ${esc(D.version)}</span><span class="help">${updateLine()}</span>
     <div class="row g8 wrap">${(D.update || {}).state === 'ready' ? '<button class="btn primary" data-act="installUpdate">Restart to update</button>' : '<button class="btn" data-act="checkUpdates">Check for updates</button>'}<button class="btn" data-act="openReleases">What's new</button></div>
-    <span class="help">YASH HQ checks for updates when it starts and every 4 hours, downloads them quietly, and installs them when you restart. Your keys and data are kept.</span></section></div>`;
+    <span class="help">Checks for updates when it starts and every hour, and downloads them quietly. With automatic install on, an update installs itself while the app is in the tray or your PC has been idle for 10 minutes, and comes back exactly as it was. Your keys and data are always kept.</span></section></div>`;
 }
 function updateLine() {
   const u = D.update || {};
@@ -787,6 +858,7 @@ function answer(q) {
   if (/tomorrow/.test(s)) { const l = dayEvents(1); return l.length ? 'Tomorrow:\n' + l.map((e) => `• ${e.allDay ? 'All day' : hm(e.start)} ${e.title}`).join('\n') : 'Nothing in the diary tomorrow.'; }
   if (/diary|calendar|today|schedule|meeting|event/.test(s)) { const l = withClashes(dayEvents(0)); return l.length ? 'Today:\n' + l.map((e) => `• ${e.allDay ? 'All day' : hm(e.start)} ${e.title}${e.clash ? ' (clash)' : ''}`).join('\n') : 'Nothing in the diary today.'; }
   if (/mail|email|inbox/.test(s)) { const m = D.cache.mail || []; return m.length ? 'Unread:\n' + m.slice(0, 6).map((x) => `• ${x.from} — ${x.subject}`).join('\n') : 'No unread mail in the last three days.'; }
+  if (/theme|sector|defen|robot|commodit|real estate|\bai\b/.test(s)) { const g = themeGroups(D.cache.positions || [], true); return g.length ? 'By theme:\n' + g.map((x) => `• ${x.name} ${gbp(x.value)} (${x.weight.toFixed(0)}%)${x.d1 != null ? ', today ' + pct(x.d1) : ''}`).join('\n') : 'Connect Trading 212 to see your themes.'; }
   if (/hold|position|portfolio|trading 212|t212/.test(s)) { const p = D.cache.positions || []; return p.length ? 'Largest holdings:\n' + p.slice(0, 6).map((x) => `• ${x.name} ${gbp(x.value)} (${x.pl >= 0 ? '+' : ''}${gbp(x.pl)})`).join('\n') : 'Connect Trading 212 to see holdings.'; }
   if (/gold|btc|bitcoin|price|market|s&p|spy|nasdaq/.test(s)) { const q = quotesList(); return q.length ? q.map((x) => `• ${x.symbol} ${fmtPrice(x.price)} (${pct(x.changePct)})`).join('\n') : 'Add a Twelve Data key for live prices.'; }
   if (/gita|verse|dharma/.test(s)) { const v = verse(); return `Bhagavad Gītā ${v.ref}: ${v.en}`; }
@@ -841,7 +913,7 @@ const ACT = {
   },
   openAcct: (id) => { UI.view = 'money'; UI.acct = id; render(); $('#main').scrollTop = 0; },
   closeAcct: () => { UI.acct = null; render(); },
-  hacct: (id) => { UI.hacct = id; render(); },
+  hacct: (id) => { UI.hacct = id; UI.theme = null; render(); },
   toggleRight: () => { UI.rightOpen = !UI.rightOpen; render(); },
   openPal, openAI,
   closeAI: () => { UI.ai = false; renderOverlay(); },
@@ -855,6 +927,7 @@ const ACT = {
   wtab2: (k) => { UI.wtab2 = k; UI.view = 'work'; render(); },
   area: (k) => { UI.area = k; render(); },
   prange: (k) => { UI.prange = k; render(); },
+  theme: (k) => { UI.theme = k || null; render(); },
   focusToggle: () => {
     if (UI.focusEnd) { UI.focusLeft = focusRemaining(); UI.focusEnd = null; clearInterval(UI.focusT); render(); return; }
     const left = UI.focusLeft && UI.focusLeft > 0 ? UI.focusLeft : FOCUS_MIN * 60;
@@ -947,6 +1020,12 @@ document.addEventListener('click', (e) => {
   const fn = ACT[el.dataset.act];
   if (fn) fn(el.dataset.arg, el, e);
 });
+document.addEventListener('change', (e) => {
+  const k = e.target.dataset && e.target.dataset.themekey;
+  if (!k) return;
+  const themeOverrides = { ...(D.local.themeOverrides || {}), [k]: e.target.value };
+  saveLocal({ themeOverrides }); e.target.blur(); render();
+});
 document.addEventListener('input', (e) => {
   if (e.target.id === 'palq') { UI.q = e.target.value; UI.sel = 0; $('#pallist').innerHTML = palList(); }
   if (e.target.id === 'journal') { clearTimeout(UI.jt); const v = e.target.value; UI.jt = setTimeout(() => { const journal = { ...(D.local.journal || {}), [dayKey()]: v }; saveLocal({ journal }); }, 500); }
@@ -970,6 +1049,11 @@ document.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') { e.preventDefault(); if (f[UI.sel]) f[UI.sel][2](); else { const q = UI.q; closePal(); openAI(); askAI(q); } }
   }
   if (e.target.id === 'aiq' && e.key === 'Enter') { askAI(e.target.value); e.target.value = ''; }
+  if (e.key === 'Enter' && e.target.id === 'newTheme' && e.target.value.trim()) {
+    const name = e.target.value.trim().slice(0, 30);
+    if (!themeList().includes(name)) saveLocal({ customThemes: [...(D.local.customThemes || []), name] });
+    e.target.value = ''; e.target.blur(); toast(`Theme "${name}" added — pick it for any holding below`); render(); return;
+  }
   if (e.key === 'Enter' && (e.target.id === 'quickTask' || e.target.id === 'areaTask') && e.target.value.trim()) {
     const t = { id: uid(), t: e.target.value.trim(), done: false, key: e.target.id === 'quickTask', area: e.target.dataset.area || null };
     saveLocal({ tasks: [...(D.local.tasks || []), t] }); e.target.value = ''; e.target.blur(); render();
