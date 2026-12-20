@@ -1,0 +1,943 @@
+/* YASH HQ — interface. Runs sandboxed; talks to the system only through window.yash (preload.js). */
+'use strict';
+
+// ---------------------------------------------------------------- helpers
+const $ = (s, r = document) => r.querySelector(s);
+const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const gbp = (n, dp = 0) => (n < 0 ? '−£' : '£') + Math.abs(Number(n) || 0).toLocaleString('en-GB', { minimumFractionDigits: dp, maximumFractionDigits: dp });
+const pct = (n) => (n >= 0 ? '+' : '−') + Math.abs(n).toFixed(1) + '%';
+const hm = (ms) => new Date(ms).toTimeString().slice(0, 5);
+const dayStart = (off = 0) => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), d.getDate() + off).getTime(); };
+const dayKey = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const ago = (ms) => { if (!ms) return 'never'; const m = Math.round((Date.now() - ms) / 60000); return m < 1 ? 'just now' : m < 60 ? m + ' min ago' : Math.round(m / 60) + ' h ago'; };
+const hexA = (hex, a) => { const n = parseInt(String(hex || '#80E4FF').slice(1), 16); return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${a})`; };
+const uid = () => Math.random().toString(36).slice(2, 10);
+const SRC = { google: ['Google', '#A78BFA'], icloud: ['iCloud', '#80E4FF'], outlook: ['Outlook', '#7AA2F7'], ics: ['Calendar link', '#D4B47B'], local: ['Local', '#6EE7B7'] };
+const srcOf = (s) => SRC[s] || ['Calendar', '#8996A8'];
+
+const ICONS = {
+  command: 'M4 4h7v7H4zM13 4h7v4h-7zM13 10h7v10h-7zM4 13h7v7H4z', wealth: 'M3 17l5-5 4 4 8-8M15 8h5v5', investments: 'M4 20V11M10 20V5M16 20v-6M21 20H3',
+  markets: 'M3 12h4l3-8 4 16 3-8h4', swing: 'M7 3v4M7 17v4M5 7h4v10H5zM17 5v3M17 16v3M15 8h4v8h-4z', diary: 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4',
+  mail: 'M3 6h18v12H3zM3 7l9 6 9-6', university: 'M2 9l10-5 10 5-10 5zM6 11v5c3 2 9 2 12 0v-5', career: 'M4 8h16v11H4zM9 8V5h6v3M4 13h16',
+  projects: 'M3 7h7l2 2h9v10H3z', health: 'M3 12h4l2-4 4 8 2-4h6', dharma: 'M12 3v3M12 18v3M3 12h3M18 12h3M12 8a4 4 0 1 0 0 8a4 4 0 1 0 0-8',
+  goals: 'M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18M12 7a5 5 0 1 0 0 10a5 5 0 1 0 0-10M12 11a1 1 0 1 0 0 2a1 1 0 1 0 0-2',
+  settings: 'M12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2'
+};
+const NAV_GROUPS = [
+  ['Overview', [['command', 'Command centre']]],
+  ['Money', [['wealth', 'Private wealth'], ['investments', 'Holdings'], ['markets', 'Market intelligence'], ['swing', 'Swing trading']]],
+  ['Life', [['diary', 'Calendar'], ['mail', 'Gmail'], ['university', 'University'], ['career', 'Career'], ['projects', 'Projects'], ['health', 'Health'], ['goals', 'Goals'], ['dharma', 'Dharma']]],
+  ['', [['settings', 'Settings']]]
+];
+const NAV = NAV_GROUPS.flatMap((g) => g[1]);
+const AREAS = { university: 'Modules, coursework and deadlines', career: 'Applications, interviews and prep', projects: 'Ventures and side projects', health: 'Training, sleep and recovery', goals: 'Long-range targets' };
+const TITLES = { command: 'Command centre', wealth: 'Private wealth', markets: 'Market intelligence', diary: 'Diary', mail: 'Gmail', dharma: 'Dharma', settings: 'Settings', university: 'University', career: 'Career', projects: 'Projects', health: 'Health', goals: 'Goals' };
+const svgIcon = (d, size = 20, sw = 1.6) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"/></svg>`;
+const MONO = `<svg width="36" height="36" viewBox="0 0 48 48" fill="none" aria-hidden="true"><circle cx="24" cy="24" r="21" stroke="#80E4FF" stroke-opacity=".35" stroke-width="1.2" stroke-dasharray="104 28" transform="rotate(-62 24 24)"/><path d="M14 13 L24 24 L34 13 M24 24 V37" stroke="#F2F5F9" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><circle cx="24" cy="24" r="2.6" fill="#80E4FF"/><circle cx="41.5" cy="14" r="1.8" fill="#A78BFA"/></svg>`;
+
+// ---------------------------------------------------------------- state
+let D = null; // snapshot from the main process
+let mouseDown = false;
+const UI = {
+  view: 'command', navOpen: false, rightOpen: true, range: '1Y', wtab: 'overview', sym: null, bars: null, barsErr: '',
+  ind: { sma: true, ema: false, bb: false }, dview: 'day', dayOff: 0, focus: false, openEv: null,
+  pal: false, q: '', sel: 0, ai: false, orb: 'idle', msgs: [], verseOff: 0, medi: 300, mediOn: false,
+  sp: null, spLists: null, toast: '', stab: 'connections', pending: false, results: {}
+};
+
+// ---------------------------------------------------------------- derived data
+function accounts() {
+  const live = (D.cache.accounts || []).map((a) => ({ ...a, live: true }));
+  const manual = (D.local.manual || []).filter((a) => Number(a.bal) || Number(a.notional)).map((a) => ({ ...a, live: false }));
+  return [...live, ...manual];
+}
+function totals() {
+  const acc = accounts();
+  let nw = 0, assets = 0, liab = 0; const byCat = {};
+  for (const a of acc) { const b = Number(a.bal) || 0; nw += b; if (b < 0) liab += b; else { assets += b; byCat[a.cat || 'Other'] = (byCat[a.cat || 'Other'] || 0) + b; } }
+  return { nw, assets, liab, byCat, acc };
+}
+function netHistory() {
+  const h = (D.local.history || []).slice();
+  const t = totals().nw;
+  if (t) { const k = dayKey(); const i = h.findIndex((x) => x.d === k); if (i >= 0) h[i] = { d: k, v: t }; else h.push({ d: k, v: t }); }
+  return h;
+}
+function events() { return (D.cache.events || []).slice().sort((a, b) => a.start - b.start); }
+function dayEvents(off) { const s = dayStart(off), e = s + 86400000; return events().filter((x) => x.start < e && x.end > s); }
+function withClashes(list) {
+  const timed = list.filter((e) => !e.allDay);
+  return list.map((e) => ({ ...e, clash: !e.allDay && timed.some((o) => o.id !== e.id && e.start < o.end && o.start < e.end) }));
+}
+function openTasks(area) { return (D.local.tasks || []).filter((t) => !t.done && (!area || t.area === area)); }
+function quotesList() { return (D.settings.watchlist || []).map((s) => (D.cache.quotes || {})[s]).filter(Boolean); }
+function statusSummary() {
+  const st = D.cache.status || {}; const keys = Object.keys(st);
+  const bad = keys.filter((k) => !st[k].ok);
+  return { total: keys.length, bad, ok: keys.length - bad.length };
+}
+function verse() { const vs = window.VERSES; const d = new Date(); const doy = Math.floor((dayStart() - new Date(d.getFullYear(), 0, 0)) / 86400000); return vs[(((doy + UI.verseOff) % vs.length) + vs.length) % vs.length]; }
+function greeting() { const h = new Date().getHours(); return h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening'; }
+function upcoming() { const now = Date.now(); return events().filter((e) => !e.allDay && e.end > now).slice(0, 6); }
+function dayChange() { const h = netHistory(); if (h.length < 2) return null; return h[h.length - 1].v - h[h.length - 2].v; }
+
+// ---------------------------------------------------------------- shell
+function render(quiet = false) {
+  if (!D) return;
+  if (quiet && UI.view === 'settings') { UI.pending = false; return; }
+  const a = document.activeElement;
+  if (quiet && ((a && $('#app').contains(a) && /INPUT|TEXTAREA|SELECT/.test(a.tagName)) || mouseDown)) { UI.pending = true; return; }
+  UI.pending = false;
+  const view = UI.view;
+  const keepMain = $('#main') ? $('#main').scrollTop : 0, keepSide = $('.side') ? $('.side').scrollTop : 0;
+  const showSide = UI.rightOpen && !UI.focus && !['dharma', 'settings'].includes(view);
+  $('#app').innerHTML = `
+  <div class="shell ${view === 'dharma' ? 'dharma' : ''} ${D.settings.reducedMotion ? 'rm' : ''} ${quiet ? 'quiet' : ''}">
+    <div class="body">
+      ${navHtml()}
+      <main class="main" id="main">${headHtml()}${viewHtml()}</main>
+      ${showSide ? `<aside class="side" aria-label="Personal intelligence">${sideHtml()}</aside>` : ''}
+    </div>
+    ${UI.focus ? '' : statusHtml()}
+  </div>`;
+  document.body.classList.toggle('rm', !!D.settings.reducedMotion);
+  if ($('#main')) $('#main').scrollTop = keepMain;
+  if ($('.side')) $('.side').scrollTop = keepSide;
+  afterRender();
+}
+
+function navHtml() {
+  const active = view2nav();
+  const open = D.settings.navOpen !== false;
+  return `<nav class="nav ${open ? 'open' : ''}" aria-label="Main">
+    <div class="row between" style="padding:2px 4px 14px"><div class="brand">${MONO}${open ? '<span><b>YASH HQ</b><small>Your world. One intelligent system.</small></span>' : ''}</div></div>
+    ${NAV_GROUPS.map(([g, items]) => `<div class="navgroup">${open && g ? `<span class="navlabel">${g}</span>` : '<span class="navsep"></span>'}${items.map(([id, label]) => `<button class="navi ${active === id ? 'on' : ''}" data-act="go" data-arg="${id}" title="${label}" aria-label="${label}"${active === id ? ' aria-current="page"' : ''}>${svgIcon(ICONS[id])}${open ? `<span>${label}</span>` : ''}</button>`).join('')}</div>`).join('')}
+    <button class="navi navtoggle" data-act="toggleNav" aria-label="${open ? 'Collapse' : 'Expand'} menu">${svgIcon(open ? 'M15 6l-6 6 6 6' : 'M9 6l6 6-6 6')}${open ? '<span>Collapse menu</span>' : ''}</button>
+  </nav>`;
+}
+function view2nav() { if (UI.view === 'wealth' && UI.wtab === 'holdings' && !UI.acct) return 'investments'; return UI.view; }
+
+function headHtml() {
+  const d = new Date();
+  const date = d.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+  const title = UI.view === 'command' ? `${greeting()}, ${esc(D.settings.name || 'Yash')}` : TITLES[UI.view];
+  return `<header class="head">
+    <div class="col" style="min-width:0">
+      <span class="lbl" id="clock">${date} · ${hm(Date.now())}</span>
+      <h1>${title}</h1>
+      <p>${headline()}</p>
+    </div>
+    <div class="tools">
+      <button class="search" data-act="openPal">${svgIcon('M11 4a7 7 0 1 0 0 14a7 7 0 1 0 0-14M20 20l-3.5-3.5', 16, 1.8)}<span style="flex:1;text-align:left">Ask or jump to…</span><span class="kbd">Ctrl K</span></button>
+      <button class="btn iconbtn ${UI.rightOpen ? 'on' : ''}" data-act="toggleRight" aria-label="Toggle side panel">${svgIcon('M3 4h18v16H3zM15 4v16', 18)}</button>
+      <button class="orb ${UI.orb}" data-act="openAI" aria-label="Open YASH AI"><span class="r1"></span><span class="r2"></span><span class="pt"></span><span class="core"></span></button>
+    </div>
+  </header>`;
+}
+
+function headline() {
+  const v = UI.view;
+  if (v === 'command') {
+    const parts = [];
+    const ch = dayChange();
+    if (ch !== null && Math.abs(ch) >= 1) parts.push(`${ch >= 0 ? 'Up' : 'Down'} ${gbp(Math.abs(ch))} since yesterday.`);
+    const nx = upcoming()[0];
+    if (nx) parts.push(`Next: ${esc(nx.title)} at ${hm(nx.start)}${nx.start >= dayStart(1) ? (nx.start < dayStart(2) ? ' tomorrow' : ' on ' + new Date(nx.start).toLocaleDateString('en-GB', { weekday: 'long' })) : ''}.`);
+    const unread = (D.cache.mail || []).length;
+    if (unread) parts.push(`${unread} unread email${unread > 1 ? 's' : ''} worth a look.`);
+    if (!parts.length) parts.push('Connect your accounts in Settings and this becomes your live morning view.');
+    return parts.join(' ') + ` <button class="linkbtn" data-act="openAI" style="font-size:15px">Today's briefing →</button>`;
+  }
+  return ({ wealth: 'Every account in one place — balances, holdings and tax wrappers.', markets: 'Live prices, charts and your holdings.', diary: 'iCloud, Google, Outlook and calendar links on one timeline.', mail: 'Unread mail from the last three days, without promotions or social.', dharma: 'A new verse every day. Read slowly.', settings: 'Connections, accounts, the daily briefing and app behaviour.' })[v] || AREAS[v] || '';
+}
+
+function statusHtml() {
+  const s = statusSummary();
+  const q = quotesList();
+  const tick = q.length ? q.concat(q).map((x) => `<span>${esc(x.symbol)} <span style="color:var(--text)">${fmtPrice(x.price)}</span> <span class="${x.changePct >= 0 ? 'pos' : 'neg'}">${pct(x.changePct)}</span></span>`).join('') : '<span>Add a Twelve Data key in Settings for live prices</span>';
+  const health = !s.total ? ['#8996A8', 'No connections yet'] : s.bad.length ? ['#FB7185', `${s.bad.length} connection${s.bad.length > 1 ? 's need' : ' needs'} attention`] : ['#6EE7B7', `All ${s.total} connections healthy`];
+  const lse = lseOpen();
+  const u = D.update || {};
+  const upd = u.state === 'ready' ? `<button class="plain updbtn" data-act="installUpdate">Update ${esc(u.version)} ready · Restart</button>` : u.state === 'downloading' ? `<span style="color:var(--ice)">Downloading update ${esc(u.version)} · ${u.progress || 0}%</span>` : '';
+  return `<footer class="status">${upd}
+    <button class="plain" data-act="go" data-arg="settings"><span class="dot" style="background:${health[0]};box-shadow:0 0 6px ${health[0]}"></span>${health[1]}</button>
+    <button class="plain" data-act="syncNow">${D.syncing ? 'Syncing…' : 'Synced ' + ago(D.cache.lastSync) + ' ↻'}</button>
+    <span style="color:${lse ? '#6EE7B7' : '#8996A8'}">LSE ${lse ? 'open' : 'closed'}</span>
+    <span>Local data · ${D.encrypted ? 'keys encrypted' : 'keys not encrypted'}</span>
+    <div class="tickwrap"><div class="tick">${tick}</div></div>
+  </footer>`;
+}
+function lseOpen() { const d = new Date(); const m = d.getHours() * 60 + d.getMinutes(); return d.getDay() > 0 && d.getDay() < 6 && m >= 480 && m < 990; }
+function fmtPrice(p) { return p >= 1000 ? p.toLocaleString('en-GB', { maximumFractionDigits: 0 }) : p >= 10 ? p.toFixed(2) : p.toFixed(4); }
+
+// ---------------------------------------------------------------- side panel
+function sideHtml() {
+  const today = withClashes(dayEvents(0)).filter((e) => !e.allDay);
+  const now = Date.now();
+  const tasks = (D.local.tasks || []).filter((t) => !t.done || t.doneDay === dayKey()).sort((a, b) => (b.key ? 1 : 0) - (a.key ? 1 : 0)).slice(0, 6);
+  const log = (D.local.habitLog || {})[dayKey()] || {};
+  const habits = D.local.habits || [];
+  const done = habits.filter((h) => log[h]).length;
+  return `
+  <div id="sp">${spotifyHtml()}</div>
+  <section class="col g12">
+    <div class="row between"><span class="lbl">Today</span><button class="linkbtn" data-act="go" data-arg="diary" style="font-size:12px">Diary →</button></div>
+    ${today.length ? `<div class="tl">${today.map((e) => `<button class="tle ${e.important ? 'imp' : ''} ${e.end < now ? 'past' : ''}" data-act="openEvent" data-arg="${esc(e.id)}">
+      <i style="background:${e.important ? '#D4B47B' : srcOf(e.src)[1]};${e.important ? 'box-shadow:0 0 10px rgba(212,180,123,.8)' : ''}"></i>
+      <span class="row g8"><span class="mono" style="font-size:11px;color:var(--muted)">${hm(e.start)}</span>${e.important ? '<span class="chip gold">Priority</span>' : ''}${e.clash ? '<span class="chip neg">Clash</span>' : ''}</span>
+      <span style="font-size:13px;${e.important ? 'font-weight:600' : 'color:var(--soft)'}">${esc(e.title)}</span></button>`).join('')}</div>` : `<div class="empty">${D.cache.events && D.cache.events.length ? 'Nothing else today.' : 'Connect a calendar in Settings to see your day here.'}</div>`}
+  </section>
+  <section class="col g4">
+    <div class="row between"><span class="lbl">Priorities</span><span class="lbl">${(D.local.tasks || []).filter((t) => t.done && t.doneDay === dayKey()).length}/${tasks.length}</span></div>
+    ${tasks.map((t) => `<button class="item" data-act="toggleTask" data-arg="${t.id}" style="justify-content:flex-start"><span style="width:18px;height:18px;border-radius:50%;border:1.5px solid ${t.done ? '#6EE7B7' : '#3A4658'};background:${t.done ? '#6EE7B7' : 'transparent'};display:grid;place-items:center;flex:0 0 auto;color:#050609;font-size:11px;font-weight:700">${t.done ? '✓' : ''}</span><span class="t" style="font-size:13px;${t.done ? 'color:var(--muted);text-decoration:line-through' : ''}">${esc(t.t)}</span>${t.key && !t.done ? '<span class="chip gold" style="margin-left:auto">Key</span>' : ''}</button>`).join('')}
+    <input type="text" id="quickTask" placeholder="Add a priority and press Enter" style="margin-top:6px;min-height:38px;font-size:13px">
+  </section>
+  <section class="col g8">
+    <div class="row between"><span class="lbl">Unread mail</span>${(D.cache.mail || []).length ? `<button class="linkbtn" data-act="go" data-arg="mail" style="font-size:12px">All →</button>` : ''}</div>
+    ${(D.cache.mail || []).slice(0, 3).map((m) => `<button class="plain" data-act="openMail" data-arg="${esc(m.id)}" style="text-align:left;padding:12px 14px;border-radius:16px;background:rgba(255,255,255,.03);display:flex;flex-direction:column;gap:3px;${m.important ? 'box-shadow:inset 0 0 0 1px rgba(212,180,123,.3)' : ''}"><span class="row between" style="font-size:12px"><span style="font-weight:500">${esc(m.from)}</span><span class="mono muted" style="font-size:11px">${hm(m.at)}</span></span><span style="font-size:12px;color:var(--soft)">${esc(m.subject)}</span></button>`).join('') || `<div class="empty">${D.secrets.googleRefresh ? 'Inbox zero for the last three days.' : 'Connect Google to see Gmail here.'}</div>`}
+  </section>
+  <section class="col g8">
+    <div class="row between"><span class="lbl">Habits</span><span class="lbl">${done}/${habits.length}</span></div>
+    <div class="row wrap g8">${habits.map((h) => `<button data-act="toggleHabit" data-arg="${esc(h)}" style="min-height:34px;padding:6px 12px;border-radius:999px;font-size:12px;border:1px solid ${log[h] ? 'rgba(110,231,183,.45)' : '#242D3A'};background:${log[h] ? 'rgba(110,231,183,.08)' : 'transparent'};color:${log[h] ? '#6EE7B7' : 'var(--soft)'}">${log[h] ? '✓ ' : ''}${esc(h)}</button>`).join('')}</div>
+  </section>
+  ${insight() ? `<section style="padding:18px;border-radius:20px;background:linear-gradient(140deg,rgba(167,139,250,.1),rgba(128,228,255,.04))" class="col g8"><span class="lbl" style="color:var(--violet)">Insight</span><span style="font-size:13px;line-height:1.6;color:#D5DCE6">${insight()}</span></section>` : ''}`;
+}
+
+function insight() {
+  const t = totals();
+  const today = withClashes(dayEvents(0));
+  const clash = today.filter((e) => e.clash);
+  if (clash.length >= 2) return `${esc(clash[0].title)} overlaps ${esc(clash[1].title)} today — worth moving one.`;
+  const cash = t.byCat.Cash || 0;
+  if (t.assets > 0 && cash / t.assets > 0.45) return `Cash is ${Math.round(cash / t.assets * 100)}% of your assets. If some of it is long-term money, your ISA allowance has ${gbp(Math.max(0, 20000 - (D.local.allowances.isaUsed || 0)))} left this tax year.`;
+  const cfd = (D.local.manual || []).find((a) => a.id === 't212cfd' && Number(a.notional));
+  if (cfd && t.nw > 0) return `Your CFD notional exposure (${gbp(cfd.notional)}) is ${(cfd.notional / t.nw * 100).toFixed(0)}% of your net worth. A 5% move against it costs about ${gbp(cfd.notional * 0.05)}.`;
+  const nx = upcoming()[0];
+  if (nx && nx.start - Date.now() > 2 * 3600000 && nx.start < dayStart(1)) return `You have ${Math.round((nx.start - Date.now()) / 3600000)} clear hours before ${esc(nx.title)} — good time for deep work.`;
+  return '';
+}
+
+function spotifyHtml() {
+  if (!D.secrets.spotifyRefresh) return `<button class="sp plain" data-act="go" data-arg="settings" style="width:100%;text-align:left"><span class="art" style="display:grid;place-items:center;color:#1ED760">${svgIcon('M9 18V5l12-2v13M9 18a3 3 0 1 1-6 0a3 3 0 0 1 6 0M21 16a3 3 0 1 1-6 0a3 3 0 0 1 6 0', 22)}</span><span class="col g4"><span style="font-size:13px">Connect Spotify</span><span class="muted" style="font-size:12px">Now playing and controls, right here</span></span></button>`;
+  const s = UI.sp;
+  const art = s && s.art ? `<img src="${esc(s.art)}" alt="">` : `<span class="art"></span>`;
+  const title = s && s.title ? esc(s.title) : (s && s.error ? esc(s.error) : 'Nothing playing');
+  const artist = s && s.artist ? esc(s.artist) + (s.device ? ' · ' + esc(s.device) : '') : 'Open Spotify on any device';
+  const play = s && s.playing;
+  return `<div class="sp">${art}<div class="col g4" style="flex:1;min-width:0"><span style="font-size:13px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${title}</span><span class="muted" style="font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${artist}</span>
+    <div class="row g8" style="margin-top:4px"><button class="spbtn" data-act="sp" data-arg="previous" aria-label="Previous">${svgIcon('M19 20L9 12l10-8zM5 19V5', 14, 2)}</button><button class="spbtn" data-act="sp" data-arg="${play ? 'pause' : 'play'}" aria-label="${play ? 'Pause' : 'Play'}" style="background:#1ED760;color:#04140A">${svgIcon(play ? 'M6 4h4v16H6zM14 4h4v16h-4z' : 'M6 4l14 8-14 8z', 14, 2)}</button><button class="spbtn" data-act="sp" data-arg="next" aria-label="Next">${svgIcon('M5 4l10 8-10 8zM19 5v14', 14, 2)}</button><button class="spbtn" data-act="spLists" aria-label="Playlists" style="margin-left:auto">${svgIcon('M3 6h13M3 12h13M3 18h8M18 15v6M15 18h6', 14, 2)}</button></div></div></div>
+    ${UI.spLists ? `<div class="col g4 fade" style="margin-top:8px;max-height:200px;overflow:auto">${UI.spLists.map((p, i) => `<button class="item" data-act="spPlay" data-arg="${i}" style="padding:6px 4px;font-size:12px"><span class="t muted">${esc(p.name)}</span><span class="muted">▶</span></button>`).join('') || '<span class="empty">No playlists found.</span>'}</div>` : ''}`;
+}
+
+// ---------------------------------------------------------------- views
+function viewHtml() {
+  const v = UI.view;
+  if (v === 'command') return commandView();
+  if (v === 'wealth') return wealthView();
+  if (v === 'markets') return marketsView();
+  if (v === 'diary') return diaryView();
+  if (v === 'dharma') return dharmaView();
+  if (v === 'mail') return mailView();
+  if (v === 'settings') return settingsView();
+  if (AREAS[v]) return areaView(v);
+  return '';
+}
+
+function rangeSlice(h) {
+  const days = { '1M': 31, '3M': 92, '6M': 183, '1Y': 366, ALL: 100000 }[UI.range];
+  const cut = Date.now() - days * 86400000;
+  return h.filter((x) => new Date(x.d).getTime() >= cut);
+}
+
+function linePath(vals, W, H, pad, mn, mx) {
+  return vals.map((v, i) => `${i ? 'L' : 'M'}${(vals.length === 1 ? W : i / (vals.length - 1) * W).toFixed(1)} ${(H - pad - (v - mn) / ((mx - mn) || 1) * (H - 2 * pad)).toFixed(1)}`).join('');
+}
+
+function heroChart(id) {
+  const h = rangeSlice(netHistory());
+  if (h.length < 2) return `<div class="chart" style="display:grid;place-items:center"><div class="empty" style="text-align:center;max-width:420px">${h.length ? 'Your net-worth history starts today. YASH HQ records a snapshot every day, so this chart fills in automatically.' : 'Connect an account or enter balances in Settings → Accounts to start your net-worth history.'}</div></div>`;
+  const vals = h.map((x) => x.v);
+  const mn = Math.min(...vals) * 0.995, mx = Math.max(...vals) * 1.005;
+  const d = linePath(vals, 1000, 300, 16, mn, mx);
+  UI.chartData = { h, mn, mx };
+  return `<div class="chart" id="${id}" data-hover="1"><svg viewBox="0 0 1000 300" preserveAspectRatio="none" role="img" aria-label="Net worth history">
+    <defs><linearGradient id="g_${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#80E4FF" stop-opacity=".22"/><stop offset="1" stop-color="#80E4FF" stop-opacity="0"/></linearGradient></defs>
+    <path d="${d}L1000 300L0 300Z" fill="url(#g_${id})"/><path class="draw" d="${d}" fill="none" stroke="#80E4FF" stroke-width="2" vector-effect="non-scaling-stroke" style="filter:drop-shadow(0 0 8px rgba(128,228,255,.5))"/></svg><div class="hov"></div></div>`;
+}
+
+function commandView() {
+  const t = totals();
+  const h = rangeSlice(netHistory());
+  const ret = h.length > 1 ? (h[h.length - 1].v / h[0].v - 1) * 100 : null;
+  const ch = dayChange();
+  const nx = upcoming();
+  const q = quotesList().slice(0, 4);
+  const acc = t.acc.slice().sort((a, b) => b.bal - a.bal).slice(0, 4);
+  return `<div class="col fade" style="gap:32px">
+  <section class="col g8">
+    <div class="row between wrap" style="align-items:flex-end;gap:24px">
+      <div class="col" style="gap:14px"><span class="lbl">Net worth · all accounts</span>
+        <div class="nw" data-count="${t.nw}">${gbp(t.nw)}</div>
+        <div class="row g12 wrap" style="font-size:13px;color:var(--muted)">${ch !== null ? `<span class="pill ${ch >= 0 ? 'pos' : 'neg'}">${ch >= 0 ? '▲' : '▼'} ${gbp(Math.abs(ch))}</span><span>since yesterday</span>` : ''}${ret !== null ? `<span class="pill ${ret >= 0 ? 'pos' : 'neg'}">${pct(ret)}</span><span>over this range</span>` : ''}<span>${t.acc.length} account${t.acc.length === 1 ? '' : 's'}</span></div>
+      </div>
+      <div class="seg">${['1M', '3M', '6M', '1Y', 'ALL'].map((k) => `<button class="${UI.range === k ? 'on' : ''}" data-act="range" data-arg="${k}">${k}</button>`).join('')}</div>
+    </div>
+    ${heroChart('hero')}
+  </section>
+  <div class="grid3">
+    <section class="card col g16"><span class="lbl">Next up${nx[0] ? ' · ' + (nx[0].start < dayStart(1) ? 'Today' : nx[0].start < dayStart(2) ? 'Tomorrow' : new Date(nx[0].start).toLocaleDateString('en-GB', { weekday: 'long' })) : ''}</span>
+      ${nx[0] ? `<button class="plain col g4" data-act="openEvent" data-arg="${esc(nx[0].id)}" style="text-align:left"><span class="mono" style="font-size:30px;letter-spacing:-.02em">${hm(nx[0].start)}</span><span style="font-size:17px;font-weight:500">${esc(nx[0].title)}</span><span class="row g8 muted" style="font-size:12px"><span class="dot" style="background:${srcOf(nx[0].src)[1]};margin:0"></span>${srcOf(nx[0].src)[0]}${nx[0].loc ? ' · ' + esc(nx[0].loc) : ''}</span></button>
+      <div class="col" style="border-top:1px solid var(--line);padding-top:10px">${nx.slice(1, 4).map((e) => `<button class="item" data-act="openEvent" data-arg="${esc(e.id)}"><span class="t" style="font-size:13px;color:var(--soft)">${esc(e.title)}</span><span class="mono muted" style="font-size:12px">${e.start >= dayStart(1) ? new Date(e.start).toLocaleDateString('en-GB', { weekday: 'short' }) + ' ' : ''}${hm(e.start)}</span></button>`).join('')}</div>` : `<div class="empty">No upcoming events. ${D.cache.events && D.cache.events.length ? '' : '<button class="linkbtn" data-act="go" data-arg="settings">Connect a calendar →</button>'}</div>`}
+    </section>
+    <section class="card col g12"><div class="row between"><span class="lbl">Markets</span><span class="lbl" style="color:${lseOpen() ? '#6EE7B7' : 'var(--muted)'}">LSE ${lseOpen() ? 'open' : 'closed'}</span></div>
+      ${q.length ? q.map((x) => `<button class="item" data-act="pickSym" data-arg="${esc(x.symbol)}"><span class="t" style="font-size:14px;flex:1">${esc(x.symbol)}</span><span class="mono" style="font-size:14px">${fmtPrice(x.price)}</span><span class="pill ${x.changePct >= 0 ? 'pos' : 'neg'}" style="width:74px">${pct(x.changePct)}</span></button>`).join('') + `<button class="linkbtn" data-act="go" data-arg="markets" style="align-self:flex-start">Open terminal →</button>` : `<div class="empty">Add a free Twelve Data key to see live prices. <button class="linkbtn" data-act="go" data-arg="settings">Set up →</button></div>`}
+    </section>
+    <section class="card col g12"><div class="row between"><span class="lbl">Accounts</span><span class="lbl">${t.acc.length} tracked</span></div>
+      ${acc.length ? acc.map((a) => `<button class="item" data-act="openAcct" data-arg="${esc(a.id)}"><span class="row g12">${logo(a)}<span class="col"><span style="font-size:14px">${esc(a.name)}</span><span class="muted" style="font-size:12px">${esc(a.type || '')}${a.live ? '' : ' · manual'}</span></span></span><span class="mono ${a.bal < 0 ? 'neg' : ''}" style="font-size:14px">${gbp(a.bal)}</span></button>`).join('') + `<button class="linkbtn" data-act="go" data-arg="wealth" style="align-self:flex-start">All accounts →</button>` : `<div class="empty">No balances yet. <button class="linkbtn" data-act="go" data-arg="settings">Connect or add accounts →</button></div>`}
+    </section>
+  </div></div>`;
+}
+const initials = (n) => String(n || '?').split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
+// Provider logos: each company's own site icon, loaded from their domain. Falls back to initials offline.
+function logo(a, size = 34) {
+  const ini = esc(initials(a.name));
+  const tint = CAT_COLOR[a.cat] || '#80E4FF';
+  const fb = `<span class="badge" style="width:${size}px;height:${size}px;background:${hexA(tint, 0.12)};color:${tint};font-size:${Math.max(9, Math.round(size / 3.2))}px">${ini}</span>`;
+  const dom = String(a.logo || '').replace(/^https?:\/\//, '').replace(/\/.*$/, '');
+  if (!/^[a-z0-9.-]+\.[a-z]{2,}$/i.test(dom)) return fb;
+  return `<span class="logo" style="width:${size}px;height:${size}px;border-radius:${Math.round(size * 0.28)}px"><img data-logo="1" data-ini="${ini}" data-tint="${tint}" src="https://www.google.com/s2/favicons?domain=${encodeURIComponent(dom)}&sz=128" alt="${esc(a.name)} logo"></span>`;
+}
+document.addEventListener('error', (e) => {
+  const img = e.target;
+  if (!img || img.tagName !== 'IMG' || !img.dataset.logo) return;
+  const box = img.parentElement; const tint = img.dataset.tint || '#80E4FF';
+  box.className = 'badge'; box.style.background = hexA(tint, 0.12); box.style.color = tint; box.textContent = img.dataset.ini;
+}, true);
+
+// ---------- Private wealth ----------
+function seriesFor(id) {
+  if (!id) return netHistory();
+  const ah = D.local.acctHistory || {};
+  const out = Object.keys(ah).sort().filter((d) => ah[d][id] != null).map((d) => ({ d, v: ah[d][id] }));
+  const a = accounts().find((x) => x.id === id);
+  if (a && !a.stale) { const k = dayKey(); const i = out.findIndex((x) => x.d === k); if (i >= 0) out[i] = { d: k, v: Number(a.bal) }; else out.push({ d: k, v: Number(a.bal) }); }
+  return out;
+}
+function changeOver(series, days) {
+  if (series.length < 2) return null;
+  const last = series[series.length - 1];
+  let base;
+  if (days === Infinity) base = series[0];
+  else { const cut = dayKey(new Date(Date.now() - days * 86400000)); base = series.slice(0, -1).reverse().find((x) => x.d <= cut); }
+  if (!base) return null;
+  return { abs: last.v - base.v, pct: base.v ? (last.v - base.v) / Math.abs(base.v) * 100 : 0, since: base.d };
+}
+const PERIODS = [['Today', 1], ['This week', 7], ['This month', 30], ['This year', 365], ['All time', Infinity]];
+function perfStrip(series, allTimeOverride) {
+  const first = series[0];
+  return `<div class="perf">${PERIODS.map(([label, days]) => {
+    let c = changeOver(series, days);
+    if (days === Infinity && allTimeOverride) c = allTimeOverride;
+    const cls = !c ? 'flat' : c.abs >= 0 ? 'pos' : 'neg';
+    return `<div class="perfcell"><span class="lbl">${label}</span>${c ? `<span class="mono ${cls}" style="font-size:20px">${c.abs >= 0 ? '+' : '−'}${gbp(Math.abs(c.abs)).replace('−', '')}</span><span class="pill ${cls}">${pct(c.pct)}</span>${c.note ? `<span class="muted" style="font-size:11px">${esc(c.note)}</span>` : ''}` : `<span class="mono muted" style="font-size:20px">—</span><span class="muted" style="font-size:11px">${first ? 'Builds up from ' + new Date(first.d).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : 'No data yet'}</span>`}</div>`;
+  }).join('')}</div>`;
+}
+function t212Return(list) {
+  const t = list.filter((a) => a.t212);
+  if (!t.length) return null;
+  const cost = t.reduce((s, a) => s + (a.cost || 0), 0), pl = t.reduce((s, a) => s + (a.pl || 0) + (a.realized || 0), 0);
+  return cost ? { abs: pl, pct: pl / cost * 100, note: 'Investment return since you started' } : null;
+}
+function miniChart(series) {
+  if (series.length < 2) return `<div class="empty" style="padding:30px 0">A chart appears once there are two days of history.</div>`;
+  const v = series.map((x) => x.v); const mn = Math.min(...v), mx = Math.max(...v); const pad = (mx - mn) * 0.1 || 1;
+  const d = linePath(v, 1000, 160, 10, mn - pad, mx + pad);
+  return `<div style="position:relative;height:160px"><svg viewBox="0 0 1000 160" preserveAspectRatio="none" style="position:absolute;inset:0;width:100%;height:100%" aria-hidden="true"><path d="${d}L1000 160L0 160Z" fill="rgba(128,228,255,.08)"/><path d="${d}" fill="none" stroke="#80E4FF" stroke-width="2" vector-effect="non-scaling-stroke"/></svg></div>`;
+}
+const CAT_ORDER = ['Cash', 'Investments', 'Pension', 'Crypto', 'Leveraged', 'Liability', 'Other'];
+const CAT_COLOR = { Cash: '#80E4FF', Investments: '#A78BFA', Pension: '#6EE7B7', Crypto: '#D4B47B', Leveraged: '#FB7185', Liability: '#8996A8', Other: '#8996A8' };
+function acctRow(a) {
+  const s = seriesFor(a.id);
+  const cell = (days) => { const c = changeOver(s, days); return c ? `<span class="mono ${c.abs >= 0 ? 'pos' : 'neg'}" style="font-size:12px">${pct(c.pct)}</span>` : '<span class="mono muted" style="font-size:12px">—</span>'; };
+  return `<button class="arow" data-act="openAcct" data-arg="${esc(a.id)}">
+    <span class="row g12" style="min-width:0">${logo(a)}<span class="col" style="min-width:0"><span style="font-size:14px;font-weight:500">${esc(a.name)}</span><span class="muted" style="font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(a.type || '')}${a.live ? (a.stale ? ' · stale' : ' · live') : ' · manual'}</span></span></span>
+    <span class="mono ${a.bal < 0 ? 'neg' : ''}" style="font-size:15px;text-align:right">${gbp(a.bal, 2)}</span>${cell(1)}${cell(7)}${cell(30)}${cell(365)}<span class="muted" style="text-align:right">›</span></button>`;
+}
+
+function wealthView() {
+  const t = totals();
+  if (UI.acct) return accountDetail(UI.acct);
+  const tabs = [['overview', 'Overview'], ['accounts', 'Accounts'], ['holdings', 'Holdings'], ['tax', 'Tax wrappers']];
+  let body = '';
+  if (UI.wtab === 'overview') {
+    const cats = Object.entries(t.byCat).sort((a, b) => b[1] - a[1]);
+    let acc = 0; const stops = [];
+    cats.forEach(([k, v]) => { const p0 = acc / t.assets * 100; acc += v; const p1 = acc / t.assets * 100; stops.push(`${CAT_COLOR[k] || '#8996A8'} ${p0.toFixed(2)}% ${Math.max(p0, p1 - 0.6).toFixed(2)}%, transparent ${Math.max(p0, p1 - 0.6).toFixed(2)}% ${p1.toFixed(2)}%`); });
+    const ret = t212Return(t.acc);
+    body = `
+    <section class="col g16"><div class="row between wrap" style="align-items:flex-end;gap:20px"><div class="col g12"><span class="lbl">Net worth · ${t.acc.length} accounts</span><div class="nw" style="font-size:84px">${gbp(t.nw)}</div></div>
+      <div class="row g16 wrap"><div class="col g4"><span class="lbl">Assets</span><span class="mono" style="font-size:18px">${gbp(t.assets)}</span></div><div class="col g4"><span class="lbl">Owed</span><span class="mono neg" style="font-size:18px">${gbp(t.liab)}</span></div><div class="col g4"><span class="lbl">Dividends · 12m</span><span class="mono pos" style="font-size:18px">${gbp(D.cache.dividends12m || 0, 2)}</span></div></div></div>
+      ${perfStrip(netHistory())}
+      <span class="help">Changes in value include money you've added or withdrawn. ${ret ? `Trading 212 investment return to date: <span class="${ret.abs >= 0 ? 'pos' : 'neg'}">${ret.abs >= 0 ? '+' : '−'}${gbp(Math.abs(ret.abs)).replace('−', '')} (${pct(ret.pct)})</span>.` : ''}</span></section>
+    <div class="grid2">
+      <section class="card col g12" style="min-height:360px"><div class="row between wrap g8"><span class="lbl">Net worth history</span><div class="seg">${['1M', '3M', '6M', '1Y', 'ALL'].map((k) => `<button class="${UI.range === k ? 'on' : ''}" data-act="range" data-arg="${k}">${k}</button>`).join('')}</div></div>${heroChart('wchart')}</section>
+      <section class="card col g16"><span class="lbl">Allocation</span>${t.assets > 0 ? `<div class="row g16"><div style="width:150px;height:150px;border-radius:50%;background:conic-gradient(${stops.join(',')});display:grid;place-items:center;flex:0 0 auto"><div style="width:106px;height:106px;border-radius:50%;background:#0B0E14"></div></div><div class="col g8" style="flex:1">${cats.map(([k, v]) => `<div class="row g8" style="font-size:13px"><span style="width:8px;height:8px;border-radius:2px;background:${CAT_COLOR[k] || '#8996A8'}"></span><span style="flex:1;color:var(--soft)">${esc(k)}</span><span class="mono">${gbp(v)}</span><span class="mono muted" style="width:52px;text-align:right">${(v / t.assets * 100).toFixed(1)}%</span></div>`).join('')}</div></div>` : '<div class="empty">Add balances to see your allocation.</div>'}
+        <div class="col g4" style="border-top:1px solid var(--line);padding-top:12px"><span class="lbl" style="margin-bottom:4px">Largest accounts</span>${t.acc.slice().sort((a, b) => b.bal - a.bal).slice(0, 4).map((a) => `<button class="item" data-act="openAcct" data-arg="${esc(a.id)}"><span class="row g12">${logo(a, 28)}<span class="t" style="font-size:13px">${esc(a.name)} <span class="muted">· ${esc(a.type || '')}</span></span></span><span class="mono" style="font-size:13px">${gbp(a.bal)}</span></button>`).join('')}<button class="linkbtn" data-act="wtab" data-arg="accounts" style="align-self:flex-start">All accounts →</button></div></section>
+    </div>`;
+  } else if (UI.wtab === 'accounts') {
+    const groups = CAT_ORDER.map((c) => [c, t.acc.filter((a) => (a.cat || 'Other') === c)]).filter(([, l]) => l.length);
+    body = groups.length ? groups.map(([c, l]) => `<section class="card col" style="padding:18px 20px"><div class="row between" style="padding:0 6px 10px"><span class="row g8"><span style="width:8px;height:8px;border-radius:2px;background:${CAT_COLOR[c]}"></span><span class="lbl">${esc(c)}</span></span><span class="mono" style="font-size:14px">${gbp(l.reduce((s, a) => s + Number(a.bal || 0), 0))}</span></div>
+      <div class="arow head"><span class="lbl">Account</span><span class="lbl" style="text-align:right">Balance</span><span class="lbl">1D</span><span class="lbl">1W</span><span class="lbl">1M</span><span class="lbl">1Y</span><span></span></div>${l.map(acctRow).join('')}</section>`).join('') + `<div class="help">Click an account for its full history and holdings. Manual balances are edited in <button class="linkbtn" data-act="settingsTab" data-arg="accounts" style="font-size:12px">Settings → Accounts</button>.</div>`
+      : '<div class="empty">No accounts yet — connect Trading 212 or Starling, or enter balances in Settings → Accounts.</div>';
+  } else if (UI.wtab === 'holdings') {
+    const all = D.cache.positions || [];
+    const t212 = t.acc.filter((a) => a.t212);
+    const sel = UI.hacct && t212.some((a) => a.id === UI.hacct) ? UI.hacct : 'all';
+    const pos = sel === 'all' ? all : all.filter((p) => p.acct === sel);
+    const showAcct = sel === 'all' && t212.length > 1;
+    body = `${t212.length > 1 ? `<div class="row g8 wrap"><button class="tabchip ${sel === 'all' ? 'on' : ''}" data-act="hacct" data-arg="all">All Trading 212</button>${t212.map((a) => `<button class="tabchip ${sel === a.id ? 'on' : ''}" data-act="hacct" data-arg="${esc(a.id)}">${logo(a, 20)}${esc(a.type)} <span class="mono muted">${gbp(a.bal)}</span></button>`).join('')}</div>` : ''}
+      <section class="card col g12" style="overflow-x:auto">${pos.length ? `<table class="t" style="min-width:860px"><thead><tr><th scope="col">Instrument</th>${showAcct ? '<th scope="col">Account</th>' : ''}<th scope="col" class="r">Quantity</th><th scope="col" class="r">Avg price</th><th scope="col" class="r">Price</th><th scope="col" class="r">Value</th><th scope="col" class="r">Return</th></tr></thead><tbody>
+      ${pos.map((p) => `<tr><td><div class="col"><span>${esc(p.name)}</span><span class="mono muted" style="font-size:11px">${esc(p.ticker)}</span></div></td>${showAcct ? `<td class="muted">${esc(p.acctLabel || '')}</td>` : ''}<td class="mono r">${p.qty.toLocaleString('en-GB', { maximumFractionDigits: 4 })}</td><td class="mono r">${p.avg.toFixed(2)} ${esc(p.ccy)}</td><td class="mono r">${p.price.toFixed(2)} ${esc(p.ccy)}</td><td class="mono r">${gbp(p.value, 2)}</td><td class="mono r ${p.pl >= 0 ? 'pos' : 'neg'}">${p.pl >= 0 ? '+' : ''}${gbp(p.pl, 2)}${p.cost ? ' · ' + pct(p.pl / p.cost * 100) : ''}</td></tr>`).join('')}
+      </tbody></table>` : `<div class="empty">${t212.length ? 'No open positions in this account.' : 'Connect your Trading 212 accounts in Settings → Connections to see holdings. Each account (ISA and every Invest account) uses its own API key.'}</div>`}</section>`;
+  } else {
+    const al = D.local.allowances || {};
+    const w = [['ISA allowance', al.isaUsed || 0, 20000, 'Across all your ISAs this tax year (Trading 212 ISA, HL ISA, Nutmeg ISA and Lifetime ISA).', 'linear-gradient(90deg,#80E4FF,#A78BFA)'], ['Lifetime ISA', al.lisaUsed || 0, 4000, `Counts toward the £20,000. 25% government bonus on this so far: ${gbp((al.lisaUsed || 0) * 0.25)}.`, 'linear-gradient(90deg,#F07BAA,#A78BFA)'], ['Pension contributions', al.sippUsed || 0, 3600, 'Gross. £3,600 is the limit with no earnings; higher with earnings — check your own position.', 'linear-gradient(90deg,#6EE7B7,#80E4FF)']];
+    const isas = t.acc.filter((a) => /isa/i.test(a.type || ''));
+    body = `<div class="grid3">${w.map(([k, used, lim, note, g]) => `<section class="card col g12"><span class="lbl">${k}</span><span class="mono" style="font-size:28px">${gbp(used)} <span class="muted" style="font-size:14px">of ${gbp(lim)}</span></span><div style="height:8px;border-radius:8px;background:#161C26"><div style="height:8px;border-radius:8px;width:${Math.min(100, used / lim * 100)}%;background:${g}"></div></div><span class="help">${note}</span></section>`).join('')}</div>
+      ${isas.length ? `<section class="card col"><span class="lbl" style="padding-bottom:8px">Your ISAs · ${gbp(isas.reduce((s, a) => s + Number(a.bal || 0), 0))} total</span>${isas.map((a) => `<button class="item" data-act="openAcct" data-arg="${esc(a.id)}"><span class="row g12">${logo(a, 28)}<span class="t" style="font-size:13px">${esc(a.name)} <span class="muted">· ${esc(a.type)}</span></span></span><span class="mono">${gbp(a.bal)}</span></button>`).join('')}</section>` : ''}
+      <div class="help">Update contributions in <button class="linkbtn" data-act="settingsTab" data-arg="accounts" style="font-size:12px">Settings → Accounts</button>. Limits are the published HMRC figures when YASH HQ was built — check gov.uk if rules change. Not financial advice.</div>`;
+  }
+  return `<div class="col g16 fade"><div class="tabs">${tabs.map(([k, l]) => `<button class="${UI.wtab === k ? 'on' : ''}" data-act="wtab" data-arg="${k}">${l}</button>`).join('')}</div>${body}</div>`;
+}
+
+function accountDetail(id) {
+  const a = accounts().find((x) => x.id === id);
+  if (!a) { UI.acct = null; return wealthView(); }
+  const s = seriesFor(a.id);
+  const pos = (D.cache.positions || []).filter((p) => p.acct === a.id);
+  const ret = a.t212 && a.cost ? { abs: (a.pl || 0) + (a.realized || 0), pct: ((a.pl || 0) + (a.realized || 0)) / a.cost * 100, note: 'Investment return to date' } : null;
+  const st = a.t212 ? (D.cache.status || {})['t212:' + a.t212] : null;
+  return `<div class="col g16 fade">
+    <button class="linkbtn" data-act="closeAcct" style="align-self:flex-start">‹ Back to Private wealth</button>
+    <section class="row between wrap g16" style="align-items:flex-end"><div class="row g16">${logo(a, 56)}<div class="col g4"><span style="font:500 26px var(--head)">${esc(a.name)}</span><span class="muted">${esc(a.type || '')} · ${a.live ? (st ? 'synced ' + ago(st.at) : 'live') : 'manual balance' + (a.updated ? ', updated ' + ago(a.updated) : '')}</span></div></div>
+      <div class="mono ${a.bal < 0 ? 'neg' : ''}" style="font-size:52px;letter-spacing:-.03em">${gbp(a.bal, 2)}</div></section>
+    ${perfStrip(s, ret)}
+    <div class="grid2">
+      <section class="card col g12"><span class="lbl">History</span>${miniChart(s)}</section>
+      <section class="card col g12"><span class="lbl">Details</span>
+        ${a.t212 ? `<div class="kv"><span>Invested (cost)</span><span class="mono">${gbp(a.cost, 2)}</span><span>Value of holdings</span><span class="mono">${gbp(a.invested, 2)}</span><span>Cash available</span><span class="mono">${gbp(a.cash, 2)}</span><span>Unrealised P/L</span><span class="mono ${a.pl >= 0 ? 'pos' : 'neg'}">${gbp(a.pl, 2)}</span><span>Realised P/L</span><span class="mono ${a.realized >= 0 ? 'pos' : 'neg'}">${gbp(a.realized, 2)}</span></div>` : ''}
+        ${a.cat === 'Leveraged' ? `<div class="kv"><span>CFD equity (counted)</span><span class="mono">${gbp(a.bal, 2)}</span><span>Notional exposure (not counted)</span><span class="mono gold">${gbp(a.notional || 0)}</span><span>Leverage</span><span class="mono">${a.bal > 0 && a.notional ? (a.notional / a.bal).toFixed(1) + '×' : '—'}</span></div>` : ''}
+        ${!a.live ? `<span class="help">This provider has no personal API, so update the balance in Settings → Accounts whenever you check it.</span><button class="btn" data-act="settingsTab" data-arg="accounts" style="align-self:flex-start">Update balance</button>` : ''}
+        ${a.holdings && a.holdings.length ? a.holdings.map((h) => `<div class="row between" style="font-size:13px"><span>${esc(h.name)}</span><span class="mono">${gbp(h.gbp)}</span></div>`).join('') : ''}
+        ${a.note ? `<span class="help">${esc(a.note)}</span>` : ''}</section>
+    </div>
+    ${pos.length ? `<section class="card col g12" style="overflow-x:auto"><span class="lbl">Holdings · ${pos.length}</span><table class="t" style="min-width:760px"><thead><tr><th scope="col">Instrument</th><th scope="col" class="r">Quantity</th><th scope="col" class="r">Value</th><th scope="col" class="r">Weight</th><th scope="col" class="r">Return</th></tr></thead><tbody>${pos.map((p) => `<tr><td><div class="col"><span>${esc(p.name)}</span><span class="mono muted" style="font-size:11px">${esc(p.ticker)}</span></div></td><td class="mono r">${p.qty.toLocaleString('en-GB', { maximumFractionDigits: 4 })}</td><td class="mono r">${gbp(p.value, 2)}</td><td class="mono r">${a.invested ? (p.value / a.invested * 100).toFixed(1) + '%' : '—'}</td><td class="mono r ${p.pl >= 0 ? 'pos' : 'neg'}">${p.pl >= 0 ? '+' : ''}${gbp(p.pl, 2)}${p.cost ? ' · ' + pct(p.pl / p.cost * 100) : ''}</td></tr>`).join('')}</tbody></table></section>` : ''}
+  </div>`;
+}
+
+function marketsView() {
+  const q = quotesList();
+  if (!D.secrets.twelveKey) return `<section class="card col g12 fade" style="max-width:640px"><span class="lbl">Live market data</span><p class="empty" style="margin:0">Market intelligence uses a free Twelve Data key (about 800 price requests a day). Add it in Settings and your watchlist, charts and indicators come alive.</p><button class="btn primary" data-act="go" data-arg="settings" style="align-self:flex-start">Open Settings</button></section>`;
+  if (!UI.sym) UI.sym = (D.settings.watchlist || [])[0];
+  const chart = candleSvg();
+  const pos = (D.cache.positions || []).slice(0, 8);
+  return `<div class="col g16 fade">
+    <div class="row g8 wrap"><div class="seg">${['sma', 'ema', 'bb'].map((k) => `<button class="${UI.ind[k] ? 'on' : ''}" data-act="ind" data-arg="${k}">${{ sma: 'SMA 20', ema: 'EMA 50', bb: 'Bollinger' }[k]}</button>`).join('')}</div><span class="muted" style="font-size:12px;margin-left:8px">Daily candles · 90 sessions · Twelve Data</span></div>
+    <div style="display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:16px">
+      <section class="card col g12" style="min-height:460px"><div class="row between wrap g8"><div class="row g12" style="align-items:baseline"><span style="font:500 22px var(--head)">${esc(UI.sym || '')}</span>${(D.cache.quotes || {})[UI.sym] ? `<span class="mono" style="font-size:22px">${fmtPrice(D.cache.quotes[UI.sym].price)}</span><span class="pill ${D.cache.quotes[UI.sym].changePct >= 0 ? 'pos' : 'neg'}">${pct(D.cache.quotes[UI.sym].changePct)}</span>` : ''}</div></div>${chart}</section>
+      <section class="card col g4" style="padding:18px"><span class="lbl" style="padding:4px 4px 8px">Watchlist</span>
+        ${q.map((x) => `<button class="item" data-act="pickSym" data-arg="${esc(x.symbol)}" style="padding:10px 8px;${x.symbol === UI.sym ? 'background:rgba(255,255,255,.05)' : ''}"><span class="col"><span class="mono t" style="font-size:13px">${esc(x.symbol)}</span><span class="muted" style="font-size:11px">${esc(x.name)}</span></span><span class="col" style="align-items:flex-end"><span class="mono" style="font-size:13px">${fmtPrice(x.price)}</span><span class="mono ${x.changePct >= 0 ? 'pos' : 'neg'}" style="font-size:11px">${pct(x.changePct)}</span></span></button>`).join('') || '<div class="empty">Prices arrive on the next sync.</div>'}
+        <button class="linkbtn" data-act="settingsTab" data-arg="connections" style="font-size:12px;align-self:flex-start;margin-top:6px">Edit watchlist →</button>
+      </section>
+    </div>
+    ${pos.length ? `<section class="card col g8"><span class="lbl">Your largest holdings</span><div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px">${pos.map((p) => `<div class="col g4" style="padding:12px;border-radius:14px;background:rgba(255,255,255,.02)"><span style="font-size:13px">${esc(p.name)}</span><span class="row between"><span class="mono">${gbp(p.value)}</span><span class="mono ${p.pl >= 0 ? 'pos' : 'neg'}" style="font-size:12px">${p.cost ? pct(p.pl / p.cost * 100) : ''}</span></span></div>`).join('')}</div></section>` : ''}
+    <div class="help">Research tool only — nothing here is a recommendation to buy or sell.</div>
+  </div>`;
+}
+
+function candleSvg() {
+  if (UI.barsErr) return `<div class="empty" style="padding:40px 0">${esc(UI.barsErr)}</div>`;
+  if (!UI.bars || UI.bars.sym !== UI.sym) { loadBars(); return `<div class="empty" style="padding:40px 0">Loading chart…</div>`; }
+  const b = UI.bars.data; const n = b.length;
+  if (n < 5) return `<div class="empty">Not enough data for ${esc(UI.sym)}.</div>`;
+  const cl = b.map((x) => x.c);
+  const sma = cl.map((v, i) => i < 19 ? null : cl.slice(i - 19, i + 1).reduce((s, x) => s + x, 0) / 20);
+  const k = 2 / 51; const ema = []; cl.forEach((v, i) => ema.push(i ? v * k + ema[i - 1] * (1 - k) : v));
+  const sd = cl.map((v, i) => { if (i < 19) return null; const m = sma[i]; return Math.sqrt(cl.slice(i - 19, i + 1).reduce((s, x) => s + (x - m) ** 2, 0) / 20); });
+  let mn = Math.min(...b.map((x) => x.l)), mx = Math.max(...b.map((x) => x.h));
+  if (UI.ind.bb) sma.forEach((m, i) => { if (m != null) { mn = Math.min(mn, m - 2 * sd[i]); mx = Math.max(mx, m + 2 * sd[i]); } });
+  const pad = (mx - mn) * 0.06; mn -= pad; mx += pad;
+  const Y = (v) => (320 - (v - mn) / (mx - mn) * 320).toFixed(1); const bw = 1000 / n;
+  let up = '', dn = '', wu = '', wd = '', vu = '', vd = '';
+  const vmax = Math.max(...b.map((x) => x.v)) || 1;
+  b.forEach((x, i) => {
+    const X = (i * bw + bw * 0.18).toFixed(1), w = (bw * 0.64).toFixed(1), cx = (i * bw + bw / 2).toFixed(1);
+    const top = Y(Math.max(x.o, x.c)), hh = Math.max(1.5, Math.abs(Y(x.o) - Y(x.c))).toFixed(1);
+    const body = `M${X} ${top}h${w}v${hh}h-${w}Z`, wick = `M${cx} ${Y(x.h)}V${Y(x.l)}`, vb = `M${X} 70V${(70 - x.v / vmax * 62).toFixed(1)}h${w}V70Z`;
+    if (x.c >= x.o) { up += body; wu += wick; vu += vb; } else { dn += body; wd += wick; vd += vb; }
+  });
+  const cp = (a) => a.map((v, i) => v == null ? '' : `${a.slice(0, i).some((z) => z != null) ? 'L' : 'M'}${(i * bw + bw / 2).toFixed(1)} ${Y(v)}`).join('');
+  let bb = '';
+  if (UI.ind.bb) { const upper = sma.map((m, i) => m == null ? null : m + 2 * sd[i]); let low = ''; for (let i = n - 1; i >= 19; i--) low += `L${(i * bw + bw / 2).toFixed(1)} ${Y(sma[i] - 2 * sd[i])}`; bb = `<path d="${cp(upper)}${low}Z" fill="rgba(167,139,250,.07)" stroke="rgba(167,139,250,.35)" vector-effect="non-scaling-stroke"/>`; }
+  return `<div style="position:relative;flex:1;min-height:300px"><svg viewBox="0 0 1000 320" preserveAspectRatio="none" role="img" aria-label="Candlestick chart" style="position:absolute;inset:0;width:100%;height:100%">
+    <path d="M0 80H1000M0 160H1000M0 240H1000" stroke="#161C26" vector-effect="non-scaling-stroke"/>${bb}
+    <path d="${wu}" stroke="#6EE7B7" vector-effect="non-scaling-stroke"/><path d="${wd}" stroke="#FB7185" vector-effect="non-scaling-stroke"/><path d="${up}" fill="#6EE7B7"/><path d="${dn}" fill="#FB7185"/>
+    ${UI.ind.sma ? `<path d="${cp(sma)}" fill="none" stroke="#80E4FF" stroke-width="1.6" vector-effect="non-scaling-stroke"/>` : ''}${UI.ind.ema ? `<path d="${cp(ema)}" fill="none" stroke="#D4B47B" stroke-width="1.6" vector-effect="non-scaling-stroke"/>` : ''}</svg>
+    <span class="mono muted" style="position:absolute;right:6px;top:4px;font-size:11px">${fmtPrice(mx - pad)}</span><span class="mono muted" style="position:absolute;right:6px;bottom:4px;font-size:11px">${fmtPrice(mn + pad)}</span></div>
+    <div style="position:relative;height:70px;border-top:1px solid #161C26"><svg viewBox="0 0 1000 70" preserveAspectRatio="none" style="position:absolute;inset:0;width:100%;height:100%" aria-hidden="true"><path d="${vu}" fill="rgba(110,231,183,.35)"/><path d="${vd}" fill="rgba(251,113,133,.35)"/></svg><span class="lbl" style="position:absolute;left:6px;top:6px;font-size:10px">Volume</span></div>
+    <div class="row between mono muted" style="font-size:11px"><span>${esc(b[0].t)}</span><span>${esc(b[n - 1].t)}</span></div>`;
+}
+async function loadBars() {
+  if (UI.loadingBars === UI.sym) return;
+  const sym = UI.sym; UI.loadingBars = sym;
+  const r = await window.yash.series(sym);
+  UI.loadingBars = null;
+  if (UI.sym !== sym) return;
+  if (r.ok) { UI.bars = { sym, data: r.data }; UI.barsErr = ''; } else { UI.barsErr = r.error; }
+  render();
+}
+
+function diaryView() {
+  const off = UI.dayOff;
+  const base = new Date(dayStart(off));
+  const title = UI.dview === 'month' ? base.toLocaleDateString('en-GB', { month: 'long', year: 'numeric' }) : base.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
+  const toolbar = `<div class="row g8 wrap"><div class="seg">${['day', 'week', 'month'].map((k) => `<button class="${UI.dview === k ? 'on' : ''}" data-act="dview" data-arg="${k}">${k[0].toUpperCase() + k.slice(1)}</button>`).join('')}</div>
+    <button class="btn iconbtn" data-act="dayNav" data-arg="-1" aria-label="Previous" style="min-height:40px;min-width:40px">‹</button><button class="btn" data-act="dayNav" data-arg="0">Today</button><button class="btn iconbtn" data-act="dayNav" data-arg="1" aria-label="Next" style="min-height:40px;min-width:40px">›</button>
+    <span style="font:500 18px var(--head);margin-left:8px">${title}</span><span style="flex:1"></span>
+    ${Object.keys(SRC).filter((k) => k !== 'local').map((k) => `<span class="row muted" style="font-size:12px"><span class="dot" style="background:${SRC[k][1]}"></span>${SRC[k][0]}</span>`).join('')}
+    <button class="btn ${UI.focus ? 'on' : ''}" data-act="focus">Focus agenda</button></div>`;
+  let body = '';
+  if (UI.dview === 'day') {
+    const list = withClashes(dayEvents(off));
+    const allDay = list.filter((e) => e.allDay), timed = list.filter((e) => !e.allDay);
+    const H0 = 6, H1 = 24, PX = 52;
+    const lanes = {}; timed.forEach((e, i) => { const used = new Set(timed.slice(0, i).filter((p) => p.start < e.end && e.start < p.end).map((p) => lanes[p.id])); let l = 0; while (used.has(l)) l++; lanes[e.id] = l; });
+    const s0 = dayStart(off);
+    const clashes = timed.filter((e) => e.clash);
+    const nowTop = off === 0 ? ((Date.now() - s0) / 3600000 - H0) * PX : -1;
+    const ev = UI.openEv ? events().find((e) => e.id === UI.openEv) : null;
+    body = `${clashes.length ? `<div style="font-size:13px;padding:10px 14px;border-radius:14px;background:rgba(251,113,133,.07);border:1px solid rgba(251,113,133,.3);color:#FDA4AF">Clash: ${clashes.map((e) => esc(e.title) + ' (' + hm(e.start) + ')').join(' overlaps ')}. Move one in its own calendar app.</div>` : ''}
+    <div style="display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:16px">
+      <section class="card" style="padding:16px 18px">${allDay.length ? `<div class="row g8 wrap" style="margin-bottom:12px">${allDay.map((e) => `<button class="pill flat" data-act="openEvent" data-arg="${esc(e.id)}" style="border:0;font-family:var(--sans);font-size:12px"><span class="dot" style="background:${srcOf(e.src)[1]};margin-right:4px"></span>${esc(e.title)}</button>`).join('')}</div>` : ''}
+        <div style="position:relative;height:${(H1 - H0) * PX}px">
+        ${Array.from({ length: H1 - H0 }, (_, i) => `<div style="position:absolute;left:0;right:0;top:${i * PX}px;height:${PX}px;border-top:1px solid #161C26"><span class="mono muted" style="font-size:11px">${String(H0 + i).padStart(2, '0')}:00</span></div>`).join('')}
+        ${nowTop > 0 && nowTop < (H1 - H0) * PX ? `<div style="position:absolute;left:50px;right:0;top:${nowTop}px;border-top:1px solid #FB7185"><span style="position:absolute;left:-5px;top:-5px;width:9px;height:9px;border-radius:50%;background:#FB7185"></span></div>` : ''}
+        ${timed.map((e) => { const top = Math.max(0, ((e.start - s0) / 3600000 - H0) * PX + 2); const h = Math.max(24, (e.end - e.start) / 3600000 * PX - 4); const c = srcOf(e.src)[1]; const l = lanes[e.id] || 0; return `<button data-act="openEvent" data-arg="${esc(e.id)}" style="position:absolute;top:${top}px;height:${h}px;left:${e.clash ? `calc(60px + ${l * 50}% - ${l * 30}px)` : '60px'};width:${e.clash ? 'calc(50% - 34px)' : 'calc(100% - 64px)'};text-align:left;padding:7px 12px;border-radius:12px;background:${hexA(c, 0.1)};border:1px solid ${e.important ? 'rgba(212,180,123,.6)' : hexA(c, 0.3)};${e.important ? 'box-shadow:0 0 24px -6px rgba(212,180,123,.45);' : ''}overflow:hidden;display:flex;flex-direction:column;gap:2px"><span class="row g8" style="width:100%"><span style="font-size:13px;font-weight:500;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(e.title)}</span>${e.important ? '<span class="chip gold">Priority</span>' : ''}${e.clash ? '<span class="chip neg">Clash</span>' : ''}</span><span class="mono muted" style="font-size:11px">${hm(e.start)}–${hm(e.end)} · ${srcOf(e.src)[0]}</span></button>`; }).join('')}
+        </div></section>
+      <section class="card col g12" style="align-self:start"><span class="lbl">Event details</span>${ev ? `<span style="font:500 20px var(--head)">${esc(ev.title)}</span><span class="mono" style="color:var(--soft)">${ev.allDay ? 'All day' : new Date(ev.start).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }) + ' · ' + hm(ev.start) + '–' + hm(ev.end)}</span><span class="row g8" style="font-size:13px"><span class="dot" style="background:${srcOf(ev.src)[1]};margin:0"></span>${srcOf(ev.src)[0]}${ev.cal ? ' · ' + esc(ev.cal) : ''}</span>${ev.loc ? `<span style="font-size:13px;color:var(--soft)">${esc(ev.loc)}</span>` : ''}${ev.notes ? `<span class="help" style="white-space:pre-line">${esc(ev.notes)}</span>` : ''}` : `<span class="empty">Select an event to see its details. Events are read from your calendars; edit them in Apple Calendar, Google Calendar or Outlook.</span>`}</section>
+    </div>`;
+  } else if (UI.dview === 'week') {
+    body = `<div style="display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:10px">${Array.from({ length: 7 }, (_, i) => { const o = off + i; const d = new Date(dayStart(o)); const list = withClashes(dayEvents(o)); return `<section class="card col g8" style="padding:12px;min-height:420px;${o === 0 ? 'border-color:rgba(128,228,255,.35)' : ''}"><span class="lbl" style="${o === 0 ? 'color:var(--ice)' : ''}">${d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric' })}</span>${list.map((e) => `<button data-act="openEvent" data-arg="${esc(e.id)}" style="text-align:left;padding:8px 10px;border-radius:10px;background:${hexA(srcOf(e.src)[1], 0.1)};border:1px solid ${e.important ? 'rgba(212,180,123,.6)' : e.clash ? 'rgba(251,113,133,.5)' : hexA(srcOf(e.src)[1], 0.25)};display:flex;flex-direction:column;gap:2px"><span class="mono muted" style="font-size:11px">${e.allDay ? 'All day' : hm(e.start)}</span><span style="font-size:12px">${esc(e.title)}</span></button>`).join('')}</section>`; }).join('')}</div>`;
+  } else {
+    const first = new Date(base.getFullYear(), base.getMonth(), 1); const startOff = (first.getDay() + 6) % 7;
+    body = `<section class="card" style="padding:18px;display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px">${['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((w) => `<span class="lbl" style="padding:4px 8px">${w}</span>`).join('')}
+      ${Array.from({ length: 42 }, (_, c) => { const cd = new Date(first.getFullYear(), first.getMonth(), 1 - startOff + c); const o = Math.round((cd.getTime() - dayStart()) / 86400000); const list = dayEvents(o); const isT = o === 0; return `<button data-act="openDay" data-arg="${o}" style="min-height:86px;border-radius:10px;padding:8px;text-align:left;background:${isT ? 'rgba(128,228,255,.08)' : '#0B0E14'};border:1px solid ${isT ? 'rgba(128,228,255,.4)' : '#161C26'};display:flex;flex-direction:column;gap:6px;opacity:${cd.getMonth() === first.getMonth() ? 1 : 0.4}"><span class="mono" style="font-size:12px;color:${isT ? 'var(--ice)' : 'var(--soft)'}">${cd.getDate()}</span><span class="row wrap g4">${list.slice(0, 8).map((e) => `<span style="width:6px;height:6px;border-radius:50%;background:${e.important ? '#D4B47B' : srcOf(e.src)[1]}"></span>`).join('')}</span></button>`; }).join('')}</section>`;
+  }
+  return `<div class="col g16 fade">${toolbar}${body}</div>`;
+}
+
+function dharmaView() {
+  const v = verse();
+  const fest = /(diwali|deepavali|holi|navratri|janmashtami|shivaratri|ganesh|raksha|dussehra|dasara|pongal|sankranti|ekadashi|purnima|amavasya|rama navami|hanuman|karva|chhath|onam|ugadi|gudi|vasant|basant|guru purnima|lohri|baisakhi|vaisakhi)/i;
+  const fests = events().filter((e) => e.start > dayStart() && fest.test(e.title)).slice(0, 5);
+  const journal = (D.local.journal || {})[dayKey()] || '';
+  return `<div class="col g16 fade" style="position:relative">
+  <svg class="geo" viewBox="0 0 400 400" aria-hidden="true"><g fill="none" stroke="#D4B47B" stroke-width=".6"><circle cx="200" cy="200" r="60"/><circle cx="260" cy="200" r="60"/><circle cx="140" cy="200" r="60"/><circle cx="230" cy="148" r="60"/><circle cx="170" cy="148" r="60"/><circle cx="230" cy="252" r="60"/><circle cx="170" cy="252" r="60"/><circle cx="200" cy="200" r="120"/><circle cx="200" cy="200" r="150"/></g></svg>
+  <section class="verse"><div class="row g12"><button class="vbtn" data-act="verse" data-arg="-1" aria-label="Previous verse">‹</button><span class="lbl gold">Bhagavad Gītā · ${v.ref}</span><button class="vbtn" data-act="verse" data-arg="1" aria-label="Next verse">›</button></div>
+    <p class="sa" lang="sa">${esc(v.sa)}</p><p class="iast">${esc(v.iast)}</p><div style="width:48px;height:1px;background:linear-gradient(90deg,transparent,#D4B47B,transparent)"></div><p class="en">${esc(v.en)}</p>
+    <span style="font-size:11px;color:#8F8470">${UI.verseOff ? 'Browsing · today’s verse returns at midnight' : 'Today’s verse · changes at midnight'} · English rendering written for YASH HQ</span></section>
+  <div class="grid3" style="position:relative">
+    <section class="dcard"><span class="lbl gold">In practice</span><p style="margin:0;font-size:14px;line-height:1.7;color:#D9D0BF">${esc(v.practice)}</p></section>
+    <section class="dcard"><span class="lbl gold">Reflect</span><p style="margin:0;font:italic 400 19px/1.5 'Cormorant Garamond',serif;color:#E8D3A6">${esc(v.reflect)}</p></section>
+    <section class="dcard" style="flex-direction:row;align-items:center;gap:20px"><div id="medi" style="width:96px;height:96px;border-radius:50%;border:1px solid rgba(212,180,123,.4);display:grid;place-items:center;flex:0 0 auto;box-shadow:0 0 40px rgba(212,180,123,${UI.mediOn ? 0.3 : 0.1})"><span class="mono" style="font-size:20px;color:#E8D3A6">${Math.floor(UI.medi / 60)}:${String(UI.medi % 60).padStart(2, '0')}</span></div><div class="col g8"><span class="lbl gold">Meditation</span><button data-act="medi" style="min-height:44px;padding:0 18px;border-radius:999px;border:1px solid rgba(212,180,123,.35);background:transparent;color:#E8D3A6;font-size:13px">${UI.mediOn ? 'Pause' : UI.medi < 300 ? 'Resume' : 'Begin 5-minute sitting'}</button></div></section>
+  </div>
+  <div class="grid3" style="position:relative">
+    <section class="dcard"><span class="lbl gold">Prayer · Gāyatrī mantra</span><p lang="sa" style="margin:0;font:400 17px/1.8 'Noto Serif Devanagari',serif;color:#E8D3A6">ॐ भूर्भुवः स्वः तत्सवितुर्वरेण्यं भर्गो देवस्य धीमहि धियो यो नः प्रचोदयात्</p><p style="margin:0;font:italic 400 16px/1.5 'Cormorant Garamond',serif;color:#B9A57E">We meditate on the radiant light of the divine; may it awaken our understanding.</p></section>
+    <section class="dcard"><label class="lbl gold" for="journal">Journal · ${new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}</label><textarea id="journal" placeholder="A few lines on today’s verse…" style="background:transparent;border:0;border-bottom:1px solid rgba(212,180,123,.2);border-radius:0;color:#F2EBDD;font:17px/1.6 'Cormorant Garamond',serif;min-height:110px;padding:4px 0">${esc(journal)}</textarea><span class="mono" style="font-size:11px;color:#8F8470">Saved on this PC</span></section>
+    <section class="dcard"><span class="lbl gold">Festivals</span>${fests.length ? fests.map((e) => `<div class="row between" style="font-size:14px;padding:4px 0"><span style="color:#E8D3A6">${esc(e.title)}</span><span class="mono" style="font-size:11px;color:#8F8470">${new Date(e.start).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}</span></div>`).join('') : `<p class="help" style="margin:0">Add a Hindu festival calendar link (.ics) in Settings → Connections → Other calendar links, and upcoming festivals will appear here and in your diary.</p>`}</section>
+  </div></div>`;
+}
+
+function mailView() {
+  const m = D.cache.mail || [];
+  if (!D.secrets.googleRefresh) return `<section class="card col g12 fade" style="max-width:640px"><span class="lbl">Gmail</span><p class="empty" style="margin:0">Connect Google in Settings to see unread mail here.</p><button class="btn primary" data-act="go" data-arg="settings" style="align-self:flex-start">Open Settings</button></section>`;
+  return `<section class="card col g4 fade" style="padding:16px">${m.map((x) => `<button class="item" data-act="openMail" data-arg="${esc(x.id)}" style="padding:12px;border-bottom:1px solid #161C26;border-radius:0"><span class="col g4" style="min-width:0"><span class="row g8"><span style="font-size:14px;font-weight:500">${esc(x.from)}</span>${x.important ? '<span class="chip gold">Important</span>' : ''}</span><span style="font-size:13px">${esc(x.subject)}</span><span class="muted" style="font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(x.snippet)}</span></span><span class="mono muted" style="font-size:11px;flex:0 0 auto">${new Date(x.at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })} ${hm(x.at)}</span></button>`).join('') || '<div class="empty" style="padding:12px">No unread mail in the last three days.</div>'}</section>`;
+}
+
+function areaView(area) {
+  const all = (D.local.tasks || []).filter((t) => t.area === area);
+  return `<section class="card col g12 fade" style="max-width:820px"><span class="lbl">${esc(TITLES[area])} · tasks</span>
+    ${all.map((t) => `<div class="row g12" style="padding:6px 0"><button class="plain" data-act="toggleTask" data-arg="${t.id}" aria-label="Done" style="width:20px;height:20px;border-radius:50%;border:1.5px solid ${t.done ? '#6EE7B7' : '#3A4658'};background:${t.done ? '#6EE7B7' : 'transparent'};color:#050609;font-size:11px">${t.done ? '✓' : ''}</button><span style="flex:1;font-size:14px;${t.done ? 'color:var(--muted);text-decoration:line-through' : ''}">${esc(t.t)}</span><button class="btn ${t.key ? 'on' : ''}" data-act="keyTask" data-arg="${t.id}" style="min-height:30px;font-size:11px;padding:0 10px">Priority</button><button class="btn danger" data-act="delTask" data-arg="${t.id}" style="min-height:30px;font-size:11px;padding:0 10px">Delete</button></div>`).join('') || '<div class="empty">Nothing here yet.</div>'}
+    <input type="text" id="areaTask" data-area="${area}" placeholder="Add a task and press Enter"><span class="help">Tasks marked Priority also show in the side panel and in your daily briefing.</span></section>`;
+}
+
+// ---------------------------------------------------------------- settings
+function settingsView() {
+  const tabs = [['connections', 'Connections'], ['accounts', 'Accounts'], ['ai', 'Daily briefing'], ['general', 'General']];
+  const body = { connections: connectionsHtml, accounts: accountsHtml, ai: aiHtml, general: generalHtml }[UI.stab]();
+  return `<div class="col g16 fade"><div class="tabs">${tabs.map(([k, l]) => `<button class="${UI.stab === k ? 'on' : ''}" data-act="settingsTab" data-arg="${k}">${l}</button>`).join('')}</div>${body}</div>`;
+}
+function statusLine(keys) {
+  const st = D.cache.status || {};
+  const s = keys.map((k) => st[k]).filter(Boolean).sort((a, b) => b.at - a.at)[0];
+  const r = UI.results[keys[0]];
+  if (r) return `<span class="help" style="color:${r.ok ? 'var(--pos)' : 'var(--neg)'}">${esc(r.msg)}</span>`;
+  if (!s) return '';
+  return `<span class="help" style="color:${s.ok ? 'var(--pos)' : 'var(--neg)'}">${s.ok ? '● Working' : '● Problem'} · ${esc(s.info)} · ${ago(s.at)}</span>`;
+}
+const sec = (name, label, ph = '') => `<div class="field"><label for="s_${name}">${label}${D.secrets[name] ? ' <span class="pos">· saved ✓</span>' : ''}</label><input type="password" id="s_${name}" data-secret="${name}" placeholder="${D.secrets[name] ? '•••••••• (leave blank to keep)' : esc(ph)}" autocomplete="off"></div>`;
+const set = (name, label, ph = '', type = 'text') => `<div class="field"><label for="f_${name}">${label}</label><input type="${type}" id="f_${name}" data-setting="${name}" value="${esc(D.settings[name])}" placeholder="${esc(ph)}"></div>`;
+const connCard = (id, title, sub, fields, buttons, help) => `<section class="card conn" data-conn="${id}"><div class="row between"><div class="col g4"><span style="font:500 17px var(--head)">${title}</span><span class="muted" style="font-size:12px">${sub}</span></div></div>${fields}<div class="row g8 wrap">${buttons}</div>${statusLine([id])}${help ? `<details class="help"><summary style="cursor:pointer">How to get this</summary>${help}</details>` : ''}</section>`;
+
+function connectionsHtml() {
+  const S = D.secrets;
+  return `<div class="help">Keys and passwords are stored only on this PC${D.encrypted ? ', encrypted with Windows' : ''}. Every connection is read-only — YASH HQ can't move money, send mail or change calendars.</div>
+  <div class="grid2">
+  ${t212Card()}
+  ${connCard('starling', 'Starling Bank', S.starlingToken ? 'Connected' : 'Not connected', sec('starlingToken', 'Personal access token'),
+    `<button class="btn primary" data-act="saveConn" data-test="starling">Save &amp; test</button>${S.starlingToken ? '<button class="btn danger" data-act="disconnect" data-arg="starling">Disconnect</button>' : ''}`,
+    `<ol><li>Sign up at developer.starlingbank.com and link your Starling account (scan the QR code in the app).</li><li>Personal Access → Create token with <b>account:read</b> and <b>balance:read</b> only.</li><li>Paste the token here.</li></ol>`)}
+  ${connCard('cdc', 'Crypto.com Exchange', S.cdcKey ? 'Connected' : 'Not connected', sec('cdcKey', 'API key') + sec('cdcSecret', 'Secret key'),
+    `<button class="btn primary" data-act="saveConn" data-test="cdc">Save &amp; test</button>${S.cdcKey ? '<button class="btn danger" data-act="disconnect" data-arg="cdc">Disconnect</button>' : ''}`,
+    `<ol><li>crypto.com/exchange → Settings → <b>API Keys</b> → create a key with read-only permission (no trading, no withdrawals).</li><li>Paste the key and secret here.</li></ol>Coins kept only in the Crypto.com <b>App</b> aren't visible to this API — add that balance under Settings → Accounts instead.`)}
+  ${connCard('market', 'Live market data (Twelve Data)', S.twelveKey ? 'Connected' : 'Not connected', sec('twelveKey', 'API key') + `<div class="field"><label for="f_watchlist">Watchlist (up to 7, comma separated)</label><input type="text" id="f_watchlist" data-setting="watchlist" data-list="1" value="${esc((D.settings.watchlist || []).join(', '))}"></div>`,
+    `<button class="btn primary" data-act="saveConn" data-test="market">Save &amp; test</button>`,
+    `<ol><li>Create a free account at twelvedata.com → API Keys.</li><li>Paste the key. Free plan: about 800 credits a day; YASH HQ refreshes your watchlist every 20 minutes, which stays inside that.</li></ol>Symbols: XAU/USD (gold), BTC/USD, SPY (S&amp;P 500 ETF), QQQ, NVDA, GBP/USD. Indices themselves aren't on the free plan — use the ETFs.`)}
+  ${connCard('google', 'Google Calendar + Gmail', S.googleRefresh ? 'Connected' : 'Not connected', set('googleClientId', 'OAuth client ID', 'xxxx.apps.googleusercontent.com') + sec('googleClientSecret', 'OAuth client secret'),
+    `<button class="btn" data-act="saveConn">Save</button><button class="btn primary" data-act="connectGoogle">${S.googleRefresh ? 'Reconnect' : 'Sign in with Google'}</button>${S.googleRefresh ? '<button class="btn danger" data-act="disconnect" data-arg="google">Disconnect</button>' : ''}`,
+    `<ol><li>Go to console.cloud.google.com → create a project.</li><li>APIs &amp; Services → Library → enable <b>Google Calendar API</b> and <b>Gmail API</b>.</li><li>OAuth consent screen → External → add yourself as a test user, then click <b>Publish app</b> (otherwise Google signs you out every 7 days). You'll see an "unverified app" warning — that's expected for a personal app.</li><li>Credentials → Create credentials → OAuth client ID → <b>Desktop app</b>. Paste the client ID and secret here, Save, then Sign in.</li></ol>`)}
+  ${connCard('icloud', 'Apple iCloud Calendar', S.icloudAppPassword && D.settings.icloudUser ? 'Connected' : 'Not connected', set('icloudUser', 'Apple ID email', 'you@icloud.com', 'email') + sec('icloudAppPassword', 'App-specific password', 'xxxx-xxxx-xxxx-xxxx'),
+    `<button class="btn primary" data-act="saveConn" data-test="icloud">Save &amp; test</button>${S.icloudAppPassword ? '<button class="btn danger" data-act="disconnect" data-arg="icloud">Disconnect</button>' : ''}`,
+    `<ol><li>Sign in at account.apple.com → Sign-In and Security → <b>App-Specific Passwords</b>.</li><li>Create one called "YASH HQ" and paste it here with your Apple ID email.</li></ol>Your real Apple ID password is never used.`)}
+  ${connCard('outlook', 'Outlook calendar + other calendar links', D.settings.outlookIcsUrl ? 'Linked' : 'Not linked', set('outlookIcsUrl', 'Outlook published calendar link (.ics)', 'https://outlook.live.com/owa/calendar/…/calendar.ics') + `<div class="field"><label for="f_extraIcsUrls">Other calendar links (.ics) — one per line, e.g. a Hindu festival calendar or your university timetable</label><textarea id="f_extraIcsUrls" data-setting="extraIcsUrls">${esc(D.settings.extraIcsUrls)}</textarea></div>`,
+    `<button class="btn primary" data-act="saveConn" data-test="outlook">Save &amp; test</button>`,
+    `<ol><li>outlook.com → Settings → Calendar → <b>Shared calendars</b> → Publish a calendar.</li><li>Choose your calendar and "Can view all details", Publish, then copy the <b>ICS</b> link here.</li></ol>Anyone with that link can see the calendar, so keep it private.`)}
+  ${connCard('spotify', 'Spotify', S.spotifyRefresh ? 'Connected' : 'Not connected', set('spotifyClientId', 'Client ID'),
+    `<button class="btn" data-act="saveConn">Save</button><button class="btn primary" data-act="connectSpotify">${S.spotifyRefresh ? 'Reconnect' : 'Sign in with Spotify'}</button>${S.spotifyRefresh ? '<button class="btn danger" data-act="disconnect" data-arg="spotify">Disconnect</button>' : ''}`,
+    `<ol><li>developer.spotify.com/dashboard → Create app (needs Spotify Premium).</li><li>Redirect URI: <b>http://127.0.0.1:43117/callback</b> — exactly this. Tick "Web API".</li><li>Copy the Client ID here, Save, then Sign in.</li></ol>`)}
+  </div>`;
+}
+
+function t212Card() {
+  const list = D.settings.t212Accounts || [];
+  return `<section class="card conn" style="grid-column:1 / -1"><div class="row between"><div class="row g12">${logo({ name: 'Trading 212', logo: 'trading212.com' }, 40)}<div class="col g4"><span style="font:500 17px var(--head)">Trading 212</span><span class="muted" style="font-size:12px">${list.filter((a) => D.secrets['t212Key:' + a.id]).length} of ${list.length} accounts connected · each account needs its own API key</span></div></div>${list.length < 6 ? '<button class="btn" data-act="addT212">Add account</button>' : ''}</div>
+    <div class="grid2">${list.map((a) => `<div class="t212acct conn" data-t212="${esc(a.id)}"><div class="field"><label for="t212l_${esc(a.id)}">Account name</label><input type="text" id="t212l_${esc(a.id)}" data-t212label="1" value="${esc(a.label)}"></div>${sec('t212Key:' + a.id, 'API key')}${sec('t212Secret:' + a.id, 'API secret')}
+      <div class="row g8 wrap"><button class="btn primary" data-act="saveT212" data-arg="${esc(a.id)}">Save &amp; test</button>${D.secrets['t212Key:' + a.id] ? `<button class="btn danger" data-act="disconnect" data-arg="t212:${esc(a.id)}">Disconnect</button>` : ''}<button class="btn" data-act="removeT212" data-arg="${esc(a.id)}">Remove</button></div>${statusLine(['t212:' + a.id])}</div>`).join('')}</div>
+    <details class="help"><summary style="cursor:pointer">How to get these</summary><ol><li>In the Trading 212 app, switch to the account (your Stocks ISA, or one of your Invest accounts).</li><li>Settings → <b>API (Beta)</b> → Generate API key. Tick only the read permissions (account data, portfolio, history) — leave orders off.</li><li>Paste that key and secret into the matching block here, then Save &amp; test.</li><li>Repeat for each account. Every account has its own key.</li></ol>The API doesn't cover CFD accounts — enter CFD equity and exposure under Settings → Accounts.</details></section>`;
+}
+
+function accountsHtml() {
+  const al = D.local.allowances || {};
+  return `<div class="help">For accounts with no personal API (HSBC, Chase, Amex, your Nutmeg ISA and Lifetime ISA, your Hargreaves Lansdown ISA, Robinhood, your Trading 212 CFD account, the Crypto.com App), type the balance here whenever you check it. Credit cards go in as negative numbers.</div>
+  <section class="card col g12"><table class="t"><thead><tr><th scope="col"></th><th scope="col">Account</th><th scope="col">Type</th><th scope="col">Logo website</th><th scope="col" class="r">Balance (£)</th><th scope="col" class="r">CFD notional (£)</th><th scope="col"></th></tr></thead><tbody>
+    ${(D.local.manual || []).map((a) => `<tr data-man="${esc(a.id)}"><td>${logo(a, 30)}</td><td><input type="text" data-mf="name" value="${esc(a.name)}"></td><td><input type="text" data-mf="type" value="${esc(a.type)}"></td><td><input type="text" data-mf="logo" value="${esc(a.logo || '')}" placeholder="e.g. hsbc.co.uk"></td><td class="r"><input type="number" step="0.01" data-mf="bal" value="${Number(a.bal) || 0}" style="text-align:right"></td><td class="r">${a.cat === 'Leveraged' ? `<input type="number" step="1" data-mf="notional" value="${Number(a.notional) || 0}" style="text-align:right">` : '<span class="muted">—</span>'}</td><td><button class="btn danger" data-act="delManual" data-arg="${esc(a.id)}" style="min-height:32px;font-size:11px;padding:0 10px">Remove</button></td></tr>`).join('')}
+  </tbody></table>
+  <div class="row g8 wrap"><button class="btn primary" data-act="saveManual">Save balances</button><select id="newCat" style="width:auto"><option>Cash</option><option>Investments</option><option>Pension</option><option>Crypto</option><option>Liability</option><option>Leveraged</option></select><button class="btn" data-act="addManual">Add account</button></div></section>
+  <section class="card col g12"><span class="lbl">Contributions this tax year</span><div class="grid3">
+    <div class="field"><label for="al_isa">ISA contributions (£, all ISAs)</label><input type="number" id="al_isa" data-al="isaUsed" value="${al.isaUsed || 0}"></div>
+    <div class="field"><label for="al_lisa">Lifetime ISA contributions (£)</label><input type="number" id="al_lisa" data-al="lisaUsed" value="${al.lisaUsed || 0}"></div>
+    <div class="field"><label for="al_sipp">Pension contributions, gross (£)</label><input type="number" id="al_sipp" data-al="sippUsed" value="${al.sippUsed || 0}"></div></div>
+    <button class="btn primary" data-act="saveAllow" style="align-self:flex-start">Save contributions</button></section>`;
+}
+
+function aiHtml() {
+  const u = D.local.aiUsage || {}; const s = D.settings; const b = D.cache.briefing;
+  return `<div class="grid2">
+  <section class="card conn" data-conn="claude"><span style="font:500 17px var(--head)">Daily Claude briefing</span>
+    <span class="help">One short call a day at your chosen time (when your PC is on and YASH HQ is running). Everything else — the assistant, insights, search — runs on your PC for free. This uses an Anthropic API key, which is billed separately from a Claude.ai subscription.</span>
+    <button class="switch ${s.aiEnabled ? 'on' : ''}" data-act="toggleSetting" data-arg="aiEnabled"><span>Make a briefing every morning</span><span class="k"></span></button>
+    ${sec('anthropicKey', 'Anthropic API key', 'sk-ant-…')}
+    <div class="grid2" style="grid-template-columns:repeat(2,minmax(0,1fr))">${set('briefingTime', 'Briefing time', '07:00', 'time')}${set('aiMonthlyCapUSD', 'Monthly spending cap (US$)', '1', 'number')}</div>
+    ${set('aiModel', 'Model', 'claude-haiku-5-5')}
+    <div class="row g8 wrap"><button class="btn primary" data-act="saveConn">Save</button><button class="btn" data-act="makeBriefing">Make today's briefing now</button>${D.secrets.anthropicKey ? '<button class="btn danger" data-act="disconnect" data-arg="claude">Remove key</button>' : ''}</div>${statusLine(['claude'])}
+    <details class="help"><summary style="cursor:pointer">How to get a key</summary><ol><li>console.anthropic.com → sign up → Billing: add a small credit (e.g. $5).</li><li>Set a monthly spend limit there too, for a second safety net.</li><li>API Keys → Create key → paste it here.</li></ol></details></section>
+  <section class="card col g12"><span class="lbl">Usage this month</span><span class="mono" style="font-size:34px">$${(u.costUSD || 0).toFixed(4)} <span class="muted" style="font-size:14px">of $${Number(s.aiMonthlyCapUSD || 0).toFixed(2)} cap</span></span>
+    <span class="help">${u.calls || 0} briefing${u.calls === 1 ? '' : 's'} · ${(u.inTok || 0) + (u.outTok || 0)} tokens. Estimated from token counts at $${s.aiPriceInPerMTok}/$${s.aiPriceOutPerMTok} per million input/output tokens — adjust in General if prices change. A daily briefing typically costs well under a cent.</span>
+    ${b ? `<span class="lbl" style="margin-top:8px">Latest briefing · ${new Date(b.at).toLocaleString('en-GB', { weekday: 'short', hour: '2-digit', minute: '2-digit' })}</span><div class="help" style="white-space:pre-line;color:var(--soft);font-size:13px">${esc(b.text)}</div>` : ''}</section></div>`;
+}
+
+function generalHtml() {
+  const s = D.settings;
+  const sw = (k, l) => `<button class="switch ${s[k] ? 'on' : ''}" data-act="toggleSetting" data-arg="${k}"><span>${l}</span><span class="k"></span></button>`;
+  return `<div class="grid2"><section class="card col g8"><span class="lbl">Behaviour</span>
+    ${sw('startWithWindows', 'Start with Windows (in the background)')}${sw('closeToTray', 'Closing the window keeps YASH HQ running in the tray')}${sw('notifications', 'Remind me 10 minutes before events')}${sw('reducedMotion', 'Reduce motion')}
+    <span class="help">Show the window from anywhere with <b>Ctrl + Shift + Y</b>. Quit fully from the tray icon.</span></section>
+  <section class="card conn" data-conn="general"><span class="lbl">Details</span>${set('name', 'Your name', 'Yash')}${set('syncMinutes', 'Calendar and mail refresh (minutes)', '15', 'number')}
+    <div class="grid2" style="grid-template-columns:repeat(2,minmax(0,1fr))">${set('aiPriceInPerMTok', 'AI input price ($ per million tokens)', '1', 'number')}${set('aiPriceOutPerMTok', 'AI output price ($ per million tokens)', '5', 'number')}</div>
+    <div class="row g8 wrap"><button class="btn primary" data-act="saveConn">Save</button><button class="btn" data-act="openData">Open data folder</button></div>
+    <span class="help">YASH HQ ${esc(D.version)} · data stays in your Windows profile.</span></section>
+  <section class="card col g12"><span class="lbl">Updates</span><span style="font-size:15px">Version ${esc(D.version)}</span><span class="help">${updateLine()}</span>
+    <div class="row g8 wrap">${(D.update || {}).state === 'ready' ? '<button class="btn primary" data-act="installUpdate">Restart to update</button>' : '<button class="btn" data-act="checkUpdates">Check for updates</button>'}<button class="btn" data-act="openReleases">What's new</button></div>
+    <span class="help">YASH HQ checks for updates when it starts and every 4 hours, downloads them quietly, and installs them when you restart. Your keys and data are kept.</span></section></div>`;
+}
+function updateLine() {
+  const u = D.update || {};
+  return ({ dev: 'Running from source — updates apply to the installed app.', checking: 'Checking for updates…', current: `You're up to date${u.checkedAt ? ' · checked ' + ago(u.checkedAt) : ''}.`, downloading: `Downloading version ${esc(u.version)} · ${u.progress || 0}%`, ready: `Version ${esc(u.version)} is ready — restart to install.`, error: `Couldn't check for updates: ${esc(u.error)}` })[u.state] || 'Updates are checked automatically.';
+}
+
+// ---------------------------------------------------------------- overlays: palette + assistant
+function commands() {
+  const go = (v, extra) => () => { Object.assign(UI, { view: v }, extra || {}); closePal(); render(); };
+  return [
+    ['Wealth', 'Show my net worth', go('wealth', { wtab: 'overview' })],
+    ['Wealth', 'Open Trading 212 holdings', go('wealth', { wtab: 'holdings' })],
+    ['Wealth', 'Show my ISA contributions', go('wealth', { wtab: 'tax' })],
+    ['Markets', 'Open market intelligence', go('markets')],
+    ['Diary', 'Show today’s diary', go('diary', { dview: 'day', dayOff: 0 })],
+    ['Diary', 'Show tomorrow’s diary', go('diary', { dview: 'day', dayOff: 1 })],
+    ['Diary', 'Show this week', go('diary', { dview: 'week', dayOff: 0 })],
+    ['Mail', 'Find important emails', go('mail')],
+    ['AI', 'Open today’s briefing', () => { closePal(); openAI(); }],
+    ['Dharma', 'Open today’s Bhagavad Gita verse', go('dharma', { verseOff: 0 })],
+    ['Spotify', 'Play / pause music', () => { closePal(); spotify(UI.sp && UI.sp.playing ? 'pause' : 'play'); }],
+    ['Spotify', 'Next track', () => { closePal(); spotify('next'); }],
+    ['System', 'Refresh all connected accounts', () => { closePal(); syncNow(); }],
+    ['System', 'Connections and settings', go('settings', { stab: 'connections' })],
+    ['System', 'Update manual balances', go('settings', { stab: 'accounts' })],
+    ['System', 'Toggle focus mode', () => { UI.focus = !UI.focus; closePal(); render(); }],
+    ['System', 'Toggle reduced motion', () => { closePal(); toggleSetting('reducedMotion'); }],
+    ...NAV.filter(([id]) => AREAS[id]).map(([id, l]) => ['Go to', l, go(id)])
+  ];
+}
+function filtered() {
+  const words = UI.q.toLowerCase().replace(/’/g, "'").split(/\s+/).filter(Boolean);
+  return commands().filter((c) => { const t = (c[0] + ' ' + c[1]).toLowerCase().replace(/’/g, "'"); return words.every((w) => t.includes(w)); });
+}
+function openPal() { UI.pal = true; UI.q = ''; UI.sel = 0; renderOverlay(); setTimeout(() => { const i = $('#palq'); if (i) i.focus(); }, 0); }
+function closePal() { UI.pal = false; renderOverlay(); }
+function palList() {
+  const f = filtered();
+  UI.sel = Math.min(UI.sel, Math.max(0, f.length - 1));
+  return f.map((c, i) => `<button class="cmd ${i === UI.sel ? 'sel' : ''}" data-act="runCmd" data-arg="${i}"><span class="row g12"><span class="lbl" style="width:70px;font-size:10px">${c[0]}</span><span style="font-size:14px">${esc(c[1])}</span></span><span class="muted" style="font-size:11px">↵</span></button>`).join('') || `<div class="empty" style="padding:14px">No command matches. Press Enter to ask YASH AI (answered on your PC, free).</div>`;
+}
+
+function openAI() {
+  UI.ai = true;
+  if (!UI.msgs.length) {
+    const b = D.cache.briefing;
+    UI.msgs.push({ who: 'bot', text: b && b.day === dayKey() ? `Today's briefing\n\n${b.text}` : localBriefing() });
+  }
+  renderOverlay();
+  setTimeout(() => { const i = $('#aiq'); if (i) i.focus(); }, 0);
+}
+function localBriefing() {
+  const t = totals(); const ch = dayChange();
+  const today = withClashes(dayEvents(0)).filter((e) => !e.allDay);
+  const clash = today.filter((e) => e.clash);
+  const lines = [`Here's your day (made on your PC).`, ''];
+  lines.push(`• Net worth ${gbp(t.nw)}${ch !== null ? `, ${ch >= 0 ? 'up' : 'down'} ${gbp(Math.abs(ch))} since yesterday` : ''}.`);
+  lines.push(today.length ? `• ${today.length} event${today.length > 1 ? 's' : ''} today — first is ${today[0].title} at ${hm(today[0].start)}.` : '• Nothing in the diary today.');
+  if (clash.length) lines.push(`• Clash: ${clash.map((e) => e.title).join(' and ')}.`);
+  const m = D.cache.mail || []; if (m.length) lines.push(`• ${m.length} unread email${m.length > 1 ? 's' : ''}, e.g. ${m[0].from}: “${m[0].subject}”.`);
+  const tasks = openTasks().filter((x) => x.key); if (tasks.length) lines.push(`• Priorities: ${tasks.map((x) => x.t).slice(0, 3).join('; ')}.`);
+  const q = quotesList().filter((x) => Math.abs(x.changePct) >= 1); if (q.length) lines.push(`• Big movers: ${q.map((x) => `${x.symbol} ${pct(x.changePct)}`).join(', ')}.`);
+  if (!D.secrets.anthropicKey) lines.push('', 'Add an Anthropic key in Settings → Daily briefing for a written Claude briefing once a day.');
+  return lines.join('\n');
+}
+function answer(q) {
+  const s = q.toLowerCase(); const t = totals();
+  if (/net ?worth|worth|wealth|how much/.test(s)) return `Net worth ${gbp(t.nw, 2)} — assets ${gbp(t.assets)}, liabilities ${gbp(t.liab)}, across ${t.acc.length} accounts.${(D.local.manual || []).some((a) => Number(a.notional)) ? '\nCFD notional exposure is shown separately and isn’t counted.' : ''}`;
+  if (/isa|allowance|lisa|pension|sipp/.test(s)) { const al = D.local.allowances || {}; return `ISA: ${gbp(al.isaUsed || 0)} of £20,000 used — ${gbp(Math.max(0, 20000 - (al.isaUsed || 0)))} left.\nLifetime ISA: ${gbp(al.lisaUsed || 0)} of £4,000.\nPension contributions: ${gbp(al.sippUsed || 0)} gross.`; }
+  if (/tomorrow/.test(s)) { const l = dayEvents(1); return l.length ? 'Tomorrow:\n' + l.map((e) => `• ${e.allDay ? 'All day' : hm(e.start)} ${e.title}`).join('\n') : 'Nothing in the diary tomorrow.'; }
+  if (/diary|calendar|today|schedule|meeting|event/.test(s)) { const l = withClashes(dayEvents(0)); return l.length ? 'Today:\n' + l.map((e) => `• ${e.allDay ? 'All day' : hm(e.start)} ${e.title}${e.clash ? ' (clash)' : ''}`).join('\n') : 'Nothing in the diary today.'; }
+  if (/mail|email|inbox/.test(s)) { const m = D.cache.mail || []; return m.length ? 'Unread:\n' + m.slice(0, 6).map((x) => `• ${x.from} — ${x.subject}`).join('\n') : 'No unread mail in the last three days.'; }
+  if (/hold|position|portfolio|trading 212|t212/.test(s)) { const p = D.cache.positions || []; return p.length ? 'Largest holdings:\n' + p.slice(0, 6).map((x) => `• ${x.name} ${gbp(x.value)} (${x.pl >= 0 ? '+' : ''}${gbp(x.pl)})`).join('\n') : 'Connect Trading 212 to see holdings.'; }
+  if (/gold|btc|bitcoin|price|market|s&p|spy|nasdaq/.test(s)) { const q = quotesList(); return q.length ? q.map((x) => `• ${x.symbol} ${fmtPrice(x.price)} (${pct(x.changePct)})`).join('\n') : 'Add a Twelve Data key for live prices.'; }
+  if (/gita|verse|dharma/.test(s)) { const v = verse(); return `Bhagavad Gītā ${v.ref}: ${v.en}`; }
+  if (/brief|morning|summary|day/.test(s)) return localBriefing();
+  return 'I can answer about your net worth, allowances, holdings, prices, today’s or tomorrow’s diary, mail and today’s verse. These answers are worked out on your PC, so they’re free.';
+}
+function askAI(q) {
+  if (!q.trim()) return;
+  UI.msgs.push({ who: 'me', text: q }); UI.orb = 'processing'; renderOverlay();
+  setTimeout(() => { UI.msgs.push({ who: 'bot', text: answer(q) }); UI.orb = 'responding'; renderOverlay(); setTimeout(() => { UI.orb = 'idle'; renderOverlay(); }, 1200); }, 300);
+}
+
+function renderOverlay() {
+  const o = $('#overlay');
+  let h = '';
+  if (UI.pal) h += `<div class="scrim" data-act="scrim"><div class="pal fade" role="dialog" aria-label="Command palette"><input id="palq" type="text" placeholder="Type a command — try “tomorrow” or “net worth”" value="${esc(UI.q)}" autocomplete="off"><div class="list" id="pallist">${palList()}</div></div></div>`;
+  if (UI.ai) {
+    const u = D.local.aiUsage || {}; const b = D.cache.briefing;
+    h += `<div class="ai fade" role="dialog" aria-label="YASH AI"><div class="row g12" style="padding:18px;border-bottom:1px solid #1B222E"><div class="orb ${UI.orb}" style="width:40px;height:40px"><span class="r1"></span><span class="core" style="inset:9px"></span></div><div class="col" style="flex:1"><span style="font:500 16px var(--head)">YASH AI</span><span class="lbl" style="font-size:10px">Questions answered locally · free</span></div><button class="btn iconbtn" data-act="closeAI" aria-label="Close" style="min-width:40px;min-height:40px">✕</button></div>
+      <div class="col g12" id="msgs" style="flex:1;overflow:auto;padding:16px">${UI.msgs.map((m) => `<div class="msg ${m.who === 'me' ? 'me' : 'bot'}">${esc(m.text)}</div>`).join('')}</div>
+      <div class="row g8 wrap" style="padding:0 16px 10px">${['Net worth', 'Today', 'Tomorrow', 'Unread mail', 'Holdings'].map((c) => `<button class="btn" data-act="chip" data-arg="${c}" style="min-height:30px;font-size:11px;padding:0 10px">${c}</button>`).join('')}${D.secrets.anthropicKey ? `<button class="btn" data-act="makeBriefing" style="min-height:30px;font-size:11px;padding:0 10px">${b && b.day === dayKey() ? 'Regenerate briefing' : 'Make Claude briefing'}</button>` : ''}</div>
+      <div class="row g8" style="padding:12px 16px 6px;border-top:1px solid #1B222E"><input id="aiq" type="text" placeholder="Ask about your money, diary, mail…" autocomplete="off"><button class="btn primary" data-act="sendAI">Send</button></div>
+      <div class="help" style="padding:0 16px 14px">Claude briefing this month: $${(u.costUSD || 0).toFixed(4)} of $${Number(D.settings.aiMonthlyCapUSD || 0).toFixed(2)} cap</div></div>`;
+  }
+  o.innerHTML = h;
+  const m = $('#msgs'); if (m) m.scrollTop = m.scrollHeight;
+}
+
+// ---------------------------------------------------------------- actions
+function toast(msg) { UI.toast = msg; let t = $('#toast'); if (!t) { t = document.createElement('div'); t.id = 'toast'; document.body.appendChild(t); } t.className = 'toast'; t.textContent = msg; clearTimeout(toast.tm); toast.tm = setTimeout(() => { t.remove(); }, 3600); }
+async function syncNow() { D.syncing = true; render(); const r = await window.yash.syncNow(); if (r.ok) { D = r.data; toast('Everything refreshed'); } else toast(r.error); render(); }
+async function saveLocal(patch) { Object.assign(D.local, patch); await window.yash.setLocal(patch); }
+async function toggleSetting(k) { D.settings[k] = !D.settings[k]; await window.yash.setSettings({ [k]: D.settings[k] }); render(); }
+async function spotify(action, arg) {
+  if (!D.secrets.spotifyRefresh) { toast('Connect Spotify in Settings first'); return; }
+  const r = await window.yash.spotifyControl(action, arg);
+  if (r.ok) UI.sp = r.data; else { toast(r.error); }
+  const el = $('#sp'); if (el) el.innerHTML = spotifyHtml();
+}
+async function pollSpotify() {
+  if (!D || !D.secrets.spotifyRefresh || document.visibilityState !== 'visible') return;
+  const r = await window.yash.spotifyNow();
+  UI.sp = r.ok ? r.data : { error: r.error };
+  const el = $('#sp'); if (el && !el.contains(document.activeElement)) el.innerHTML = spotifyHtml();
+}
+
+const ACT = {
+  go: (v) => { UI.view = v === 'investments' ? 'wealth' : v === 'swing' ? 'markets' : v; UI.acct = null; if (v === 'investments') UI.wtab = 'holdings'; if (v === 'wealth') UI.wtab = 'overview'; render(); $('#main').scrollTop = 0; },
+  openAcct: (id) => { UI.view = 'wealth'; UI.acct = id; render(); $('#main').scrollTop = 0; },
+  closeAcct: () => { UI.acct = null; render(); },
+  hacct: (id) => { UI.hacct = id; render(); },
+  toggleNav: () => { D.settings.navOpen = D.settings.navOpen === false; window.yash.setSettings({ navOpen: D.settings.navOpen }); render(); },
+  toggleRight: () => { UI.rightOpen = !UI.rightOpen; render(); },
+  openPal, openAI,
+  closeAI: () => { UI.ai = false; renderOverlay(); },
+  scrim: (a, el, e) => { if (e.target === el) closePal(); },
+  runCmd: (i) => { const c = filtered()[Number(i)]; if (c) c[2](); },
+  sendAI: () => { const i = $('#aiq'); askAI(i.value); i.value = ''; i.focus(); },
+  chip: (c) => askAI(c),
+  range: (k) => { UI.range = k; render(); },
+  wtab: (k) => { UI.wtab = k; UI.acct = null; UI.view = 'wealth'; render(); },
+  pickSym: (s) => { UI.sym = s; UI.bars = null; UI.barsErr = ''; UI.view = 'markets'; render(); },
+  ind: (k) => { UI.ind[k] = !UI.ind[k]; render(); },
+  dview: (k) => { UI.dview = k; render(); },
+  dayNav: (d) => { const n = Number(d); if (!n) UI.dayOff = 0; else UI.dayOff += n * (UI.dview === 'week' ? 7 : UI.dview === 'month' ? 30 : 1); render(); },
+  openDay: (o) => { UI.dayOff = Number(o); UI.dview = 'day'; render(); },
+  openEvent: (id) => { const e = events().find((x) => x.id === id); UI.openEv = id; UI.view = 'diary'; UI.dview = 'day'; if (e) UI.dayOff = Math.floor((e.start - dayStart()) / 86400000); render(); },
+  focus: () => { UI.focus = !UI.focus; render(); },
+  verse: (d) => { UI.verseOff += Number(d); render(); },
+  medi: () => {
+    if (UI.mediOn) { clearInterval(UI.medT); UI.mediOn = false; render(); return; }
+    if (UI.medi <= 0) UI.medi = 300; UI.mediOn = true; render();
+    UI.medT = setInterval(() => {
+      UI.medi -= 1;
+      if (UI.medi <= 0) { clearInterval(UI.medT); UI.mediOn = false; UI.medi = 300; const log = { ...(D.local.habitLog || {}) }; log[dayKey()] = { ...(log[dayKey()] || {}), Meditation: true }; saveLocal({ habitLog: log }); toast('Meditation complete · habit logged'); render(); return; }
+      const el = $('#medi span'); if (el) el.textContent = `${Math.floor(UI.medi / 60)}:${String(UI.medi % 60).padStart(2, '0')}`;
+    }, 1000);
+  },
+  toggleTask: (id) => { const tasks = (D.local.tasks || []).map((t) => t.id === id ? { ...t, done: !t.done, doneDay: !t.done ? dayKey() : null } : t); saveLocal({ tasks }); render(); },
+  keyTask: (id) => { const tasks = (D.local.tasks || []).map((t) => t.id === id ? { ...t, key: !t.key } : t); saveLocal({ tasks }); render(); },
+  delTask: (id) => { saveLocal({ tasks: (D.local.tasks || []).filter((t) => t.id !== id) }); render(); },
+  toggleHabit: (h) => { const log = { ...(D.local.habitLog || {}) }; const d = { ...(log[dayKey()] || {}) }; d[h] = !d[h]; log[dayKey()] = d; saveLocal({ habitLog: log }); render(); },
+  openMail: (id) => { const m = (D.cache.mail || []).find((x) => x.id === id); if (m) window.yash.openExternal(m.link); },
+  sp: (a) => spotify(a),
+  spLists: async () => { if (UI.spLists) { UI.spLists = null; } else { const r = await window.yash.spotifyPlaylists(); UI.spLists = r.ok ? r.data : []; if (!r.ok) toast(r.error); } const el = $('#sp'); if (el) el.innerHTML = spotifyHtml(); },
+  spPlay: (i) => { const p = UI.spLists && UI.spLists[Number(i)]; if (p) { UI.spLists = null; spotify('play', p.uri); } },
+  syncNow,
+  settingsTab: (k) => { UI.view = 'settings'; UI.stab = k; render(); },
+  toggleSetting: (k) => toggleSetting(k),
+  saveConn: async (a, el) => {
+    const card = el.closest('.conn'); const id = card.dataset.conn;
+    const patch = {};
+    card.querySelectorAll('[data-setting]').forEach((i) => { let v = i.value; if (i.dataset.list) v = v.split(',').map((x) => x.trim()).filter(Boolean).slice(0, 7); else if (i.type === 'number') v = Number(v); patch[i.dataset.setting] = v; });
+    if (Object.keys(patch).length) { const r = await window.yash.setSettings(patch); if (!r.ok) { toast(r.error); return; } Object.assign(D.settings, patch); }
+    for (const i of card.querySelectorAll('[data-secret]')) if (i.value.trim()) { const r = await window.yash.setSecret(i.dataset.secret, i.value.trim()); if (!r.ok) { toast(r.error); return; } D.secrets[i.dataset.secret] = true; i.value = ''; }
+    const test = el.dataset.test;
+    if (test) { UI.results[id] = { ok: true, msg: 'Testing…' }; render(); const r = await window.yash.test(test); UI.results[id] = { ok: r.ok, msg: r.ok ? '● ' + r.data : '● ' + r.error }; render(); if (r.ok) window.yash.syncNow().then((s) => { if (s.ok) { D = s.data; render(); } }); }
+    else { toast('Saved'); render(); }
+  },
+  connectGoogle: async (a, el) => { await ACT.saveConn(a, el); toast('Finish signing in in your browser…'); const r = await window.yash.connectGoogle(); UI.results.google = { ok: r.ok, msg: r.ok ? '● Connected — calendars and mail syncing' : '● ' + r.error }; const s = await window.yash.getState(); if (s.ok) D = s.data; render(); },
+  connectSpotify: async (a, el) => { await ACT.saveConn(a, el); toast('Finish signing in in your browser…'); const r = await window.yash.connectSpotify(); UI.results.spotify = { ok: r.ok, msg: r.ok ? '● Connected' : '● ' + r.error }; const s = await window.yash.getState(); if (s.ok) D = s.data; render(); pollSpotify(); },
+  disconnect: async (w) => { await window.yash.disconnect(w); UI.results[w] = null; const s = await window.yash.getState(); if (s.ok) D = s.data; toast('Disconnected'); render(); },
+  makeBriefing: async () => { toast('Asking Claude for today’s briefing…'); UI.orb = 'processing'; renderOverlay(); const r = await window.yash.makeBriefing(); UI.orb = 'idle'; if (r.ok) { D.cache.briefing = r.data; UI.msgs.push({ who: 'bot', text: `Today's briefing\n\n${r.data.text}` }); const s = await window.yash.getState(); if (s.ok) D = s.data; toast('Briefing ready'); } else toast(r.error); render(); renderOverlay(); },
+  saveManual: async () => {
+    const rows = [...document.querySelectorAll('[data-man]')];
+    const manual = (D.local.manual || []).map((a) => { const row = rows.find((r) => r.dataset.man === a.id); if (!row) return a; const g = (f) => row.querySelector(`[data-mf="${f}"]`); return { ...a, name: g('name').value, type: g('type').value, logo: g('logo').value.trim(), bal: Number(g('bal').value) || 0, notional: g('notional') ? Number(g('notional').value) || 0 : a.notional, updated: Date.now() }; });
+    await saveLocal({ manual }); toast('Balances saved'); render();
+  },
+  addManual: async () => { const cat = $('#newCat').value; const manual = [...(D.local.manual || []), { id: uid(), name: 'New account', type: cat, cat, bal: 0, logo: '' }]; await saveLocal({ manual }); render(); },
+  delManual: async (id) => { await saveLocal({ manual: (D.local.manual || []).filter((a) => a.id !== id) }); render(); },
+  saveAllow: async () => { const allowances = {}; document.querySelectorAll('[data-al]').forEach((i) => { allowances[i.dataset.al] = Number(i.value) || 0; }); await saveLocal({ allowances }); toast('Contributions saved'); render(); },
+  openData: () => window.yash.openDataFolder(),
+  checkUpdates: async () => { const r = await window.yash.checkUpdates(); if (!r.ok) toast(r.error); else { D.update = r.data; toast(r.data.state === 'current' ? "You're on the latest version" : 'Checking…'); } render(); },
+  installUpdate: async () => { const r = await window.yash.installUpdate(); if (!r.ok) toast(r.error); },
+  openReleases: () => window.yash.openExternal('https://github.com/y4sh-b/yash-hq/releases'),
+  addT212: async () => { const list = [...(D.settings.t212Accounts || [])]; const n = list.filter((a) => /^inv/.test(a.id)).length + 1; list.push({ id: 'inv' + uid().slice(0, 5), label: 'Invest account ' + n }); D.settings.t212Accounts = list; await window.yash.setSettings({ t212Accounts: list }); render(); },
+  removeT212: async (id) => {
+    if (D.secrets['t212Key:' + id]) await window.yash.disconnect('t212:' + id);
+    const list = (D.settings.t212Accounts || []).filter((a) => a.id !== id); D.settings.t212Accounts = list; await window.yash.setSettings({ t212Accounts: list });
+    const st = await window.yash.getState(); if (st.ok) D = st.data; render();
+  },
+  saveT212: async (id, el) => {
+    const box = el.closest('[data-t212]');
+    const label = box.querySelector('[data-t212label]').value.trim() || 'Trading 212';
+    const list = (D.settings.t212Accounts || []).map((a) => a.id === id ? { ...a, label } : a); D.settings.t212Accounts = list; await window.yash.setSettings({ t212Accounts: list });
+    for (const i of box.querySelectorAll('[data-secret]')) if (i.value.trim()) { const r = await window.yash.setSecret(i.dataset.secret, i.value.trim()); if (!r.ok) { toast(r.error); return; } D.secrets[i.dataset.secret] = true; i.value = ''; }
+    if (!D.secrets['t212Key:' + id] || !D.secrets['t212Secret:' + id]) { UI.results['t212:' + id] = { ok: false, msg: '● Add both the API key and the API secret' }; render(); return; }
+    UI.results['t212:' + id] = { ok: true, msg: 'Testing…' }; render();
+    const r = await window.yash.test('t212:' + id);
+    UI.results['t212:' + id] = { ok: r.ok, msg: '● ' + (r.ok ? r.data : r.error) }; render();
+    if (r.ok) setTimeout(() => window.yash.syncNow().then((x) => { if (x.ok) { D = x.data; render(); } }), 5500);
+  }
+};
+
+// ---------------------------------------------------------------- events
+document.addEventListener('click', (e) => {
+  const el = e.target.closest('[data-act]');
+  if (!el) return;
+  const fn = ACT[el.dataset.act];
+  if (fn) fn(el.dataset.arg, el, e);
+});
+document.addEventListener('input', (e) => {
+  if (e.target.id === 'palq') { UI.q = e.target.value; UI.sel = 0; $('#pallist').innerHTML = palList(); }
+  if (e.target.id === 'journal') { clearTimeout(UI.jt); const v = e.target.value; UI.jt = setTimeout(() => { const journal = { ...(D.local.journal || {}), [dayKey()]: v }; saveLocal({ journal }); }, 500); }
+});
+function flushPending() {
+  if (!UI.pending || mouseDown) return;
+  const a = document.activeElement;
+  if (a && /INPUT|TEXTAREA|SELECT/.test(a.tagName)) return;
+  render(true);
+}
+document.addEventListener('mousedown', () => { mouseDown = true; }, true);
+document.addEventListener('mouseup', () => { mouseDown = false; setTimeout(flushPending, 0); }, true);
+document.addEventListener('focusout', () => { setTimeout(flushPending, 0); });
+document.addEventListener('keydown', (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); UI.pal ? closePal() : openPal(); return; }
+  if (e.key === 'Escape') { if (UI.pal) closePal(); else if (UI.ai) { UI.ai = false; renderOverlay(); } return; }
+  if (e.target.id === 'palq') {
+    const f = filtered();
+    if (e.key === 'ArrowDown') { e.preventDefault(); UI.sel = Math.min(f.length - 1, UI.sel + 1); $('#pallist').innerHTML = palList(); }
+    if (e.key === 'ArrowUp') { e.preventDefault(); UI.sel = Math.max(0, UI.sel - 1); $('#pallist').innerHTML = palList(); }
+    if (e.key === 'Enter') { e.preventDefault(); if (f[UI.sel]) f[UI.sel][2](); else { const q = UI.q; closePal(); openAI(); askAI(q); } }
+  }
+  if (e.target.id === 'aiq' && e.key === 'Enter') { askAI(e.target.value); e.target.value = ''; }
+  if (e.key === 'Enter' && (e.target.id === 'quickTask' || e.target.id === 'areaTask') && e.target.value.trim()) {
+    const t = { id: uid(), t: e.target.value.trim(), done: false, key: e.target.id === 'quickTask', area: e.target.dataset.area || null };
+    saveLocal({ tasks: [...(D.local.tasks || []), t] }); e.target.value = ''; e.target.blur(); render();
+  }
+});
+document.addEventListener('mousemove', (e) => {
+  const c = e.target.closest && e.target.closest('[data-hover]');
+  document.querySelectorAll('.chart .hov').forEach((h) => { if (!c || !c.contains(h)) h.innerHTML = ''; });
+  if (!c || !UI.chartData) return;
+  const { h, mn, mx } = UI.chartData; const r = c.getBoundingClientRect();
+  const i = Math.max(0, Math.min(h.length - 1, Math.round((e.clientX - r.left) / r.width * (h.length - 1))));
+  const x = (i / (h.length - 1)) * 100; const y = ((300 - 16 - (h[i].v - mn) / ((mx - mn) || 1) * 268) / 300) * 100;
+  c.querySelector('.hov').innerHTML = `<div style="position:absolute;top:0;bottom:0;left:${x}%;width:1px;background:rgba(242,245,249,.18);pointer-events:none"></div><div style="position:absolute;top:${y}%;left:${x}%;width:10px;height:10px;margin:-5px 0 0 -5px;border-radius:50%;background:#F2F5F9;box-shadow:0 0 0 5px rgba(128,228,255,.18);pointer-events:none"></div><div class="tip" style="left:${x}%;transform:${x > 70 ? 'translateX(calc(-100% - 14px))' : 'translateX(14px)'}"><div class="muted" style="font-size:11px">${new Date(h[i].d).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}</div><div class="mono" style="font-size:16px">${gbp(h[i].v)}</div></div>`;
+});
+
+function afterRender() {
+  // count-up for the hero figure, once per app start
+  const el = $('.nw[data-count]');
+  if (el && !UI.counted && !D.settings.reducedMotion && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    UI.counted = true; const target = Number(el.dataset.count); const t0 = performance.now();
+    const step = (t) => { const p = Math.min(1, (t - t0) / 1200); const v = target * (1 - Math.pow(1 - p, 3)); const n = $('.nw[data-count]'); if (n) n.textContent = gbp(v); if (p < 1) requestAnimationFrame(step); };
+    requestAnimationFrame(step);
+  }
+}
+
+// ---------------------------------------------------------------- boot
+(async function boot() {
+  const r = await window.yash.getState();
+  if (!r.ok) { $('#app').innerHTML = `<div style="padding:40px">Couldn't start: ${esc(r.error)}</div>`; return; }
+  D = r.data;
+  render();
+  window.yash.onUpdate((s) => { const keepToast = s.toast; delete s.toast; D = s; if (keepToast) toast(keepToast); render(true); if (UI.ai && !$('#overlay').contains(document.activeElement)) renderOverlay(); });
+  setInterval(() => { const c = $('#clock'); if (c) c.textContent = `${new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })} · ${hm(Date.now())}`; }, 20000);
+  pollSpotify(); setInterval(pollSpotify, 15000);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { pollSpotify(); render(true); } });
+})();

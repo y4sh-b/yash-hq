@@ -1,0 +1,70 @@
+{
+  "name": "yash-hq",
+  "productName": "YASH HQ",
+  "version": "1.2.0",
+  "description": "Your world. One intelligent system.",
+  "main": "main.js",
+  "author": "Yash",
+  "license": "UNLICENSED",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "check": "node scripts/check.js",
+    "dist": "electron-builder --win nsis --x64 --publish never",
+    "release": "electron-builder --win nsis --x64 --publish always"
+  },
+  "dependencies": {
+    "@fontsource/cormorant-garamond": "^5.2.0",
+    "@fontsource/inter": "^5.2.0",
+    "@fontsource/jetbrains-mono": "^5.2.0",
+    "@fontsource/noto-serif-devanagari": "^5.2.0",
+    "@fontsource/space-grotesk": "^5.2.0",
+    "electron-updater": "^6.8.11",
+    "node-ical": "^0.27.0",
+    "tsdav": "^2.5.0"
+  },
+  "devDependencies": {
+    "electron": "^45.8.0",
+    "electron-builder": "^26.0.0"
+  },
+  "build": {
+    "appId": "com.yash.hq",
+    "productName": "YASH HQ",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "src/**/*",
+      "renderer/**/*",
+      "build/icon.png",
+      "package.json"
+    ],
+    "win": {
+      "target": "nsis",
+      "icon": "build/icon.png"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "YASH HQ"
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "y4sh-b",
+        "repo": "yash-hq",
+        "releaseType": "release"
+      }
+    ]
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/y4sh-b/yash-hq.git"
+  }
+}

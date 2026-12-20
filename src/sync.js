@@ -1,0 +1,248 @@
+// Background sync: pulls every connected service on a schedule, keeps a local cache,
+// records a daily net-worth snapshot, sends reminders and makes the one daily Claude briefing.
+const { Notification } = require('electron');
+const store = require('./store');
+const google = require('./connectors/google');
+const icloud = require('./connectors/icloud');
+const { fetchIcsUrl } = require('./connectors/ics');
+const finance = require('./connectors/finance');
+const market = require('./connectors/market');
+const spotify = require('./connectors/spotify');
+const claude = require('./connectors/claude');
+
+let emit = () => {};
+let timer = null;
+const last = { cal: 0, fin: 0, quotes: 0 };
+const running = new Set();
+
+const dayKey = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+function setStatus(name, ok, info) {
+  let msg = info ? String(info) : '';
+  if (/fetch failed|ENOTFOUND|ECONNRESET|ETIMEDOUT/i.test(msg)) msg = 'Could not reach the service — check your internet connection';
+  const status = { ...store.cache().status, [name]: { ok, at: Date.now(), info: msg.slice(0, 200) } };
+  store.setCache({ status });
+}
+
+async function guarded(name, fn) {
+  if (running.has(name)) return;
+  running.add(name);
+  try { await fn(); } finally { running.delete(name); }
+}
+
+const googleCreds = () => ({ clientId: store.settings().googleClientId, clientSecret: store.secret('googleClientSecret'), refresh: store.secret('googleRefresh') });
+const spotifyCreds = () => ({ clientId: store.settings().spotifyClientId, refresh: store.secret('spotifyRefresh') });
+
+// ---------------- Calendars + mail ----------------
+async function syncCalendars() {
+  const s = store.settings();
+  const now = new Date();
+  const from = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 7).getTime();
+  const to = from + 50 * 86400000;
+  const events = [];
+  const jobs = [];
+  if (store.secret('googleRefresh')) jobs.push(['google', () => google.fetchEvents(googleCreds(), from, to)]);
+  if (s.icloudUser && store.secret('icloudAppPassword')) jobs.push(['icloud', () => icloud.fetchEvents({ user: s.icloudUser, appPassword: store.secret('icloudAppPassword'), from, to })]);
+  if (s.outlookIcsUrl) jobs.push(['outlook', () => fetchIcsUrl(s.outlookIcsUrl, 'outlook', from, to)]);
+  const extras = String(s.extraIcsUrls || '').split(/[\s,]+/).filter(Boolean);
+  extras.forEach((u, i) => jobs.push([`ics${i}`, () => fetchIcsUrl(u, 'ics', from, to)]));
+  const prev = store.cache().events || [];
+  for (const [name, fn] of jobs) {
+    try { const ev = await fn(); events.push(...ev); setStatus(name, true, `${ev.length} events`); }
+    catch (e) { setStatus(name, false, e.message); events.push(...prev.filter((x) => x.src === (name.startsWith('ics') ? 'ics' : name))); }
+  }
+  const seen = new Set();
+  const merged = events.filter((e) => { const k = e.title + '|' + e.start; if (seen.has(k)) return false; seen.add(k); return true; }).sort((a, b) => a.start - b.start);
+  store.setCache({ events: merged });
+
+  if (store.secret('googleRefresh')) {
+    try { const mail = await google.fetchMail(googleCreds()); store.setCache({ mail }); setStatus('gmail', true, `${mail.length} unread`); }
+    catch (e) { setStatus('gmail', false, e.message); }
+  }
+}
+
+// ---------------- Money ----------------
+async function syncFinance() {
+  const accounts = [];
+  let positions = store.cache().positions || [];
+  let dividends12m = store.cache().dividends12m || 0;
+  const prevAcc = store.cache().accounts || [];
+  const keep = (pred) => accounts.push(...prevAcc.filter(pred).map((a) => ({ ...a, stale: true })));
+
+  // Each Trading 212 account (Stocks ISA, Invest…) has its own key; rate limits are per account.
+  const t212 = (store.settings().t212Accounts || []).filter((a) => store.secret('t212Key:' + a.id));
+  const t212Pos = []; let t212Div = 0; let t212Any = false;
+  for (const a of t212) {
+    try {
+      const r = await finance.trading212({ key: store.secret('t212Key:' + a.id), secret: store.secret('t212Secret:' + a.id), acctId: a.id, label: a.label });
+      accounts.push(r.account); t212Pos.push(...r.positions); t212Div += r.dividends12m; t212Any = true;
+      setStatus('t212:' + a.id, true, `${r.positions.length} positions`);
+    } catch (e) {
+      setStatus('t212:' + a.id, false, e.message);
+      keep((x) => x.id === 't212:' + a.id);
+      t212Pos.push(...positions.filter((p) => p.acct === 't212:' + a.id));
+    }
+  }
+  if (t212.length) { positions = t212Pos; if (t212Any) dividends12m = t212Div; }
+  if (store.secret('starlingToken')) {
+    try { const r = await finance.starling({ token: store.secret('starlingToken') }); accounts.push(...r); setStatus('starling', true, `${r.length} account(s)`); }
+    catch (e) { setStatus('starling', false, e.message); keep((a) => String(a.id).startsWith('starling')); }
+  }
+  if (store.secret('cdcKey')) {
+    const gbpusd = (store.cache().quotes || {})['GBP/USD'];
+    try { const r = await finance.cryptocom({ key: store.secret('cdcKey'), secret: store.secret('cdcSecret'), usdToGbp: gbpusd ? 1 / gbpusd.price : 0 }); accounts.push(r); setStatus('cdc', true, 'balance updated'); }
+    catch (e) { setStatus('cdc', false, e.message); keep((a) => a.id === 'cdc'); }
+  }
+  store.setCache({ accounts, positions, dividends12m });
+  recordNetWorth();
+}
+
+function netWorth() {
+  const live = store.cache().accounts || [];
+  const manual = store.local().manual || [];
+  return live.reduce((s, a) => s + Number(a.bal || 0), 0) + manual.reduce((s, a) => s + Number(a.bal || 0), 0);
+}
+
+function recordNetWorth() {
+  const v = Math.round(netWorth() * 100) / 100;
+  if (!v) return;
+  const hist = (store.local().history || []).filter((h) => h.d !== dayKey());
+  hist.push({ d: dayKey(), v });
+  // Per-account snapshot, used for each account's day/week/month/year changes
+  const snap = {};
+  for (const a of [...(store.cache().accounts || []), ...(store.local().manual || [])]) if (Number(a.bal) && !a.stale) snap[a.id] = Math.round(Number(a.bal) * 100) / 100;
+  const ah = { ...(store.local().acctHistory || {}) };
+  ah[dayKey()] = { ...(ah[dayKey()] || {}), ...snap };
+  const days = Object.keys(ah).sort();
+  for (const d of days.slice(0, Math.max(0, days.length - 1500))) delete ah[d];
+  store.setLocal({ history: hist.slice(-1500), acctHistory: ah });
+}
+
+// ---------------- Markets ----------------
+async function syncQuotes() {
+  const key = store.secret('twelveKey');
+  if (!key) return;
+  const list = Array.from(new Set([...(store.settings().watchlist || []), 'GBP/USD'])).slice(0, 8);
+  try { const q = await market.quotes({ key, symbols: list }); store.setCache({ quotes: { ...store.cache().quotes, ...q } }); setStatus('market', true, `${Object.keys(q).length} prices`); }
+  catch (e) {
+    setStatus('market', false, e.message);
+    // Free plan allows 8 credits a minute; if a test just used some, try again shortly.
+    if (/minute|credits/i.test(e.message) && !syncQuotes.retrying) {
+      syncQuotes.retrying = true;
+      setTimeout(() => { syncQuotes.retrying = false; guarded('quotes', syncQuotes).then(() => emit({})); }, 65000);
+    }
+  }
+}
+
+async function getSeries(symbol) {
+  const key = store.secret('twelveKey');
+  const cached = (store.cache().series || {})[symbol];
+  if (cached && Date.now() - cached.at < 3 * 3600000) return cached.bars;
+  const bars = await market.series({ key, symbol });
+  store.setCache({ series: { ...store.cache().series, [symbol]: { at: Date.now(), bars } } });
+  return bars;
+}
+
+// ---------------- Claude briefing (max once a day automatically) ----------------
+function aiUsage() {
+  const month = dayKey().slice(0, 7);
+  let u = store.local().aiUsage;
+  if (!u || u.month !== month) { u = { month, calls: 0, inTok: 0, outTok: 0, costUSD: 0 }; store.setLocal({ aiUsage: u }); }
+  return u;
+}
+
+function briefingFacts() {
+  const s = store.settings();
+  const c = store.cache();
+  const now = new Date();
+  const start = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const today = (c.events || []).filter((e) => e.start >= start && e.start < start + 86400000 && !e.allDay);
+  const clash = today.filter((a) => today.some((b) => a !== b && a.start < b.end && b.start < a.end)).map((e) => e.title);
+  const hist = store.local().history || [];
+  const prev = hist.length > 1 ? hist[hist.length - 2].v : null;
+  const nw = netWorth();
+  return {
+    name: s.name, date: now.toDateString(),
+    netWorthGBP: Math.round(nw), changeSinceLastSnapshotGBP: prev ? Math.round(nw - prev) : null,
+    events: today.map((e) => ({ time: new Date(e.start).toTimeString().slice(0, 5), title: e.title, important: !!e.important })),
+    clashes: clash,
+    unreadEmails: (c.mail || []).slice(0, 6).map((m) => ({ from: m.from, subject: m.subject, important: m.important })),
+    openTasks: (store.local().tasks || []).filter((t) => !t.done).map((t) => t.t).slice(0, 6),
+    markets: Object.values(c.quotes || {}).map((q) => ({ symbol: q.symbol, changePct: Math.round(q.changePct * 100) / 100 })),
+    isaAllowanceLeftGBP: Math.max(0, 20000 - Number(store.local().allowances.isaUsed || 0))
+  };
+}
+
+async function makeBriefing({ manual = false } = {}) {
+  const s = store.settings();
+  const key = store.secret('anthropicKey');
+  const u = aiUsage();
+  const b = store.cache().briefing;
+  const today = dayKey();
+  if (!s.aiEnabled || !key) throw new Error('Daily briefing is off or no Anthropic API key is set');
+  if (u.costUSD >= Number(s.aiMonthlyCapUSD || 0)) throw new Error(`Monthly AI cap of $${s.aiMonthlyCapUSD} reached`);
+  if (b && b.day === today && (b.count || 1) >= (manual ? 3 : 1)) throw new Error(manual ? 'Already regenerated 3 times today' : 'Briefing already made today');
+  const r = await claude.briefing({ key, model: s.aiModel, facts: briefingFacts() });
+  const cost = (r.inTok * Number(s.aiPriceInPerMTok) + r.outTok * Number(s.aiPriceOutPerMTok)) / 1e6;
+  store.setLocal({ aiUsage: { ...u, calls: u.calls + 1, inTok: u.inTok + r.inTok, outTok: u.outTok + r.outTok, costUSD: u.costUSD + cost } });
+  store.setCache({ briefing: { day: today, at: Date.now(), text: r.text, count: b && b.day === today ? (b.count || 1) + 1 : 1 } });
+  setStatus('claude', true, `${r.inTok + r.outTok} tokens`);
+  return store.cache().briefing;
+}
+
+async function maybeBriefing() {
+  const s = store.settings();
+  const b = store.cache().briefing;
+  if (!s.aiEnabled || !store.secret('anthropicKey') || (b && b.day === dayKey())) return;
+  const [hh, mm] = String(s.briefingTime || '07:00').split(':').map(Number);
+  const now = new Date();
+  if (now.getHours() * 60 + now.getMinutes() < hh * 60 + (mm || 0)) return;
+  try { await makeBriefing(); } catch (e) { setStatus('claude', false, e.message); }
+}
+
+// ---------------- Reminders ----------------
+function notifyUpcoming() {
+  if (!store.settings().notifications || !Notification.isSupported()) return;
+  const now = Date.now();
+  const notified = { ...store.local().notified };
+  for (const e of store.cache().events || []) {
+    if (e.allDay || notified[e.id]) continue;
+    const mins = (e.start - now) / 60000;
+    if (mins > 0 && mins <= 10) {
+      new Notification({ title: e.title, body: `Starts at ${new Date(e.start).toTimeString().slice(0, 5)}${e.loc ? ' · ' + e.loc : ''}`, silent: false }).show();
+      notified[e.id] = now;
+    }
+  }
+  for (const k of Object.keys(notified)) if (now - notified[k] > 2 * 86400000) delete notified[k];
+  store.setLocal({ notified });
+}
+
+// ---------------- Scheduler ----------------
+async function tick(force = false) {
+  const now = Date.now();
+  const mins = Number(store.settings().syncMinutes || 15);
+  const jobs = [];
+  if (force || now - last.quotes > 20 * 60000) { last.quotes = now; jobs.push(guarded('quotes', syncQuotes)); }
+  if (force || now - last.cal > mins * 60000) { last.cal = now; jobs.push(guarded('cal', syncCalendars)); }
+  if (force || now - last.fin > 30 * 60000) { last.fin = now; jobs.push(guarded('fin', syncFinance)); }
+  if (jobs.length) {
+    emit({ syncing: true });
+    await Promise.allSettled(jobs);
+    store.setCache({ lastSync: Date.now() });
+  }
+  notifyUpcoming();
+  await maybeBriefing();
+  emit({ syncing: false });
+}
+
+function start(onUpdate) {
+  emit = onUpdate;
+  spotify.setRefreshListener((t) => store.setSecret('spotifyRefresh', t));
+  setTimeout(() => tick(true), 1500);
+  timer = setInterval(() => tick(false), 60000);
+}
+
+module.exports = {
+  start, tick, syncCalendars, syncFinance, syncQuotes, getSeries, makeBriefing, recordNetWorth, netWorth,
+  googleCreds, spotifyCreds, running: () => running.size > 0, stop: () => clearInterval(timer)
+};
