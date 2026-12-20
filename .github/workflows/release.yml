@@ -23,7 +23,7 @@ jobs:
         run: |
           V=$(node -p "require('./package.json').version")
           echo "version=$V" >> "$GITHUB_OUTPUT"
-          if gh release view "v$V" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+          if gh release view "v$V" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' 2>/dev/null | grep -q '\.exe$'; then
             echo "skip=true" >> "$GITHUB_OUTPUT"; echo "v$V is already released — nothing to build."
           else
             echo "skip=false" >> "$GITHUB_OUTPUT"; echo "Building v$V"
