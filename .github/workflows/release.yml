@@ -37,6 +37,15 @@ jobs:
         if: steps.ver.outputs.skip == 'false'
       - run: npm run check
         if: steps.ver.outputs.skip == 'false'
+      - name: Tag this version
+        if: steps.ver.outputs.skip == 'false'
+        shell: bash
+        run: |
+          V="v${{ steps.ver.outputs.version }}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -f "$V"
+          git push -f origin "refs/tags/$V"
       - run: npm run release
         if: steps.ver.outputs.skip == 'false'
         env:
