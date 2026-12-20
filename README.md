@@ -97,4 +97,4 @@ Logos are each company's own website icon. Change or add one under Settings → 
 
 ## 8. How new versions are released
 
-Each version is a git tag (`v1.2.0`, `v1.3.0`…). Pushing a tag runs `.github/workflows/release.yml` on GitHub, which builds the Windows installer and publishes it as a Release. Installed copies of YASH HQ pick it up automatically.
+When the version number in `package.json` changes on `main`, `.github/workflows/release.yml` builds the Windows installer on GitHub and publishes it as a Release (v1.2.0, v1.3.0…). Installed copies of YASH HQ pick it up automatically.
