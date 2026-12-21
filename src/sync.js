@@ -11,10 +11,12 @@ const news = require('./connectors/news');
 const perf = require('./perf');
 const spotify = require('./connectors/spotify');
 const claude = require('./connectors/claude');
+const eb = require('./connectors/enablebanking');
+const snap = require('./connectors/snaptrade');
 
 let emit = () => {};
 let timer = null;
-const last = { cal: 0, fin: 0, quotes: 0, hist: 0, news: 0 };
+const last = { cal: 0, fin: 0, quotes: 0, hist: 0, news: 0, trades: 0 };
 const running = new Set();
 
 const dayKey = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -95,16 +97,54 @@ async function syncFinance() {
     try { const r = await finance.cryptocom({ key: store.secret('cdcKey'), secret: store.secret('cdcSecret'), usdToGbp: gbpusd ? 1 / gbpusd.price : 0 }); accounts.push(r); setStatus('cdc', true, 'balance updated'); }
     catch (e) { setStatus('cdc', false, e.message); keep((a) => a.id === 'cdc'); }
   }
-  positions = positions.map((p) => ({ ...p, ysym: yahoo.fromT212(p.ticker) }));
+  // Banks via Enable Banking (HSBC, Chase, Amex…)
+  const ebCfg = { appId: store.settings().ebAppId, pem: store.secret('ebKey') };
+  for (const link of ebLinks()) {
+    for (const a of link.accounts || []) {
+      const id = 'eb:' + a.uid;
+      try {
+        const b = await eb.balance(ebCfg, a);
+        const card = /amex|american express/i.test(link.bank) || /CARD/i.test(a.type || '');
+        accounts.push({ id, name: link.bank, type: a.name || (card ? 'Credit card' : 'Account'), cat: card ? 'Liability' : 'Cash', live: true, logo: logoFor(link.bank), bal: card ? -Math.abs(b.amount) : b.amount, currency: b.currency, expires: link.validUntil });
+        setStatus('eb:' + link.bank, true, `${(link.accounts || []).length} account(s) · consent until ${new Date(link.validUntil).toLocaleDateString('en-GB')}`);
+      } catch (e) { setStatus('eb:' + link.bank, false, e.message); keep((x) => x.id === id); }
+    }
+  }
+  // Brokers via SnapTrade (Hargreaves Lansdown, Robinhood, Vanguard UK…)
+  if (store.settings().snapClientId && store.secret('snapKey')) {
+    try {
+      const list = await snap.accounts({ clientId: store.settings().snapClientId, consumerKey: store.secret('snapKey') });
+      const usdGbp = (store.cache().quotes || {})['GBPUSD=X'];
+      for (const a of list) {
+        let bal = a.bal || 0;
+        if (a.currency === 'USD' && usdGbp && usdGbp.price) bal = bal / usdGbp.price;
+        accounts.push({ id: a.id, name: a.broker || 'Broker', type: a.name, cat: 'Investments', live: true, logo: logoFor(a.broker), bal, currency: 'GBP', note: a.currency !== 'GBP' ? `Converted from ${a.currency}` : '' });
+      }
+      setStatus('snaptrade', true, `${list.length} account(s)`);
+    } catch (e) { setStatus('snaptrade', false, e.message); keep((x) => String(x.id).startsWith('snap:')); }
+  }
+  positions = positions.map((p) => ({ ...p, ysym: ysymFor(p) }));
   store.setCache({ accounts, positions, dividends12m });
   recordNetWorth();
   computePerf();
 }
 
+const LOGOS = [[/hsbc/i, 'hsbc.co.uk'], [/chase/i, 'chase.co.uk'], [/amex|american express/i, 'americanexpress.com'], [/hargreaves|\bhl\b/i, 'hl.co.uk'], [/robinhood/i, 'robinhood.com'], [/vanguard/i, 'vanguardinvestor.co.uk'], [/aj bell/i, 'ajbell.co.uk'], [/barclays/i, 'barclays.co.uk'], [/lloyds/i, 'lloydsbank.com'], [/natwest/i, 'natwest.com'], [/santander/i, 'santander.co.uk'], [/monzo/i, 'monzo.com'], [/revolut/i, 'revolut.com'], [/nationwide/i, 'nationwide.co.uk'], [/starling/i, 'starlingbank.com'], [/trading ?212/i, 'trading212.com'], [/interactive brokers/i, 'interactivebrokers.co.uk'], [/etoro/i, 'etoro.com'], [/coinbase/i, 'coinbase.com'], [/kraken/i, 'kraken.com']];
+const logoFor = (name) => { const f = LOGOS.find(([re]) => re.test(name || '')); return f ? f[1] : ''; };
+function ebLinks() { try { return JSON.parse(store.secret('ebSessions') || '[]'); } catch (e) { return []; } }
+function ysymFor(p) { const prof = (store.cache().profiles || {})[p.isin || ''] || {}; return yahoo.fromT212(p.ticker) || prof.symbol || null; }
+
 function netWorth() {
   const live = store.cache().accounts || [];
   const manual = store.local().manual || [];
-  return live.reduce((s, a) => s + Number(a.bal || 0), 0) + manual.reduce((s, a) => s + Number(a.bal || 0), 0);
+  return live.reduce((s, a) => s + Number(a.bal || 0), 0) + manual.filter((m) => !replacedByLive(m, live)).reduce((s, a) => s + Number(a.bal || 0), 0);
+}
+
+// A manual entry is ignored once the same provider is connected live (e.g. HSBC via open banking).
+function replacedByLive(m, live) {
+  const n = String(m.name || '').toLowerCase().split(/\s+/)[0];
+  if (!n || m.id === 't212cfd') return false;
+  return live.some((a) => /^(eb|snap):/.test(String(a.id)) && String(a.name || '').toLowerCase().includes(n) && (m.cat !== 'Liability' || a.cat === 'Liability'));
 }
 
 function recordNetWorth() {
@@ -125,41 +165,48 @@ function recordNetWorth() {
 // ---------------- Markets (Yahoo, no key) ----------------
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// Every symbol we need prices for: watchlist, holdings, S&P 500 and currency rates for foreign holdings.
+// The market monitor on the Command Centre.
+const MONITOR = ['^FTSE', '^FTMC', '^GSPC', '^IXIC', '^DJI', '^GDAXI', '^N225', 'GC=F', 'BZ=F', 'BTC-USD', 'GBPUSD=X', 'GBPEUR=X', '^TNX', '^VIX'];
+
+// Every symbol we need: holdings (including ones sold in the last year), S&P 500 and currency rates.
 function neededSymbols() {
   const pos = store.cache().positions || [];
-  const hold = pos.map((p) => p.ysym || yahoo.fromT212(p.ticker)).filter(Boolean);
-  const ccys = Array.from(new Set(pos.map((p) => String(p.ccy || '').toUpperCase()).filter((c) => c && c !== 'GBP' && c !== 'GBX')));
-  return { hold: Array.from(new Set(hold)), fx: ccys.map((c) => `GBP${c}=X`), watch: (store.settings().watchlist || []).slice(0, 8) };
+  const hist = store.cache().t212hist || {};
+  const fills = Object.values(hist).flatMap((h) => h.fills || []);
+  const hold = [...pos.map((p) => p.ysym || ysymFor(p)), ...fills.map((f) => ysymFor(f))].filter(Boolean);
+  const ccys = new Set(['USD', 'EUR']);
+  for (const x of [...pos, ...fills]) { const c = String(x.ccy || '').toUpperCase(); if (c && c !== 'GBP' && c !== 'GBX') ccys.add(c); }
+  for (const p of Object.values(store.cache().prices || {})) { const c = String(p.currency || ''); if (c && !/^GB[Pp]$|^GBX$/i.test(c)) ccys.add(c.toUpperCase()); }
+  return { hold: Array.from(new Set(hold)), live: Array.from(new Set(pos.map((p) => p.ysym || ysymFor(p)).filter(Boolean))), fx: [...ccys].map((c) => `GBP${c}=X`), watch: (store.settings().watchlist || []).slice(0, 8) };
 }
 
 async function syncQuotes() {
-  const { watch } = neededSymbols();
+  const { watch, live } = neededSymbols();
   const quotes = { ...store.cache().quotes };
   let ok = 0, err = '';
-  for (const s of Array.from(new Set([...watch, '^GSPC', 'GBPUSD=X']))) {
+  for (const s of Array.from(new Set([...MONITOR, ...watch, ...live]))) {
     try { const q = await yahoo.quote(s); quotes[s] = { ...q, name: yahoo.NAMES[s] || q.name }; ok++; } catch (e) { err = e.message; }
-    await wait(250);
+    await wait(200);
   }
   store.setCache({ quotes });
   setStatus('market', ok > 0, ok ? `${ok} prices` : err);
+  computePerf();
 }
 
-// Daily price history for holdings, the S&P 500 and FX (refreshed every few hours), then performance.
+// Daily price history (2 years) for holdings, the S&P 500 and FX, refreshed every few hours.
 async function syncHistory(force = false) {
   const { hold, fx } = neededSymbols();
   const prices = { ...(store.cache().prices || {}) };
   const want = Array.from(new Set([...hold, ...fx, '^GSPC']));
-  let fetched = 0, failed = [];
+  const failed = [];
   for (const s of want) {
     const have = prices[s];
     if (!force && have && Date.now() - have.at < 3 * 3600000) continue;
     try {
       const c = await yahoo.chart(s, { range: '2y', interval: '1d' });
       prices[s] = { at: Date.now(), currency: c.currency, name: c.name, bars: c.bars.map((b) => ({ t: b.t, c: Math.round(b.c * 10000) / 10000 })) };
-      fetched++;
     } catch (e) { failed.push(s); }
-    await wait(300);
+    await wait(250);
   }
   for (const k of Object.keys(prices)) if (!want.includes(k) && Date.now() - prices[k].at > 7 * 86400000) delete prices[k];
   store.setCache({ prices });
@@ -167,18 +214,43 @@ async function syncHistory(force = false) {
   if (want.length) setStatus('history', failed.length < want.length, failed.length ? `No price history for ${failed.join(', ')}` : `${want.length} price histories`);
 }
 
+// Trading 212 trade, dividend and deposit history — the basis of correct gains.
+async function syncTrades() {
+  const accts = (store.settings().t212Accounts || []).filter((a) => store.secret('t212Key:' + a.id));
+  const all = { ...(store.cache().t212hist || {}) };
+  for (const a of accts) {
+    const id = 't212:' + a.id;
+    try {
+      setStatus('trades:' + a.id, true, 'Downloading trade history…'); emit({});
+      all[id] = await finance.trading212History({ key: store.secret('t212Key:' + a.id), secret: store.secret('t212Secret:' + a.id), known: all[id] || {}, onProgress: (n) => { if (n % 5 === 0) { setStatus('trades:' + a.id, true, `Downloading trade history… page ${n}`); emit({}); } } });
+      store.setCache({ t212hist: all });
+      setStatus('trades:' + a.id, true, `${all[id].fills.length} trades · ${all[id].deposits.length} deposits`);
+    } catch (e) { setStatus('trades:' + a.id, false, e.message); }
+  }
+  // Price history for anything you sold in the last year (needed to value past holdings).
+  await guarded('hist', () => syncHistory(false));
+  computePerf();
+}
+
 function computePerf() {
   const c = store.cache();
   const prices = c.prices || {};
-  const positions = (c.positions || []).map((p, i) => ({ ...p, key: p.acct + '|' + p.ticker, ysym: p.ysym || yahoo.fromT212(p.ticker), i }));
-  const fxBars = {};
-  for (const p of positions) { const ccy = String(p.ccy || '').toUpperCase(); const k = `GBP${ccy}=X`; if (prices[k]) fxBars[ccy] = prices[k].bars; }
   const spx = prices['^GSPC'] && prices['^GSPC'].bars;
   if (!spx) return;
-  const r = perf.compute({ positions, prices, fxBars, spx });
-  // S&P 500 since you started investing (for "all time")
-  const since = store.settings().investingSince || ((store.local().history || [])[0] || {}).d;
-  if (since) { const t = new Date(since).getTime(); const p0 = perf.closeAt(spx, t); if (p0 && spx[0].t <= t + 5 * 86400000) r.spx.all = (spx[spx.length - 1].c / p0 - 1) * 100; r.spxSince = since; }
+  const hist = c.t212hist || {};
+  const accounts = (c.accounts || []).filter((a) => a.t212 && !a.stale).map((a) => {
+    const h = hist[a.id] || {};
+    return {
+      id: a.id, totalValue: a.totalValue || a.bal, unrealised: a.pl, realised: a.realized, cost: a.cost,
+      positions: (c.positions || []).filter((p) => p.acct === a.id).map((p) => ({ ...p, ysym: p.ysym || ysymFor(p) })),
+      fills: (h.fills || []).map((f) => ({ ...f, ysym: ysymFor(f) })), dividends: h.dividends || [], deposits: h.deposits || []
+    };
+  });
+  if (!accounts.length) { store.setCache({ perf: null }); return; }
+  const fxFor = (ccy) => { const k = `GBP${ccy}=X`; return prices[k] ? prices[k].bars : null; };
+  const r = perf.compute({ accounts, prices, fxFor, spx, quotes: c.quotes || {} });
+  r.historyReady = accounts.every((a) => hist[a.id] && hist[a.id].at);
+  if (store.settings().investingSince) { const t = new Date(store.settings().investingSince).getTime(); const p0 = perf.closeAt(spx, t); if (p0) { r.spx.all = (spx[spx.length - 1].c / p0 - 1) * 100; r.spxSince = t; } }
   store.setCache({ perf: r });
 }
 
@@ -195,8 +267,11 @@ async function getSeries(symbol) {
 async function syncProfiles() {
   const profiles = { ...(store.cache().profiles || {}) };
   let changed = 0;
-  for (const p of store.cache().positions || []) {
+  const fills = Object.values(store.cache().t212hist || {}).flatMap((h) => h.fills || []);
+  const seen = new Set();
+  for (const p of [...(store.cache().positions || []), ...fills]) {
     const id = p.isin || p.ysym || p.ticker;
+    if (seen.has(id)) continue; seen.add(id);
     if (!id || (profiles[id] && Date.now() - profiles[id].at < 30 * 86400000)) continue;
     try {
       let r = p.isin ? await yahoo.profile(p.isin, p.ysym) : null;
@@ -309,7 +384,8 @@ async function tick(force = false) {
   if (jobs.length) {
     emit({ syncing: true });
     await Promise.allSettled(jobs);
-    if (force || now - last.hist > 60 * 60000) { last.hist = now; await guarded('hist', () => syncHistory(false)); await guarded('profiles', syncProfiles); }
+    if (force || now - last.trades > 6 * 3600000) { last.trades = now; guarded('trades', syncTrades).catch(() => {}).then(() => emit({})); } // runs alongside — the first download can take a few minutes
+    if (force || now - last.hist > 60 * 60000) { last.hist = now; await guarded('profiles', syncProfiles); await guarded('hist', () => syncHistory(false)); }
     store.setCache({ lastSync: Date.now() });
   }
   notifyUpcoming();
@@ -325,6 +401,7 @@ function start(onUpdate) {
 }
 
 module.exports = {
-  start, tick, syncProfiles, syncCalendars, syncFinance, syncQuotes, syncNews, syncHistory, computePerf, getSeries, makeBriefing, recordNetWorth, netWorth,
+  MONITOR, replacedByLive, logoFor, ebLinks,
+  start, tick, syncTrades, syncProfiles, syncCalendars, syncFinance, syncQuotes, syncNews, syncHistory, computePerf, getSeries, makeBriefing, recordNetWorth, netWorth,
   googleCreds, spotifyCreds, running: () => running.size > 0, stop: () => clearInterval(timer)
 };

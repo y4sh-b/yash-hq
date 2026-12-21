@@ -7,7 +7,8 @@ const { app, safeStorage } = require('electron');
 
 const SECRET_NAMES = [
   'googleClientSecret', 'googleRefresh', 'icloudAppPassword',
-  'starlingToken', 'cdcKey', 'cdcSecret', 'spotifyRefresh', 'twelveKey', 'anthropicKey'
+  'starlingToken', 'cdcKey', 'cdcSecret', 'spotifyRefresh', 'twelveKey', 'anthropicKey',
+  'ebKey', 'ebSessions', 'snapKey'
 ];
 // Each Trading 212 account has its own key pair: t212Key:<id> and t212Secret:<id>
 const T212_SECRET = /^t212(Key|Secret):[a-z0-9-]{1,24}$/;
@@ -40,6 +41,9 @@ const DEFAULTS = {
     outlookIcsUrl: '',
     extraIcsUrls: '',
     spotifyClientId: '',
+    ebAppId: '',
+    ebRedirect: 'https://localhost/yash-hq/bank',
+    snapClientId: '',
     navOpen: true,
     t212Accounts: [
       { id: 'isa', label: 'Stocks & Shares ISA' },

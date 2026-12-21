@@ -38,7 +38,7 @@ async function trading212({ key, secret, acctId = 'isa', label = 'Stocks & Share
     account: {
       id, name: 'Trading 212', type: label, cat: 'Investments', live: true, logo: 'trading212.com', t212: acctId,
       bal: Number(summary.totalValue || 0), currency: summary.currency || 'GBP',
-      pl: Number(inv.unrealizedProfitLoss || 0), realized: Number(inv.realizedProfitLoss || 0), cost: Number(inv.totalCost || 0),
+      pl: Number(inv.unrealizedProfitLoss || 0), realized: Number(inv.realizedProfitLoss || 0), cost: Number(inv.totalCost || 0), totalValue: Number(summary.totalValue || 0),
       invested: Number(inv.currentValue || 0), cash: Number((summary.cash && summary.cash.availableToTrade) || 0),
       accountNo: summary.id || null
     },
@@ -53,6 +53,63 @@ async function trading212({ key, secret, acctId = 'isa', label = 'Stocks & Share
       };
     }).sort((a, b) => b.value - a.value),
     dividends12m
+  };
+}
+
+// Trade, dividend and deposit history for one Trading 212 account, fetched incrementally.
+// `known` is what we fetched before; we page back (newest first) until we reach it, or the cutoff date.
+async function trading212History({ key, secret, known = {}, sinceDays = 400, onProgress }) {
+  const auth = 'Basic ' + Buffer.from(`${key}:${secret}`).toString('base64');
+  const host = 'https://live.trading212.com';
+  const pause = () => new Promise((r) => setTimeout(r, 3200)); // stays under 20 requests a minute
+  const get = async (path) => {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const res = await fetch(host + path, { headers: { Authorization: auth } });
+      if (res.status === 429) { await new Promise((r) => setTimeout(r, 15000)); continue; }
+      return json(res, 'Trading 212');
+    }
+    throw new Error('Trading 212 kept rate-limiting the history download — it will continue next sync');
+  };
+  const cutoff = Date.now() - sinceDays * 86400000;
+  async function pageAll(first, parse, stop) {
+    const out = []; let path = first; let pages = 0;
+    while (path && pages < 400) {
+      const j = await get(path); pages++;
+      const items = (j.items || []).map(parse).filter(Boolean);
+      out.push(...items);
+      if (onProgress) onProgress(pages);
+      if (items.some(stop)) break;
+      path = j.nextPagePath ? (j.nextPagePath.startsWith('/api/') ? j.nextPagePath : '/api/v0' + (j.nextPagePath.startsWith('/') ? '' : '/') + j.nextPagePath) : null;
+      if (path) await pause();
+    }
+    return out;
+  }
+  const knownFill = new Set((known.fills || []).map((f) => f.id));
+  const fills = await pageAll('/api/v0/equity/history/orders?limit=50', (it) => {
+    const o = it.order || {}; const f = it.fill || {}; const w = f.walletImpact || {};
+    const rawQty = Number(f.quantity || o.filledQuantity || 0);
+    const qty = Math.abs(rawQty);
+    if (!f.id || !qty) return null;
+    const ins = o.instrument || {};
+    return { id: f.id, ticker: o.ticker || ins.ticker || '', isin: ins.isin || '', name: ins.name || '', ccy: ins.currency || o.currency || '', side: o.side === 'SELL' || rawQty < 0 ? 'SELL' : 'BUY', qty, price: Number(f.price || 0), net: Math.abs(Number(w.netValue || 0)), at: new Date(f.filledAt || o.createdAt).getTime() };
+  }, (f) => knownFill.has(f.id) || f.at < cutoff);
+  await pause();
+  const knownDiv = new Set((known.dividends || []).map((d) => d.ref));
+  const dividends = await pageAll('/api/v0/equity/history/dividends?limit=50', (d) => ({ ref: d.reference || `${d.ticker}|${d.paidOn}`, ticker: d.ticker, amount: Number(d.amount || 0), at: new Date(d.paidOn).getTime() }), (d) => knownDiv.has(d.ref) || d.at < cutoff);
+  await pause();
+  const knownTx = new Set((known.deposits || []).map((d) => d.ref));
+  const txs = await pageAll('/api/v0/equity/history/transactions?limit=50', (t) => {
+    const type = String(t.type || ''); const amt = Number(t.amount || 0);
+    if (!/DEPOSIT|WITHDRAW|TRANSFER/.test(type)) return null;
+    const signed = type === 'WITHDRAW' ? -Math.abs(amt) : type === 'DEPOSIT' ? Math.abs(amt) : amt;
+    return { ref: t.reference || `${type}|${t.dateTime}|${amt}`, type, amt: signed, at: new Date(t.dateTime).getTime() };
+  }, (d) => knownTx.has(d.ref)); // deposits: all of them, for the all-time figure
+  const merge = (oldList, newList, k) => { const m = new Map(); for (const x of oldList || []) m.set(x[k], x); for (const x of newList) m.set(x[k], x); return [...m.values()].sort((a, b) => a.at - b.at); };
+  return {
+    fills: merge(known.fills, fills, 'id').filter((f) => f.at >= cutoff - 30 * 86400000),
+    dividends: merge(known.dividends, dividends, 'ref').filter((d) => d.at >= cutoff - 30 * 86400000),
+    deposits: merge(known.deposits, txs, 'ref'),
+    at: Date.now()
   };
 }
 
@@ -107,4 +164,4 @@ async function cryptocom({ key, secret, usdToGbp }) {
   };
 }
 
-module.exports = { trading212, starling, cryptocom, cdcSign };
+module.exports = { trading212, trading212History, starling, cryptocom, cdcSign };

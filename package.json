@@ -1,7 +1,7 @@
 {
   "name": "yash-hq",
   "productName": "YASH HQ",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "description": "Yash's Command Centre",
   "main": "main.js",
   "author": "Yash",
@@ -10,6 +10,7 @@
   "scripts": {
     "start": "electron .",
     "check": "node scripts/check.js",
+    "test": "node test/perf.test.js",
     "dist": "electron-builder --win nsis --x64 --publish never",
     "release": "electron-builder --win nsis --x64 --publish always"
   },

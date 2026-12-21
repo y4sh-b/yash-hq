@@ -29,6 +29,8 @@ Suggested order (quickest wins first):
 | Connection | What you need | Time |
 |---|---|---|
 | **Trading 212** | One API key + secret **per account** (Stocks ISA and each Invest account): in the app, switch account → Settings → API (Beta). Read permissions only. Add more accounts with "Add account" | 3 min each |
+| **Banks & cards (HSBC, Chase, Amex…)** | A free Enable Banking application (enablebanking.com, "activate by linking accounts"), its ID and private key. Then **Connect a bank** and sign in on your bank's own page. Renew every ~90 days | 10 min once |
+| **Brokers (Hargreaves Lansdown, Robinhood…)** | Free SnapTrade personal keys (dashboard.snaptrade.com), then **Link a broker** | 5 min |
 | **Starling** | Personal access token from developer.starlingbank.com (`account:read`, `balance:read`) | 5 min |
 | **iCloud Calendar** | App-specific password from account.apple.com | 3 min |
 | **Outlook** | Publish your calendar on outlook.com and paste the ICS link | 3 min |
@@ -41,9 +43,11 @@ Suggested order (quickest wins first):
 
 ---
 
-## 3. Accounts with no personal API
+## 3. Accounts with no connection
 
-HSBC, Chase, Amex, your Nutmeg ISA and Lifetime ISA, your Hargreaves Lansdown ISA, Robinhood, your **Trading 212 CFD** account (the Trading 212 API only covers Invest and Stocks ISA) and coins held in the **Crypto.com App** have no API for personal use. Enter those balances in **Settings → Accounts** whenever you check them. Credit cards go in as negative numbers. For the CFD account, enter equity as the balance and the position's **notional exposure** separately. Net worth counts the equity only.
+Once HSBC, Chase and Amex are connected through open banking, and Hargreaves Lansdown and Robinhood through SnapTrade, their manual rows in **Settings → Accounts** are greyed out and ignored, so nothing is counted twice.
+
+Still manual: your **Nutmeg** ISA and Lifetime ISA (no free service supports Nutmeg), your **Trading 212 CFD** account (the API only covers Invest and Stocks ISA) and coins held in the **Crypto.com App**. Credit cards go in as negative numbers. For the CFD account, enter equity as the balance and the position's **notional exposure** separately. Net worth counts the equity only.
 
 Also in Settings → Accounts: enter your ISA, Lifetime ISA and pension contributions to fill in the Tax wrappers view.
 
@@ -81,16 +85,19 @@ Also in Settings → Accounts: enter your ISA, Lifetime ISA and pension contribu
 
 ---
 
-## 7. Net Worth
+## 7. Command Centre and Net Worth
 
-- **Overview:** net worth with its change today, this week, this month, this year and all time, plus history, allocation and largest accounts.
-- **Accounts:** every account grouped by type, with logos and its 1-day, 1-week, 1-month and 1-year change. Click one for its own page with full history, details and holdings.
-- **Investments:** today, 1 week, 1 month, year to date, 1 year and all time — your return against the S&P 500 for each, a chart of your holdings vs the S&P 500, and every holding with its company logo and returns.
-- **Themes:** your holdings split into AI & tech, Robotics & automation, Defence, Broad-market ETFs, Commodities, Real estate, Energy, Healthcare, Financials, Consumer, Industrials, Crypto and your own themes — each with its value, share and returns. Themes are set automatically; change any holding's theme from the table.
-- **Markets:** watchlist, candlestick charts and FT/BBC headlines (headlines about your holdings are tagged).
-- **Tax wrappers:** ISA, Lifetime ISA and pension allowances, plus a list of all your ISAs.
+**Command Centre** is laid out like a trading terminal: live session status for London (LSE), New York (NYSE), Nasdaq, Frankfurt, Tokyo and crypto, with UK time, countdowns to open/close, pre-market, after-hours, holidays and half days; a markets monitor (FTSE 100/250, S&P 500, Nasdaq, Dow, DAX, Nikkei, US 10-year, VIX, gold, Brent, GBP/USD, GBP/EUR, Bitcoin); your portfolio gains vs the S&P 500; your biggest movers today; net worth; top news; and your day, priorities, habits, focus timer and the day's verse. Press **1–5** to jump between sections, **/** or **Ctrl K** to search.
 
-Changes build up from the day you install: YASH HQ saves a snapshot of every account each day. Trading 212 accounts show their all-time investment return straight away.
+**How gains are calculated (from 1.5.0).** YASH HQ downloads your Trading 212 trades, dividends and deposits, rebuilds what you held on each date, and values it with that day's market price in pounds. For each period:
+
+- **Gain** = value now − value at the start − money you put in during the period + dividends. Deposits and withdrawals never count as profit.
+- **Return %** is money-weighted (Modified Dietz), so a deposit made yesterday isn't treated as if it was invested all month.
+- **All time** = account value − net deposits.
+- "Today" means since midnight; at the weekend it shows Friday's session. Year to date starts on 1 January.
+- The S&P 500 is measured over exactly the same dates; the chart uses a time-weighted index so money in and out doesn't move your line.
+
+Other accounts (banks, brokers via SnapTrade, manual) show **balance change**, which is labelled as such.
 
 Logos are each company's own website icon. Change or add one under Settings → Accounts → Logo website.
 

@@ -30,8 +30,14 @@ const UI = {
 // ---------------------------------------------------------------- derived data
 function accounts() {
   const live = (D.cache.accounts || []).map((a) => ({ ...a, live: true }));
-  const manual = (D.local.manual || []).filter((a) => Number(a.bal) || Number(a.notional)).map((a) => ({ ...a, live: false }));
+  const manual = (D.local.manual || []).filter((a) => (Number(a.bal) || Number(a.notional)) && !replacedByLive(a, live)).map((a) => ({ ...a, live: false }));
   return [...live, ...manual];
+}
+// A manual balance is ignored once the same provider is connected live (open banking or SnapTrade).
+function replacedByLive(m, live) {
+  const n = String(m.name || '').toLowerCase().split(/\s+/)[0];
+  if (!n || m.id === 't212cfd') return false;
+  return live.some((a) => /^(eb|snap):/.test(String(a.id)) && String(a.name || '').toLowerCase().includes(n) && (m.cat !== 'Liability' || a.cat === 'Liability'));
 }
 function totals() {
   const acc = accounts();
@@ -61,11 +67,10 @@ function statusSummary() {
 function verse() { const vs = window.VERSES; const d = new Date(); const doy = Math.floor((dayStart() - new Date(d.getFullYear(), 0, 0)) / 86400000); return vs[(((doy + UI.verseOff) % vs.length) + vs.length) % vs.length]; }
 function greeting() { const h = new Date().getHours(); return h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening'; }
 function upcoming() { const now = Date.now(); return events().filter((e) => !e.allDay && e.end > now).slice(0, 6); }
-function dayChange() { const h = netHistory(); if (h.length < 2) return null; return h[h.length - 1].v - h[h.length - 2].v; }
 
 // ---------------------------------------------------------------- shell
 const SECTIONS = [['home', 'Command Centre'], ['money', 'Net Worth'], ['work', 'Work'], ['dharma', 'Dharma'], ['settings', 'Settings']];
-const MARK = (s = 34) => `<svg width="${s}" height="${s}" viewBox="0 0 48 48" aria-hidden="true"><defs><linearGradient id="mkb" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#80E4FF" stop-opacity=".9"/><stop offset=".55" stop-color="#80E4FF" stop-opacity=".08"/><stop offset="1" stop-color="#80E4FF" stop-opacity=".35"/></linearGradient></defs><rect x="1.5" y="1.5" width="45" height="45" rx="13" fill="#0B0F16" stroke="url(#mkb)" stroke-width="1.2"/><path d="M13.5 12.5 L24 25 L34.5 12.5" fill="none" stroke="#F2F5F9" stroke-width="4.4" stroke-linecap="square"/><path d="M24 24 V35.5" stroke="#F2F5F9" stroke-width="4.4" stroke-linecap="square"/><rect class="cursor" x="29.5" y="32.6" width="6.5" height="3" rx=".6" fill="#80E4FF"/></svg>`;
+const MARK = (s = 34) => `<svg width="${s}" height="${s}" viewBox="0 0 48 48" aria-hidden="true"><defs><linearGradient id="mkb" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#80E4FF" stop-opacity=".9"/><stop offset=".55" stop-color="#80E4FF" stop-opacity=".08"/><stop offset="1" stop-color="#80E4FF" stop-opacity=".35"/></linearGradient></defs><rect x="1.5" y="1.5" width="45" height="45" rx="13" fill="#0B0F16" stroke="url(#mkb)" stroke-width="1.2"/><path d="M13.5 12.5 L24 25 L34.5 12.5" fill="none" stroke="#F2F5F9" stroke-width="4.4" stroke-linecap="square"/><path d="M24 24 V35.5" stroke="#F2F5F9" stroke-width="4.4" stroke-linecap="square"/><rect x="29.5" y="32.6" width="6.5" height="3" rx=".6" fill="#80E4FF"/></svg>`;
 
 function render(quiet = false) {
   if (!D) return;
@@ -87,7 +92,7 @@ function topbarHtml() {
   const tip = (D.syncing ? 'Syncing…' : 'Synced ' + ago(D.cache.lastSync) + ' · click to refresh') + (s.bad.length ? ` · ${s.bad.length} connection${s.bad.length > 1 ? 's need' : ' needs'} attention` : '');
   return `<header class="topbar">
     <button class="brandbtn" data-act="go" data-arg="home" aria-label="Yash's Command Centre">${MARK(34)}<span class="wm"><b>YASH</b><small>Command Centre</small></span></button>
-    <nav class="sections" aria-label="Sections">${SECTIONS.map(([id, l]) => `<button class="${UI.view === id ? 'on' : ''}" data-act="go" data-arg="${id}"${UI.view === id ? ' aria-current="page"' : ''}>${l}</button>`).join('')}</nav>
+    <nav class="sections" aria-label="Sections">${SECTIONS.map(([id, l], i) => `<button class="${UI.view === id ? 'on' : ''}" data-act="go" data-arg="${id}" title="${l} · press ${i + 1}"${UI.view === id ? ' aria-current="page"' : ''}>${l}</button>`).join('')}</nav>
     <div class="tbr">${u.state === 'ready' ? `<button class="updpill" data-act="installUpdate">Update ${esc(u.version)} · Restart</button>` : ''}<div id="sp">${spotifyChip()}</div>
       <button class="iconbtn2" data-act="syncNow" title="${esc(tip)}" aria-label="${esc(tip)}"><span class="dot ${D.syncing ? 'pulse' : ''}" style="background:${health};box-shadow:0 0 8px ${health};margin:0"></span></button>
       <button class="iconbtn2" data-act="openPal" aria-label="Search and commands, Ctrl K" title="Search and commands · Ctrl K">${svgIcon('M11 4a7 7 0 1 0 0 14a7 7 0 1 0 0-14M20 20l-3.5-3.5', 17, 1.8)}</button>
@@ -103,26 +108,25 @@ function subTabs(cur, act, list) { return `<div class="tabs">${list.map(([k, l])
 
 function headline() {
   const parts = [];
-  const ch = dayChange();
-  if (ch !== null && Math.abs(ch) >= 1) parts.push(`${ch >= 0 ? 'Up' : 'Down'} ${gbp(Math.abs(ch))} since yesterday.`);
   const pf = D.cache.perf && D.cache.perf.groups && D.cache.perf.groups.all && D.cache.perf.groups.all.d1;
   const sp = D.cache.perf && D.cache.perf.spx && D.cache.perf.spx.d1;
-  if (pf && sp != null) parts.push(`Investments ${pct(pf.pct)} today vs S&P ${pct(sp)}.`);
+  if (pf && pf.pct != null) parts.push(`Investments ${sgn(pf.abs)} (${pct(pf.pct)}) today${sp != null ? `, S&P 500 ${pct(sp)}` : ''}.`);
   const nx = upcoming()[0];
   if (nx) parts.push(`Next: ${esc(nx.title)} at ${hm(nx.start)}${nx.start >= dayStart(1) ? (nx.start < dayStart(2) ? ' tomorrow' : ' on ' + new Date(nx.start).toLocaleDateString('en-GB', { weekday: 'long' })) : ''}.`);
   if (!parts.length) parts.push('Connect your accounts in Settings and this becomes your live morning view.');
   return parts.join(' ');
 }
-function lseOpen() { const d = new Date(); const m = d.getHours() * 60 + d.getMinutes(); return d.getDay() > 0 && d.getDay() < 6 && m >= 480 && m < 990; }
 function fmtPrice(p) { return p >= 1000 ? p.toLocaleString('en-GB', { maximumFractionDigits: 0 }) : p >= 10 ? p.toFixed(2) : p.toFixed(4); }
 
 function spotifyChip() {
   if (!D.secrets.spotifyRefresh) return '';
   const s = UI.sp || {};
+  const note = svgIcon('M9 18V5l12-2v13M9 18a3 3 0 1 1-6 0a3 3 0 0 1 6 0M21 16a3 3 0 1 1-6 0a3 3 0 0 1 6 0', 15);
+  if (!s.title) return `<button class="iconbtn2 sponly" data-act="sp" data-arg="play" title="${esc(s.error || 'Spotify · nothing playing — click to resume')}" aria-label="Spotify: resume playback">${note}</button>`;
   const play = s.playing;
-  return `<div class="spchip" title="${esc(s.title ? s.title + ' — ' + (s.artist || '') : s.error || 'Spotify')}">${s.art ? `<img src="${esc(s.art)}" alt="">` : `<span class="art">${svgIcon('M9 18V5l12-2v13M9 18a3 3 0 1 1-6 0a3 3 0 0 1 6 0M21 16a3 3 0 1 1-6 0a3 3 0 0 1 6 0', 13)}</span>`}
-    <span class="sptxt"><b>${esc(s.title || (s.error ? 'Spotify' : 'Nothing playing'))}</b><small>${esc(s.artist || (s.error ? s.error : 'Open Spotify on any device'))}</small></span>
-    <button class="spb" data-act="sp" data-arg="previous" aria-label="Previous track">${svgIcon('M19 20L9 12l10-8zM5 19V5', 12, 2)}</button><button class="spb main" data-act="sp" data-arg="${play ? 'pause' : 'play'}" aria-label="${play ? 'Pause' : 'Play'}">${svgIcon(play ? 'M6 4h4v16H6zM14 4h4v16h-4z' : 'M6 4l14 8-14 8z', 12, 2)}</button><button class="spb" data-act="sp" data-arg="next" aria-label="Next track">${svgIcon('M5 4l10 8-10 8zM19 5v14', 12, 2)}</button></div>`;
+  return `<div class="spchip" role="group" aria-label="Spotify">${s.art ? `<img src="${esc(s.art)}" alt="">` : `<span class="art">${note}</span>`}
+    <span class="sptxt" title="${esc(s.title + ' — ' + (s.artist || ''))}"><b>${esc(s.title)}</b><small>${esc(s.artist || '')}</small></span>
+    <span class="spctl"><button class="spb" data-act="sp" data-arg="previous" aria-label="Previous track">${svgIcon('M19 20L9 12l10-8zM5 19V5', 13, 2)}</button><button class="spb spplay" data-act="sp" data-arg="${play ? 'pause' : 'play'}" aria-label="${play ? 'Pause' : 'Play'}">${svgIcon(play ? 'M7 5h3v14H7zM14 5h3v14h-3z' : 'M8 5l11 7-11 7z', 13, 2)}</button><button class="spb" data-act="sp" data-arg="next" aria-label="Next track">${svgIcon('M5 4l10 8-10 8zM19 5v14', 13, 2)}</button></span></div>`;
 }
 
 function viewHtml() {
@@ -219,46 +223,124 @@ document.addEventListener('error', (e) => {
   box.className = 'badge'; box.style.background = hexA(tint, 0.12); box.style.color = tint; box.textContent = img.dataset.ini;
 }, true);
 
-// ---------------------------------------------------------------- Command Centre
-function homeView() {
+// ---------------------------------------------------------------- Market sessions (exchange hours in their own time zones)
+const HOLIDAYS = {
+  LSE: ['2026-12-25', '2026-12-28', '2027-01-01', '2027-03-26', '2027-03-29', '2027-05-03', '2027-05-31', '2027-08-30', '2027-12-27', '2027-12-28'],
+  US: ['2026-12-25', '2027-01-01', '2027-01-18', '2027-02-15', '2027-03-26', '2027-05-31', '2027-06-18', '2027-07-05', '2027-09-06', '2027-11-25', '2027-12-24']
+};
+const HALF = { LSE: { '2026-12-24': 750, '2026-12-31': 750, '2027-12-24': 750, '2027-12-31': 750 }, US: { '2026-12-24': 780, '2027-11-26': 780 } };
+const MARKETS = [
+  { id: 'LSE', name: 'London · LSE', tz: 'Europe/London', open: 480, close: 990, hol: 'LSE', idx: '^FTSE' },
+  { id: 'NYSE', name: 'New York · NYSE', tz: 'America/New_York', open: 570, close: 960, pre: 240, post: 1200, hol: 'US', idx: '^DJI' },
+  { id: 'NASDAQ', name: 'Nasdaq', tz: 'America/New_York', open: 570, close: 960, pre: 240, post: 1200, hol: 'US', idx: '^IXIC' },
+  { id: 'XETRA', name: 'Frankfurt · Xetra', tz: 'Europe/Berlin', open: 540, close: 1050, hol: null, idx: '^GDAXI' },
+  { id: 'TSE', name: 'Tokyo · TSE', tz: 'Asia/Tokyo', open: 540, close: 930, hol: null, idx: '^N225' },
+  { id: 'CRYPTO', name: 'Crypto', tz: 'UTC', always: true, idx: 'BTC-USD' }
+];
+const TZF = {};
+function zoned(tz, ts = Date.now()) {
+  const f = TZF[tz] || (TZF[tz] = new Intl.DateTimeFormat('en-GB', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', weekday: 'short' }));
+  const o = {}; for (const p of f.formatToParts(new Date(ts))) o[p.type] = p.value;
+  return { key: `${o.year}-${o.month}-${o.day}`, wd: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(o.weekday), min: Number(o.hour) * 60 + Number(o.minute), hm: `${o.hour}:${o.minute}` };
+}
+const addDays = (key, n) => { const d = new Date(key + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+const wdOf = (key) => new Date(key + 'T12:00:00Z').getUTCDay();
+function tradingDay(m, key) { const wd = wdOf(key); return wd > 0 && wd < 6 && !(m.hol && HOLIDAYS[m.hol].includes(key)); }
+const dur = (mins) => { mins = Math.max(0, Math.round(mins)); const d = Math.floor(mins / 1440), h = Math.floor((mins % 1440) / 60), mm = mins % 60; return d ? `${d}d ${h}h` : h ? `${h}h ${String(mm).padStart(2, '0')}m` : `${mm}m`; };
+function session(m, ts = Date.now()) {
+  const z = zoned(m.tz, ts);
+  if (m.always) return { state: 'open', label: 'Open 24/7', local: z.hm, sub: 'Always trading' };
+  const close = (m.hol && HALF[m.hol][z.key]) || m.close;
+  const today = tradingDay(m, z.key);
+  if (today && z.min >= m.open && z.min < close) return { state: 'open', label: 'Open', local: z.hm, sub: `Closes in ${dur(close - z.min)}${close !== m.close ? ' · half day' : ''}` };
+  if (today && m.pre && z.min >= m.pre && z.min < m.open) return { state: 'pre', label: 'Pre-market', local: z.hm, sub: `Opens in ${dur(m.open - z.min)}` };
+  if (today && m.post && z.min >= close && z.min < m.post) return { state: 'post', label: 'After hours', local: z.hm, sub: `Until ${String(Math.floor(m.post / 60)).padStart(2, '0')}:00` };
+  // Next open
+  let wait = today && z.min < m.open ? m.open - z.min : null;
+  if (wait == null) { for (let k = 1; k < 12; k++) { if (tradingDay(m, addDays(z.key, k))) { wait = (1440 - z.min) + (k - 1) * 1440 + m.open; break; } } }
+  const why = !today ? (m.hol && HOLIDAYS[m.hol].includes(z.key) ? 'Holiday' : 'Weekend') : 'Closed';
+  return { state: 'closed', label: why === 'Closed' ? 'Closed' : `Closed · ${why}`, local: z.hm, sub: wait != null ? `Opens in ${dur(wait)}` : '' };
+}
+function lseOpen() { return session(MARKETS[0]).state === 'open'; }
+function sessionsStrip() {
+  const Q = D.cache.quotes || {};
+  return `<div class="sessions" id="sessions">${MARKETS.map((m) => { const s = session(m); const q = Q[m.idx]; return `<div class="sess ${s.state}"><div class="row between"><span class="sname">${esc(m.name)}</span><span class="mono smuted">${s.local}</span></div><div class="row between"><span class="sstate"><i></i>${s.label}</span>${q ? `<span class="mono ${q.changePct >= 0 ? 'pos' : 'neg'}" style="font-size:12px">${pct(q.changePct)}</span>` : ''}</div><span class="mono smuted">${s.sub}</span></div>`; }).join('')}</div>`;
+}
+
+// ---------------------------------------------------------------- Command Centre (terminal layout)
+const MONITOR = [['UK', [['^FTSE', 'FTSE 100'], ['^FTMC', 'FTSE 250']]], ['US', [['^GSPC', 'S&P 500'], ['^IXIC', 'Nasdaq'], ['^DJI', 'Dow Jones']]], ['World', [['^GDAXI', 'DAX'], ['^N225', 'Nikkei 225']]], ['Rates & vol', [['^TNX', 'US 10Y yield'], ['^VIX', 'VIX']]], ['Commodities', [['GC=F', 'Gold'], ['BZ=F', 'Brent crude']]], ['FX & crypto', [['GBPUSD=X', 'GBP/USD'], ['GBPEUR=X', 'GBP/EUR'], ['BTC-USD', 'Bitcoin']]]];
+const panel = (title, body, right = '', cls = '') => `<section class="tp ${cls}"><header><span>${title}</span>${right}</header><div class="tpb">${body}</div></section>`;
+function monitorHtml() {
+  const Q = D.cache.quotes || {};
+  const rows = MONITOR.map(([grp, list]) => `<tr class="grp"><td colspan="4">${grp}</td></tr>` + list.map(([sym, name]) => { const q = Q[sym]; const ch = q && q.prev ? q.price - q.prev : q ? q.price * q.changePct / (100 + q.changePct) : null; return `<tr class="click" data-act="pickSym" data-arg="${esc(sym)}"><td>${esc(name)}</td><td class="mono r">${q ? fmtPrice(q.price) : '—'}</td><td class="mono r ${q && ch >= 0 ? 'pos' : 'neg'}">${q && ch != null ? (ch >= 0 ? '+' : '−') + fmtPrice(Math.abs(ch)) : ''}</td><td class="mono r">${q ? `<span class="${q.changePct >= 0 ? 'pos' : 'neg'}">${pct(q.changePct)}</span>` : ''}</td></tr>`; }).join('')).join('');
+  const at = Object.values(Q).reduce((m, q) => Math.max(m, q.at || 0), 0);
+  return panel('Markets', `<table class="tt"><colgroup><col style="width:36%"><col><col><col style="width:18%"></colgroup><thead><tr><th>Instrument</th><th class="r">Last</th><th class="r">Chg</th><th class="r">%</th></tr></thead><tbody>${rows}</tbody></table>`, `<span class="tpr">${at ? 'Yahoo · ' + ago(at) : 'Loading…'}</span>`);
+}
+function portfolioHtml() {
+  const perf = D.cache.perf;
+  const t212 = accounts().filter((a) => a.t212);
+  const value = t212.reduce((s, a) => s + Number(a.bal || 0), 0);
+  if (!t212.length) return panel('Portfolio', `<div class="empty" style="padding:14px">Connect Trading 212 to see real gains here. <button class="linkbtn" data-act="settingsTab" data-arg="connections">Connect →</button></div>`);
+  const g = perf && perf.groups ? perf.groups.all : null;
+  const rows = GKEYS.map(([k, l]) => { const c = g && g[k]; const sp = perf && perf.spx ? perf.spx[k] : null; const d0 = c && c.pct != null && sp != null ? c.pct - sp : null; const diff = d0 != null && Math.abs(d0) < 0.05 ? 0 : d0; return `<tr><td>${l}</td><td class="mono r ${c ? (c.abs >= 0 ? 'pos' : 'neg') : ''}">${c ? sgn(c.abs) : '—'}</td><td class="mono r ${c && c.pct != null ? (c.pct >= 0 ? 'pos' : 'neg') : ''}">${c && c.pct != null ? pct(c.pct) : '—'}</td><td class="mono r">${sp != null ? pct(sp) : '—'}</td><td class="mono r ${!diff ? '' : diff > 0 ? 'pos' : 'neg'}">${diff == null ? '—' : diff === 0 ? '0.0' : (diff > 0 ? '+' : '−') + Math.abs(diff).toFixed(1)}</td></tr>`; }).join('');
+  return panel('Portfolio · Trading 212', `<div class="pfhead click" data-act="mtab" data-arg="investments"><span class="mono" style="font-size:30px;letter-spacing:-.02em">${gbp(value, 2)}</span><span class="smuted">${t212.length} account${t212.length > 1 ? 's' : ''} · ${(D.cache.positions || []).length} holdings</span></div>
+    <table class="tt"><thead><tr><th>Period</th><th class="r">Gain</th><th class="r">Return</th><th class="r">S&amp;P</th><th class="r">vs</th></tr></thead><tbody>${rows}</tbody></table>
+    ${perf && perf.historyReady === false ? '<div class="smuted" style="padding:8px 12px">Downloading trade history… figures firm up shortly.</div>' : ''}`, `<button class="tpr linkbtn" data-act="mtab" data-arg="investments">Details →</button>`);
+}
+function moversHtml() {
+  const hp = (D.cache.perf || {}).holdings || {};
+  const list = (D.cache.positions || []).map((p) => ({ p, h: (hp[p.acct + '|' + p.ticker] || {}).d1 })).filter((x) => x.h && isFinite(x.h.pct));
+  if (!list.length) return panel('Your movers today', '<div class="empty" style="padding:14px">Appears once prices for your holdings have synced.</div>');
+  list.sort((a, b) => b.h.pct - a.h.pct);
+  const pick = list.length > 8 ? [...list.slice(0, 4), ...list.slice(-4)] : list;
+  return panel('Your movers today', `<table class="tt"><colgroup><col style="width:44%"><col><col><col></colgroup><tbody>${pick.map(({ p, h }) => `<tr class="click" data-act="mtab" data-arg="investments"><td><span class="row g8">${holdingLogo(p, 20)}<span class="t">${esc(p.name)}</span></span></td><td class="mono r">${gbp(p.value)}</td><td class="mono r ${h.abs >= 0 ? 'pos' : 'neg'}">${sgn(h.abs)}</td><td class="mono r ${h.pct >= 0 ? 'pos' : 'neg'}">${pct(h.pct)}</td></tr>`).join('')}</tbody></table>`, PARQET.replace('class="help"', 'class="tpr parq"'));
+}
+function wealthHtml() {
   const t = totals();
-  const ch = dayChange();
-  const perf = D.cache.perf || {};
-  const pAll = perf.groups && perf.groups.all;
+  const cats = Object.entries(t.byCat).sort((a, b) => b[1] - a[1]).slice(0, 5);
+  return panel('Net worth', `<div class="pfhead click" data-act="go" data-arg="money"><span class="mono" style="font-size:30px;letter-spacing:-.02em">${gbp(t.nw)}</span><span class="smuted">${gbp(t.assets)} assets · <span class="neg">${gbp(t.liab)}</span> owed</span></div>
+    <table class="tt"><tbody>${cats.map(([k, v]) => `<tr><td><span class="row g8"><i class="cdot" style="background:${CAT_COLOR[k] || '#8996A8'}"></i>${esc(k)}</span></td><td class="mono r">${gbp(v)}</td><td class="mono r smuted">${t.assets ? (v / t.assets * 100).toFixed(1) + '%' : ''}</td></tr>`).join('')}</tbody></table>`, `<span class="tpr">${t.acc.filter((a) => a.live).length} live · ${t.acc.filter((a) => !a.live).length} manual</span>`);
+}
+function newsHtml() {
+  const news = D.cache.news || [];
+  const names = (D.cache.positions || []).map((p) => (p.name || '').split(/\s+/)[0]).filter((w) => w && w.length > 3);
+  const mine = (n) => names.some((w) => new RegExp(`\\b${w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(n.title));
+  return panel('Top news', news.slice(0, 9).map((n) => `<a class="nrow" href="${esc(n.link)}" data-ext="1"><span class="mono smuted nt">${n.at ? hm(n.at) : ''}</span><span class="nsrc">${esc(String(n.source).split(/\s+/)[0])}</span><span class="ntt">${esc(n.title)}${mine(n) ? ' <b class="mine">HOLDING</b>' : ''}</span></a>`).join('') || '<div class="empty" style="padding:14px">Headlines arrive on the next sync.</div>', `<button class="tpr linkbtn" data-act="mtab" data-arg="markets">More →</button>`);
+}
+function dayHtml() {
   const nx = upcoming();
-  const q = quotesList().slice(0, 5);
-  const tasks = (D.local.tasks || []).filter((x) => x.key && (!x.done || x.doneDay === dayKey())).slice(0, 5);
+  const today = withClashes(dayEvents(0)).filter((e) => !e.allDay);
+  const list = nx.slice(0, 5);
+  return panel('Today', list.length ? `<table class="tt"><tbody>${list.map((e) => `<tr class="click" data-act="openEvent" data-arg="${esc(e.id)}"><td class="mono" style="width:76px">${e.start >= dayStart(1) ? new Date(e.start).toLocaleDateString('en-GB', { weekday: 'short' }) + ' ' : ''}${hm(e.start)}</td><td><span class="row g8"><i class="cdot" style="background:${srcOf(e.src)[1]}"></i><span class="t">${esc(e.title)}</span>${today.find((x) => x.id === e.id && x.clash) ? '<b class="mine neg">CLASH</b>' : ''}</span></td></tr>`).join('')}</tbody></table>` : `<div class="empty" style="padding:14px">Nothing coming up. ${(D.cache.events || []).length ? '' : '<button class="linkbtn" data-act="settingsTab" data-arg="connections">Connect a calendar →</button>'}</div>`, `<button class="tpr linkbtn" data-act="wtab2" data-arg="calendar">Calendar →</button>`);
+}
+function prioritiesHtml() {
+  const tasks = (D.local.tasks || []).filter((x) => x.key && (!x.done || x.doneDay === dayKey())).slice(0, 6);
+  return panel('Priorities', `${tasks.map((x) => `<button class="trow" data-act="toggleTask" data-arg="${x.id}"><span class="chk ${x.done ? 'on' : ''}">${x.done ? '✓' : ''}</span><span class="t" style="${x.done ? 'color:var(--muted);text-decoration:line-through' : ''}">${esc(x.t)}</span></button>`).join('') || '<div class="empty" style="padding:10px 12px">Nothing set yet.</div>'}<div style="padding:8px 12px 10px"><label class="sr" for="quickTask">Add a priority</label><input type="text" id="quickTask" placeholder="Add a priority · Enter" class="tin"></div>`, `<span class="tpr">${tasks.filter((x) => x.done).length}/${tasks.length}</span>`);
+}
+function habitsHtml() {
   const habits = D.local.habits || []; const log = (D.local.habitLog || {})[dayKey()] || {};
-  const mail = D.cache.mail || [];
+  const rem = focusRemaining();
+  return panel('Habits & focus', `<div class="row wrap g8" style="padding:12px">${habits.map((h) => { const st = streak(h); return `<button class="habit ${log[h] ? 'on' : ''}" data-act="toggleHabit" data-arg="${esc(h)}">${log[h] ? '✓ ' : ''}${esc(h)}${st ? `<span class="mono streak">${st}d</span>` : ''}</button>`; }).join('') || '<span class="empty">Add habits in Dharma.</span>'}</div>
+    <div class="focusrow"><span class="mono" id="focusTime" style="font-size:22px">${mmss(rem)}</span><span class="smuted" style="flex:1">${UI.focusEnd ? 'Deep work in progress' : focusToday() + ' focus session' + (focusToday() === 1 ? '' : 's') + ' today'}</span><button class="btn sm ${UI.focusEnd ? '' : 'primary'}" data-act="focusToggle">${UI.focusEnd ? 'Pause' : rem < FOCUS_MIN * 60 ? 'Resume' : 'Start 25 min'}</button>${rem < FOCUS_MIN * 60 ? '<button class="btn sm" data-act="focusReset">Reset</button>' : ''}</div>`, `<span class="tpr">Day score ${dayScore()}</span>`);
+}
+function verseHtml() {
   const v = verse();
-  const score = dayScore();
-  const h3 = netHistory().slice(-92).map((x) => x.v);
-  let spark = '';
-  if (h3.length > 1) { const mn = Math.min(...h3), mx = Math.max(...h3); const d = linePath(h3, 300, 60, 4, mn, mx); spark = `<svg viewBox="0 0 300 60" preserveAspectRatio="none" style="width:100%;height:60px" aria-hidden="true"><path d="${d}L300 60L0 60Z" fill="rgba(128,228,255,.07)"/><path d="${d}" fill="none" stroke="#80E4FF" stroke-width="1.6" vector-effect="non-scaling-stroke"/></svg>`; }
-  const right = `<div class="row g16" style="align-items:center"><div class="col" style="align-items:flex-end"><span class="mono clockbig" id="bigclock">${hm(Date.now())}</span><span class="muted" style="font-size:12px">${lseOpen() ? 'London market open' : 'London market closed'}</span></div>${ring(score / 100, 92, 6, score >= 70 ? '#6EE7B7' : '#80E4FF', `<span class="mono" style="font-size:22px">${score}</span><span class="muted" style="font-size:10px;letter-spacing:.1em">DAY SCORE</span>`)}</div>`;
-  return `<div class="col fade" style="gap:28px">
-  ${pageHead(`${greeting()}, ${esc(D.settings.name || 'Yash')}.`, headline() + ` <button class="linkbtn" data-act="openAI" style="font-size:15px">Today's briefing →</button>`, right)}
-  <div class="bento">
-    <section class="card s5 col g12 click" data-act="go" data-arg="money"><div class="row between"><span class="lbl">Net worth</span><span class="lbl">${t.acc.length} accounts</span></div>
-      <div class="nwmid" data-count="${t.nw}">${gbp(t.nw)}</div>
-      <div class="row g8 wrap" style="font-size:12px">${ch !== null ? `<span class="pill ${ch >= 0 ? 'pos' : 'neg'}">${ch >= 0 ? '▲' : '▼'} ${gbp(Math.abs(ch))} today</span>` : ''}${pAll && pAll.d1 ? `<span class="pill ${pAll.d1.pct >= 0 ? 'pos' : 'neg'}">Investments ${pct(pAll.d1.pct)}</span>` : ''}${perf.spx && perf.spx.d1 != null ? `<span class="pill flat">S&amp;P 500 ${pct(perf.spx.d1)}</span>` : ''}</div>
-      ${spark}</section>
-    <section class="card s4 col g12"><span class="lbl">Up next${nx[0] ? ' · ' + (nx[0].start < dayStart(1) ? 'today' : nx[0].start < dayStart(2) ? 'tomorrow' : new Date(nx[0].start).toLocaleDateString('en-GB', { weekday: 'long' })) : ''}</span>
-      ${nx[0] ? `<button class="plain col g4" data-act="openEvent" data-arg="${esc(nx[0].id)}" style="text-align:left"><span class="mono" style="font-size:30px;font-weight:300">${hm(nx[0].start)}</span><span style="font-size:16px;font-weight:500">${esc(nx[0].title)}</span><span class="row g8 muted" style="font-size:12px"><span class="dot" style="background:${srcOf(nx[0].src)[1]};margin:0"></span>${srcOf(nx[0].src)[0]}${nx[0].loc ? ' · ' + esc(nx[0].loc) : ''}</span></button>
-      <div class="col" style="border-top:1px solid var(--line);padding-top:8px">${nx.slice(1, 4).map((e) => `<button class="item" data-act="openEvent" data-arg="${esc(e.id)}"><span class="t" style="font-size:13px;color:var(--soft)">${esc(e.title)}</span><span class="mono muted" style="font-size:12px">${e.start >= dayStart(1) ? new Date(e.start).toLocaleDateString('en-GB', { weekday: 'short' }) + ' ' : ''}${hm(e.start)}</span></button>`).join('')}</div>` : `<div class="empty">Nothing coming up. ${(D.cache.events || []).length ? '' : '<button class="linkbtn" data-act="settingsTab" data-arg="connections">Connect a calendar →</button>'}</div>`}</section>
-    <div class="s3">${focusCard()}</div>
-    <section class="card s4 col g4"><div class="row between" style="margin-bottom:6px"><span class="lbl">Priorities</span><span class="lbl">${tasks.filter((x) => x.done).length}/${tasks.length}</span></div>
-      ${tasks.map((x) => `<button class="item" data-act="toggleTask" data-arg="${x.id}" style="justify-content:flex-start"><span class="chk ${x.done ? 'on' : ''}">${x.done ? '✓' : ''}</span><span class="t" style="font-size:13px;${x.done ? 'color:var(--muted);text-decoration:line-through' : ''}">${esc(x.t)}</span></button>`).join('') || '<span class="empty">Nothing set. Add your top priorities for today.</span>'}
-      <input type="text" id="quickTask" placeholder="Add a priority and press Enter" style="margin-top:6px;min-height:38px;font-size:13px"></section>
-    <section class="card s4 col g8"><div class="row between"><span class="lbl">Markets</span><button class="linkbtn" data-act="mtab" data-arg="markets" style="font-size:12px">Open →</button></div>
-      ${q.length ? q.map((x) => `<button class="item" data-act="pickSym" data-arg="${esc(x.symbol)}" style="padding:7px 0"><span class="t" style="font-size:13px;flex:1">${esc(x.name || x.symbol)}</span><span class="mono" style="font-size:13px">${fmtPrice(x.price)}</span><span class="pill ${x.changePct >= 0 ? 'pos' : 'neg'}" style="width:72px">${pct(x.changePct)}</span></button>`).join('') : '<span class="empty">Prices arrive on the next sync.</span>'}</section>
-    <section class="card s4 col g12 versecard click" data-act="go" data-arg="dharma"><span class="lbl gold">Gītā ${esc(v.ref)}</span><p style="margin:0;font:500 20px/1.45 'Cormorant Garamond',serif;color:#F2EBDD">${esc(v.en)}</p><span class="muted" style="font-size:12px;font-style:italic">${esc(v.reflect)}</span></section>
-    <section class="card s6 col g12"><div class="row between"><span class="lbl">Habits</span><span class="lbl">${habits.filter((h) => log[h]).length}/${habits.length} today</span></div>
-      <div class="row wrap g8">${habits.map((h) => { const st = streak(h); return `<button class="habit ${log[h] ? 'on' : ''}" data-act="toggleHabit" data-arg="${esc(h)}">${log[h] ? '✓ ' : ''}${esc(h)}${st ? `<span class="mono streak">${st}d</span>` : ''}</button>`; }).join('')}</div></section>
-    <section class="card s6 col g8"><div class="row between"><span class="lbl">Inbox</span>${mail.length ? `<button class="linkbtn" data-act="wtab2" data-arg="inbox" style="font-size:12px">${mail.length} unread →</button>` : ''}</div>
-      ${mail.slice(0, 2).map((m) => `<button class="item" data-act="openMail" data-arg="${esc(m.id)}"><span class="col" style="min-width:0"><span style="font-size:13px;font-weight:500">${esc(m.from)}${m.important ? ' <span class="chip gold">Important</span>' : ''}</span><span class="muted t" style="font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(m.subject)}</span></span><span class="mono muted" style="font-size:11px">${hm(m.at)}</span></button>`).join('') || `<span class="empty">${D.secrets.googleRefresh ? 'Inbox zero for the last three days.' : 'Connect Google to see Gmail here.'}</span>`}</section>
-  </div>
-  ${insight() ? `<div class="insight"><span class="lbl" style="color:var(--ice)">Insight</span><span>${insight()}</span></div>` : ''}
+  return panel(`Gītā ${esc(v.ref)}`, `<button class="plain vbody" data-act="go" data-arg="dharma"><p>${esc(v.en)}</p><span class="smuted" style="font-style:italic">${esc(v.reflect)}</span></button>`, '', 'gold');
+}
+function homeView() {
+  const d = new Date();
+  const ins = insight();
+  return `<div class="term fade">
+    <div class="termhead"><div class="col g4"><span class="lbl">${d.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</span><h1>${greeting()}, ${esc(D.settings.name || 'Yash')}.</h1><p>${headline()} <button class="linkbtn" data-act="openAI">Briefing →</button></p></div>
+      <div class="row g16" style="align-items:center"><div class="col" style="align-items:flex-end"><span class="mono clockbig" id="bigclock">${hm(Date.now())}</span><span class="smuted">London</span></div></div></div>
+    ${sessionsStrip()}
+    ${ins ? `<div class="insight"><span class="lbl" style="color:var(--amber)">Insight</span><span>${ins}</span></div>` : ''}
+    <div class="tgrid">
+      <div class="tcol">${monitorHtml()}</div>
+      <div class="tcol">${portfolioHtml()}${moversHtml()}</div>
+      <div class="tcol">${wealthHtml()}${newsHtml()}</div>
+    </div>
+    <div class="tgrid four">${dayHtml()}${prioritiesHtml()}${habitsHtml()}${verseHtml()}</div>
   </div>`;
 }
 
@@ -301,22 +383,22 @@ function holdingLogo(p, size = 32) {
   if (!id) return fb;
   return `<span class="logo" style="width:${size}px;height:${size}px;border-radius:${Math.round(size * 0.28)}px"><img data-logo="1" data-ini="${ini}" data-tint="#80E4FF" src="https://assets.parqet.com/logos/${id}" alt="${esc(p.name || p.ticker)} logo"></span>`;
 }
-const PARQET = `<span class="help" style="font-size:12px">Company logos by <a href="https://parqet.com" data-ext="1">Parqet</a></span>`;
-const PKEYS = [['d1', 'Today'], ['w1', '1 week'], ['m1', '1 month'], ['ytd', 'Year to date'], ['y1', '1 year'], ['all', 'All time']];
+const GKEYS_LONG = [['d1', 'Today'], ['w1', '1 week'], ['m1', '1 month'], ['ytd', 'Year to date'], ['y1', '1 year'], ['all', 'All time']];
+const PARQET = `<span class="help" style="font-size:12pt">Company logos by <a href="https://parqet.com" data-ext="1">Parqet</a></span>`;
+const PKEYS = GKEYS_LONG;
 function perfTable(group, accts) {
   const perf = D.cache.perf || {};
   const g = (perf.groups || {})[group] || {};
-  const ret = t212Return(accts);
   const cell = (v, money) => v == null ? '<span class="muted">—</span>' : `<span class="${v >= 0 ? 'pos' : 'neg'}">${money ? (v >= 0 ? '+' : '−') + gbp(Math.abs(v)).replace('−', '') : pct(v)}</span>`;
   const rows = PKEYS.map(([k, l]) => {
-    const me = k === 'all' ? ret : g[k];
+    const me = g[k];
     const sp = (perf.spx || {})[k];
-    const diff = me && sp != null ? me.pct - sp : null;
-    return `<tr><th scope="row">${l}</th><td class="mono r">${cell(me ? me.abs : null, true)}</td><td class="mono r">${cell(me ? me.pct : null)}</td><td class="mono r">${sp == null ? '<span class="muted">—</span>' : pct(sp)}</td><td class="mono r">${diff == null ? '<span class="muted">—</span>' : `<span class="pill ${diff >= 0 ? 'pos' : 'neg'}">${diff >= 0 ? '+' : '−'}${Math.abs(diff).toFixed(1)} pts</span>`}</td></tr>`;
+    const d0 = me && me.pct != null && sp != null ? me.pct - sp : null; const diff = d0 != null && Math.abs(d0) < 0.05 ? 0 : d0;
+    return `<tr><th scope="row">${l}</th><td class="mono r">${cell(me ? me.abs : null, true)}</td><td class="mono r">${cell(me && me.pct != null ? me.pct : null)}</td><td class="mono r">${sp == null ? '<span class="muted">—</span>' : pct(sp)}</td><td class="mono r">${diff == null ? '<span class="muted">—</span>' : `<span class="pill ${diff === 0 ? 'flat' : diff > 0 ? 'pos' : 'neg'}">${diff === 0 ? '' : diff > 0 ? '+' : '−'}${Math.abs(diff).toFixed(1)} pts</span>`}</td></tr>`;
   }).join('');
   const since = perf.spxSince ? new Date(perf.spxSince).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '';
   return `<table class="t perft"><thead><tr><th scope="col" style="width:22%">Period</th><th scope="col" class="r" style="width:20%">Your change</th><th scope="col" class="r" style="width:18%">Your return</th><th scope="col" class="r" style="width:18%">S&amp;P 500</th><th scope="col" class="r" style="width:22%">vs S&amp;P 500</th></tr></thead><tbody>${rows}</tbody></table>
-    <span class="help">Today to 1 year: your current holdings valued on each date using market prices (in £, after currency moves), so deposits and withdrawals don't distort it. All time: your Trading 212 investment return on money invested${since ? `; S&amp;P 500 since ${since}` : ''}${!D.settings.investingSince ? ' — set the date you started investing in Settings → Accounts for a fair comparison' : ''}.</span>`;
+    ${gainsNote()}${since ? `<span class="help">All-time S&amp;P 500 comparison runs from ${since}.</span>` : ''}`;
 }
 function perfChart(group) {
   const perf = D.cache.perf || {};
@@ -327,13 +409,14 @@ function perfChart(group) {
   const d = s.filter((x) => x[0] >= cut);
   if (d.length < 3) return '';
   const a = d.map((x) => x[1]), b = d.map((x) => x[2]);
+  if (b.some((x) => x == null)) return '';
   const ra = a.map((v) => v / a[0] * 100), rb = b.map((v) => v / b[0] * 100);
   const mn = Math.min(...ra, ...rb), mx = Math.max(...ra, ...rb), pad = (mx - mn) * 0.08 || 1;
   const pa = linePath(ra, 1000, 260, 10, mn - pad, mx + pad), pb = linePath(rb, 1000, 260, 10, mn - pad, mx + pad);
   const ea = ra[ra.length - 1] - 100, eb = rb[rb.length - 1] - 100;
-  return `<section class="card col g12"><div class="row between wrap g8"><div class="col g4"><span class="lbl">Your holdings vs S&amp;P 500</span><span class="row g12" style="font-size:13px"><span><span class="key" style="background:#80E4FF"></span>Your holdings <b class="mono ${ea >= 0 ? 'pos' : 'neg'}">${pct(ea)}</b></span><span><span class="key dashed"></span>S&amp;P 500 <b class="mono">${pct(eb)}</b></span></span></div><div class="seg">${['1M', '3M', '6M', '1Y'].map((k) => `<button class="${(UI.prange || '1Y') === k ? 'on' : ''}" data-act="prange" data-arg="${k}">${k}</button>`).join('')}</div></div>
+  return `<section class="card col g12"><div class="row between wrap g8"><div class="col g4"><span class="lbl">Your portfolio vs S&amp;P 500</span><span class="row g12" style="font-size:13px"><span><span class="key" style="background:#80E4FF"></span>You <b class="mono ${ea >= 0 ? 'pos' : 'neg'}">${pct(ea)}</b></span><span><span class="key dashed"></span>S&amp;P 500 <b class="mono">${pct(eb)}</b></span></span></div><div class="seg">${['1M', '3M', '6M', '1Y'].map((k) => `<button class="${(UI.prange || '1Y') === k ? 'on' : ''}" data-act="prange" data-arg="${k}">${k}</button>`).join('')}</div></div>
     <div style="position:relative;height:260px"><svg viewBox="0 0 1000 260" preserveAspectRatio="none" style="position:absolute;inset:0;width:100%;height:100%" role="img" aria-label="Your holdings compared with the S&amp;P 500"><path d="${pb}" fill="none" stroke="#8996A8" stroke-width="1.5" stroke-dasharray="5 5" vector-effect="non-scaling-stroke"/><path class="draw" d="${pa}" fill="none" stroke="#80E4FF" stroke-width="2.2" vector-effect="non-scaling-stroke" style="filter:drop-shadow(0 0 6px rgba(128,228,255,.45))"/></svg></div>
-    <span class="help">Both lines start at 100 on the first day shown. "Your holdings" is what today's portfolio would have done over this period.</span></section>`;
+    <span class="help">Both lines start at 100 on the first day shown. Your line is time-weighted, so deposits don't move it — only investment performance does.</span></section>`;
 }
 // ---------------------------------------------------------------- Investment themes
 const THEMES = [['AI & tech', '#80E4FF'], ['Robotics & automation', '#A78BFA'], ['Defence', '#C9A76A'], ['Broad-market ETFs', '#6EE7B7'], ['Commodities', '#F2C14E'], ['Real estate', '#F59E8B'], ['Energy', '#FB923C'], ['Healthcare', '#F472B6'], ['Financials', '#60A5FA'], ['Consumer', '#34D399'], ['Industrials', '#94A3B8'], ['Crypto', '#FBBF24'], ['Other', '#64748B']];
@@ -421,8 +504,8 @@ function investmentsHtml() {
     ${themesSection(acctPos, sel === 'all')}
     ${sel === 'all' ? perfChart('all') : ''}
     <section class="card col g8" style="overflow-x:auto"><div class="row between"><span class="lbl">Holdings · ${pos.length}${UI.theme ? ' · ' + esc(UI.theme) : ''}</span>${PARQET}</div>
-      ${pos.length ? `<table class="t" style="min-width:900px"><thead><tr><th scope="col" style="width:30%">Holding</th>${sel === 'all' && t212.length > 1 ? '<th scope="col" style="width:14%">Account</th>' : ''}<th scope="col" style="width:15%">Theme</th><th scope="col" class="r">Value</th><th scope="col" class="r">Weight</th><th scope="col" class="r">Today</th><th scope="col" class="r">1 month</th><th scope="col" class="r">1 year</th><th scope="col" class="r">Total return</th></tr></thead><tbody>
-      ${pos.map((p) => { const h = hp[p.acct + '|' + p.ticker]; return `<tr><td><div class="row g12">${holdingLogo(p)}<div class="col"><span>${esc(p.name)}</span><span class="mono muted" style="font-size:11px">${esc(p.ysym || p.ticker)} · ${p.qty.toLocaleString('en-GB', { maximumFractionDigits: 4 })} shares</span></div></div></td>${sel === 'all' && t212.length > 1 ? `<td class="muted" style="font-size:13px">${esc(p.acctLabel || '')}</td>` : ''}<td><label class="sr" for="th_${esc(holdingId(p))}_${esc(p.acct)}">Theme for ${esc(p.name)}</label><select class="themesel" id="th_${esc(holdingId(p))}_${esc(p.acct)}" data-themekey="${esc(holdingId(p))}" style="--tc:${themeColour(themeOf(p))}">${themeList().map((t) => `<option ${t === themeOf(p) ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></td><td class="mono r">${gbp(p.value, 2)}</td><td class="mono r">${tot ? (p.value / tot * 100).toFixed(1) + '%' : '—'}</td><td class="mono r">${pc(h, 'd1')}</td><td class="mono r">${pc(h, 'm1')}</td><td class="mono r">${pc(h, 'y1')}</td><td class="mono r ${p.pl >= 0 ? 'pos' : 'neg'}">${p.pl >= 0 ? '+' : ''}${gbp(p.pl, 2)}${p.cost ? ' · ' + pct(p.pl / p.cost * 100) : ''}</td></tr>`; }).join('')}
+      ${pos.length ? `<table class="t" style="min-width:980px"><thead><tr><th scope="col" style="width:30%">Holding</th>${sel === 'all' && t212.length > 1 ? '<th scope="col" style="width:14%">Account</th>' : ''}<th scope="col" style="width:15%">Theme</th><th scope="col" class="r">Value</th><th scope="col" class="r">Weight</th><th scope="col" class="r">Today</th><th scope="col" class="r">1 month</th><th scope="col" class="r">YTD</th><th scope="col" class="r">1 year</th><th scope="col" class="r">Total return</th></tr></thead><tbody>
+      ${pos.map((p) => { const h = hp[p.acct + '|' + p.ticker]; return `<tr><td><div class="row g12">${holdingLogo(p)}<div class="col"><span>${esc(p.name)}</span><span class="mono muted" style="font-size:11px">${esc(p.ysym || p.ticker)} · ${p.qty.toLocaleString('en-GB', { maximumFractionDigits: 4 })} shares</span></div></div></td>${sel === 'all' && t212.length > 1 ? `<td class="muted" style="font-size:13px">${esc(p.acctLabel || '')}</td>` : ''}<td><label class="sr" for="th_${esc(holdingId(p))}_${esc(p.acct)}">Theme for ${esc(p.name)}</label><select class="themesel" id="th_${esc(holdingId(p))}_${esc(p.acct)}" data-themekey="${esc(holdingId(p))}" style="--tc:${themeColour(themeOf(p))}">${themeList().map((t) => `<option ${t === themeOf(p) ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></td><td class="mono r">${gbp(p.value, 2)}</td><td class="mono r">${tot ? (p.value / tot * 100).toFixed(1) + '%' : '—'}</td><td class="mono r">${pc(h, 'd1')}</td><td class="mono r">${pc(h, 'm1')}</td><td class="mono r">${pc(h, 'ytd')}</td><td class="mono r">${pc(h, 'y1')}</td><td class="mono r ${p.pl >= 0 ? 'pos' : 'neg'}">${p.pl >= 0 ? '+' : ''}${gbp(p.pl, 2)}${p.cost ? ' · ' + pct(p.pl / p.cost * 100) : ''}</td></tr>`; }).join('')}
       </tbody></table>` : '<span class="empty">No open positions in this account.</span>'}
       ${cov && cov.missing && cov.missing.length ? `<span class="help">No price history for: ${esc(cov.missing.join(', '))} — these are left out of the period figures.</span>` : ''}</section>`;
 }
@@ -464,22 +547,32 @@ function changeOver(series, days) {
   return { abs: last.v - base.v, pct: base.v ? (last.v - base.v) / Math.abs(base.v) * 100 : 0, since: base.d };
 }
 const PERIODS = [['Today', 1], ['This week', 7], ['This month', 30], ['This year', 365], ['All time', Infinity]];
-function perfStrip(series, allTimeOverride, est) {
+// Balance change for an account without trade data (bank, manual). Clearly labelled as balance change.
+function balanceStrip(series) {
   const first = series[0];
-  const ekey = { 1: 'd1', 7: 'w1', 30: 'm1', 365: 'y1' };
   return `<div class="perf">${PERIODS.map(([label, days]) => {
-    let c = changeOver(series, days);
-    if (days === Infinity && allTimeOverride) c = allTimeOverride;
-    if (!c && est && est[ekey[days]]) c = { ...est[ekey[days]], note: 'Investments, from market prices' };
+    const c = changeOver(series, days);
     const cls = !c ? 'flat' : c.abs >= 0 ? 'pos' : 'neg';
-    return `<div class="perfcell"><span class="lbl">${label}</span>${c ? `<span class="mono ${cls}" style="font-size:20px">${c.abs >= 0 ? '+' : '−'}${gbp(Math.abs(c.abs)).replace('−', '')}</span><span class="pill ${cls}">${pct(c.pct)}</span>${c.note ? `<span class="muted" style="font-size:11px">${esc(c.note)}</span>` : ''}` : `<span class="mono muted" style="font-size:20px">—</span><span class="muted" style="font-size:11px">${first ? 'Builds up from ' + new Date(first.d).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : 'No data yet'}</span>`}</div>`;
+    return `<div class="perfcell"><span class="lbl">${label}</span>${c ? `<span class="mono ${cls}" style="font-size:20px">${sgn(c.abs)}</span><span class="pill ${cls}">${pct(c.pct)}</span>` : `<span class="mono muted" style="font-size:20px">—</span><span class="muted" style="font-size:11px">${first ? 'Builds up from ' + new Date(first.d).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : 'No data yet'}</span>`}</div>`;
+  }).join('')}</div><span class="help">Balance change, including money in and out.</span>`;
+}
+const sgn = (v, dp = 0) => (v >= 0 ? '+' : '−') + gbp(Math.abs(v), dp).replace('−', '');
+const GKEYS = [['d1', 'Today'], ['w1', '1 week'], ['m1', '1 month'], ['ytd', 'YTD'], ['y1', '1 year'], ['all', 'All time']];
+// Investment gains from real trades: excludes money you added or withdrew.
+function gainsStrip(group) {
+  const perf = D.cache.perf;
+  const g = perf && perf.groups && perf.groups[group];
+  if (!g) return '';
+  return `<div class="perf six">${GKEYS.map(([k, l]) => {
+    const c = g[k]; const sp = (perf.spx || {})[k];
+    const cls = !c || c.pct == null ? 'flat' : c.abs >= 0 ? 'pos' : 'neg';
+    return `<div class="perfcell"><span class="lbl">${l}</span>${c ? `<span class="mono ${cls}" style="font-size:20px">${sgn(c.abs)}</span><span class="row g8"><span class="pill ${cls}">${c.pct == null ? '—' : pct(c.pct)}</span>${sp != null ? `<span class="muted mono" style="font-size:11px">S&amp;P ${pct(sp)}</span>` : ''}</span>` : '<span class="mono muted" style="font-size:20px">—</span>'}</div>`;
   }).join('')}</div>`;
 }
-function t212Return(list) {
-  const t = list.filter((a) => a.t212);
-  if (!t.length) return null;
-  const cost = t.reduce((s, a) => s + (a.cost || 0), 0), pl = t.reduce((s, a) => s + (a.pl || 0) + (a.realized || 0), 0);
-  return cost ? { abs: pl, pct: pl / cost * 100, note: 'Investment return since you started' } : null;
+function gainsNote() {
+  const perf = D.cache.perf || {};
+  if (perf.method !== 'trades') return '';
+  return `<span class="help">Gains = change in value minus money you put in, plus dividends — so deposits and withdrawals never count as profit. Returns are money-weighted (Modified Dietz). All time = account value minus net deposits.${perf.historyReady === false ? ' <b>Still downloading your trade history from Trading 212</b> — figures firm up within a few minutes.' : ''}${perf.unpriced && perf.unpriced.length ? ` No price history for ${esc(perf.unpriced.join(', '))}, so they're held flat.` : ''}</span>`;
 }
 function miniChart(series) {
   if (series.length < 2) return `<div class="empty" style="padding:30px 0">A chart appears once there are two days of history.</div>`;
@@ -491,7 +584,9 @@ const CAT_ORDER = ['Cash', 'Investments', 'Pension', 'Crypto', 'Leveraged', 'Lia
 const CAT_COLOR = { Cash: '#80E4FF', Investments: '#A78BFA', Pension: '#6EE7B7', Crypto: '#D4B47B', Leveraged: '#FB7185', Liability: '#8996A8', Other: '#8996A8' };
 function acctRow(a) {
   const s = seriesFor(a.id);
-  const cell = (days) => { const c = changeOver(s, days); return c ? `<span class="mono ${c.abs >= 0 ? 'pos' : 'neg'}" style="font-size:12px">${pct(c.pct)}</span>` : '<span class="mono muted" style="font-size:12px">—</span>'; };
+  const g = a.t212 && D.cache.perf && D.cache.perf.groups ? D.cache.perf.groups[a.id] : null;
+  const gk = { 1: 'd1', 7: 'w1', 30: 'm1', 365: 'y1' };
+  const cell = (days) => { const c = g ? g[gk[days]] : changeOver(s, days); if (c && c.pct == null) return '<span class="mono muted" style="font-size:12px">—</span>'; return c ? `<span class="mono ${c.abs >= 0 ? 'pos' : 'neg'}" style="font-size:12px">${pct(c.pct)}</span>` : '<span class="mono muted" style="font-size:12px">—</span>'; };
   return `<button class="arow" data-act="openAcct" data-arg="${esc(a.id)}">
     <span class="row g12" style="min-width:0">${logo(a)}<span class="col" style="min-width:0"><span style="font-size:14px;font-weight:500">${esc(a.name)}</span><span class="muted" style="font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(a.type || '')}${a.live ? (a.stale ? ' · stale' : ' · live') : ' · manual'}</span></span></span>
     <span class="mono ${a.bal < 0 ? 'neg' : ''}" style="font-size:15px;text-align:right">${gbp(a.bal, 2)}</span>${cell(1)}${cell(7)}${cell(30)}${cell(365)}<span class="muted" style="text-align:right">›</span></button>`;
@@ -506,12 +601,10 @@ function moneyView() {
     const cats = Object.entries(t.byCat).sort((a, b) => b[1] - a[1]);
     let acc = 0; const stops = [];
     cats.forEach(([k, v]) => { const p0 = acc / t.assets * 100; acc += v; const p1 = acc / t.assets * 100; stops.push(`${CAT_COLOR[k] || '#8996A8'} ${p0.toFixed(2)}% ${Math.max(p0, p1 - 0.6).toFixed(2)}%, transparent ${Math.max(p0, p1 - 0.6).toFixed(2)}% ${p1.toFixed(2)}%`); });
-    const ret = t212Return(t.acc);
     body = `
     <section class="col g16"><div class="row between wrap" style="align-items:flex-end;gap:20px"><div class="col g12"><span class="lbl">Net worth · ${t.acc.length} accounts</span><div class="nw" style="font-size:84px">${gbp(t.nw)}</div></div>
       <div class="row g16 wrap"><div class="col g4"><span class="lbl">Assets</span><span class="mono" style="font-size:18px">${gbp(t.assets)}</span></div><div class="col g4"><span class="lbl">Owed</span><span class="mono neg" style="font-size:18px">${gbp(t.liab)}</span></div><div class="col g4"><span class="lbl">Dividends · 12m</span><span class="mono pos" style="font-size:18px">${gbp(D.cache.dividends12m || 0, 2)}</span></div></div></div>
-      ${perfStrip(netHistory(), null, (D.cache.perf || {}).groups ? D.cache.perf.groups.all : null)}
-      <span class="help">Changes in value include money you've added or withdrawn. ${ret ? `Trading 212 investment return to date: <span class="${ret.abs >= 0 ? 'pos' : 'neg'}">${ret.abs >= 0 ? '+' : '−'}${gbp(Math.abs(ret.abs)).replace('−', '')} (${pct(ret.pct)})</span>.` : ''}</span></section>
+      ${D.cache.perf ? `<div class="col g8"><span class="lbl">Investment gains · Trading 212</span>${gainsStrip('all')}${gainsNote()}</div>` : `<div class="col g8"><span class="lbl">Net worth change</span>${balanceStrip(netHistory())}</div>`}</section>
     <div class="grid2">
       <section class="card col g12" style="min-height:360px"><div class="row between wrap g8"><span class="lbl">Net worth history</span><div class="seg">${['1M', '3M', '6M', '1Y', 'ALL'].map((k) => `<button class="${UI.range === k ? 'on' : ''}" data-act="range" data-arg="${k}">${k}</button>`).join('')}</div></div>${heroChart('wchart')}</section>
       <section class="card col g16"><span class="lbl">Allocation</span>${t.assets > 0 ? `<div class="row g16"><div style="width:150px;height:150px;border-radius:50%;background:conic-gradient(${stops.join(',')});display:grid;place-items:center;flex:0 0 auto"><div style="width:106px;height:106px;border-radius:50%;background:#0B0E14"></div></div><div class="col g8" style="flex:1">${cats.map(([k, v]) => `<div class="row g8" style="font-size:13px"><span style="width:8px;height:8px;border-radius:2px;background:${CAT_COLOR[k] || '#8996A8'}"></span><span style="flex:1;color:var(--soft)">${esc(k)}</span><span class="mono">${gbp(v)}</span><span class="mono muted" style="width:52px;text-align:right">${(v / t.assets * 100).toFixed(1)}%</span></div>`).join('')}</div></div>` : '<div class="empty">Add balances to see your allocation.</div>'}
@@ -520,7 +613,7 @@ function moneyView() {
   } else if (UI.wtab === 'accounts') {
     const groups = CAT_ORDER.map((c) => [c, t.acc.filter((a) => (a.cat || 'Other') === c)]).filter(([, l]) => l.length);
     body = groups.length ? groups.map(([c, l]) => `<section class="card col" style="padding:18px 20px"><div class="row between" style="padding:0 6px 10px"><span class="row g8"><span style="width:8px;height:8px;border-radius:2px;background:${CAT_COLOR[c]}"></span><span class="lbl">${esc(c)}</span></span><span class="mono" style="font-size:14px">${gbp(l.reduce((s, a) => s + Number(a.bal || 0), 0))}</span></div>
-      <div class="arow head"><span class="lbl">Account</span><span class="lbl" style="text-align:right">Balance</span><span class="lbl">1D</span><span class="lbl">1W</span><span class="lbl">1M</span><span class="lbl">1Y</span><span></span></div>${l.map(acctRow).join('')}</section>`).join('') + `<div class="help">Click an account for its full history and holdings. Manual balances are edited in <button class="linkbtn" data-act="settingsTab" data-arg="accounts" style="font-size:12px">Settings → Accounts</button>.</div>`
+      <div class="arow head"><span class="lbl">Account</span><span class="lbl" style="text-align:right">Balance</span><span class="lbl">1D</span><span class="lbl">1W</span><span class="lbl">1M</span><span class="lbl">1Y</span><span></span></div>${l.map(acctRow).join('')}</section>`).join('') + `<div class="help">Trading 212 accounts show investment gains (from your trades); other accounts show balance change. Click an account for its full history and holdings. Manual balances are edited in <button class="linkbtn" data-act="settingsTab" data-arg="accounts" style="font-size:12px">Settings → Accounts</button>.</div>`
       : '<div class="empty">No accounts yet — connect Trading 212 or Starling, or enter balances in Settings → Accounts.</div>';
   } else if (UI.wtab === 'investments') {
     body = investmentsHtml();
@@ -542,13 +635,12 @@ function accountDetail(id) {
   if (!a) { UI.acct = null; return moneyView(); }
   const s = seriesFor(a.id);
   const pos = (D.cache.positions || []).filter((p) => p.acct === a.id);
-  const ret = a.t212 && a.cost ? { abs: (a.pl || 0) + (a.realized || 0), pct: ((a.pl || 0) + (a.realized || 0)) / a.cost * 100, note: 'Investment return to date' } : null;
   const st = a.t212 ? (D.cache.status || {})['t212:' + a.t212] : null;
   return `<div class="col g16 fade">
     <button class="linkbtn" data-act="closeAcct" style="align-self:flex-start">‹ Back to Net Worth</button>
     <section class="row between wrap g16" style="align-items:flex-end"><div class="row g16">${logo(a, 56)}<div class="col g4"><span style="font:500 26px var(--head)">${esc(a.name)}</span><span class="muted">${esc(a.type || '')} · ${a.live ? (st ? 'synced ' + ago(st.at) : 'live') : 'manual balance' + (a.updated ? ', updated ' + ago(a.updated) : '')}</span></div></div>
       <div class="mono ${a.bal < 0 ? 'neg' : ''}" style="font-size:52px;letter-spacing:-.03em">${gbp(a.bal, 2)}</div></section>
-    ${perfStrip(s, ret, a.t212 && D.cache.perf && D.cache.perf.groups ? D.cache.perf.groups[a.id] : null)}
+    ${a.t212 && D.cache.perf && D.cache.perf.groups && D.cache.perf.groups[a.id] ? gainsStrip(a.id) : balanceStrip(s)}
     ${a.t212 && D.cache.perf ? `<section class="card col g12"><span class="lbl">Performance vs S&amp;P 500</span>${perfTable(a.id, [a])}</section>` : ''}
     <div class="grid2">
       <section class="card col g12"><span class="lbl">History</span>${miniChart(s)}</section>
@@ -694,6 +786,8 @@ function connectionsHtml() {
   return `<div class="help">Keys and passwords are stored only on this PC${D.encrypted ? ', encrypted with Windows' : ''}. Every connection is read-only — YASH HQ can't move money, send mail or change calendars.</div>
   <div class="grid2">
   ${t212Card()}
+  ${bankCard()}
+  ${brokerCard()}
   ${connCard('starling', 'Starling Bank', S.starlingToken ? 'Connected' : 'Not connected', sec('starlingToken', 'Personal access token'),
     `<button class="btn primary" data-act="saveConn" data-test="starling">Save &amp; test</button>${S.starlingToken ? '<button class="btn danger" data-act="disconnect" data-arg="starling">Disconnect</button>' : ''}`,
     `<ol><li>Sign up at developer.starlingbank.com and link your Starling account (scan the QR code in the app).</li><li>Personal Access → Create token with <b>account:read</b> and <b>balance:read</b> only.</li><li>Paste the token here.</li></ol>`)}
@@ -719,6 +813,24 @@ function connectionsHtml() {
   </div>`;
 }
 
+function bankCard() {
+  const S = D.secrets;
+  const st = D.cache.status || {};
+  const linked = Object.keys(st).filter((k) => k.startsWith('eb:'));
+  const ready = D.settings.ebAppId && S.ebKey;
+  return `<section class="card conn" data-conn="enablebanking" style="grid-column:1 / -1"><div class="row between wrap g8"><div class="col g4"><span style="font:500 17px var(--head)">Banks &amp; cards · open banking</span><span class="muted" style="font-size:12px">HSBC, Chase, Amex, Barclays, Monzo and most UK banks · balances update automatically · via Enable Banking (free for your own accounts)</span></div></div>
+    <div class="grid2">${set('ebAppId', 'Enable Banking application ID', 'xxxxxxxx-xxxx-…')}<div class="field"><label for="s_ebKey">Private key (.pem)${S.ebKey ? ' <span class="pos">· saved ✓</span>' : ''}</label><textarea id="s_ebKey" data-secret="ebKey" placeholder="${S.ebKey ? '•••••••• (leave blank to keep)' : '-----BEGIN PRIVATE KEY-----'}" style="min-height:44px;font:12px var(--mono)"></textarea></div></div>
+    <div class="row g8 wrap"><button class="btn primary" data-act="saveConn" data-test="enablebanking">Save &amp; test</button>${ready ? (UI.banks ? `<label class="sr" for="bankPick">Bank</label><select id="bankPick" style="width:auto;min-width:220px"><option value="">Choose your bank…</option>${UI.banks.map((b) => `<option>${esc(b.name)}</option>`).join('')}</select><button class="btn primary" data-act="connectBank">Connect</button>` : '<button class="btn primary" data-act="loadBanks">Connect a bank</button>') : ''}${S.ebKey ? '<button class="btn danger" data-act="disconnect" data-arg="enablebanking">Remove keys</button>' : ''}</div>
+    ${linked.length ? `<div class="col g4">${linked.map((k) => `<div class="row between" style="font-size:13px"><span class="${st[k].ok ? 'pos' : 'neg'}">● ${esc(k.slice(3))}</span><span class="muted">${esc(st[k].info)}</span><button class="btn danger sm" data-act="removeBank" data-arg="${esc(k.slice(3))}">Remove</button></div>`).join('')}</div>` : ''}
+    ${statusLine(['enablebanking'])}
+    <details class="help"><summary style="cursor:pointer">How to set this up (10 minutes, once)</summary><ol><li>Sign up at <b>enablebanking.com</b> → Control Panel → <b>Applications</b> → Register a new application, environment <b>Production</b>.</li><li>Redirect URL: <b>${esc(D.settings.ebRedirect)}</b> — exactly this. Tick "generate private key in browser" and save the .pem file it downloads.</li><li>Choose <b>Activate by linking accounts</b> and link your own HSBC, Chase and Amex accounts there (this keeps it free — restricted to your own accounts).</li><li>Paste the application ID and open the .pem in Notepad and paste its contents here. Save &amp; test.</li><li>Pick each bank and press <b>Connect bank</b> — sign in to your bank in the window that opens. Access lasts about 90 days; YASH HQ reminds you to renew.</li></ol>Read-only: balances only. Your bank login happens on your bank's own page.</details></section>`;
+}
+function brokerCard() {
+  const S = D.secrets;
+  return connCard('snaptrade', 'Brokers · SnapTrade', S.snapKey ? 'Keys saved' : 'Not connected', `<div class="grid2">${set('snapClientId', 'Client ID', 'PERS-…')}${sec('snapKey', 'Consumer key')}</div>`,
+    `<button class="btn primary" data-act="saveConn" data-test="snaptrade">Save &amp; test</button>${S.snapKey ? '<button class="btn" data-act="connectBroker">Link a broker</button><button class="btn danger" data-act="disconnect" data-arg="snaptrade">Disconnect</button>' : ''}`,
+    `<ol><li>Create a free personal account at <b>dashboard.snaptrade.com</b> and generate your personal API keys (client ID + consumer key).</li><li>Paste them here and Save &amp; test.</li><li>Press <b>Link a broker</b> — it opens SnapTrade's secure page in your browser. Connect <b>Hargreaves Lansdown</b> and <b>Robinhood</b> (also works for Vanguard UK, AJ Bell, IBKR…). Choose read-only if asked.</li><li>Back here, press the sync dot. The matching manual balances are then ignored automatically.</li></ol>Nutmeg isn't supported by any free service, so keep its two balances in Settings → Accounts.`);
+}
 function newsCard() {
   const feeds = D.settings.newsFeeds || [];
   return `<section class="card conn" data-conn="news"><div class="col g4"><span style="font:500 17px var(--head)">News · FT, BBC and your feeds</span><span class="muted" style="font-size:12px">Headlines only, free · shown in Net Worth → Markets</span></div>
@@ -738,9 +850,9 @@ function t212Card() {
 
 function accountsHtml() {
   const al = D.local.allowances || {};
-  return `<div class="help">For accounts with no personal API (HSBC, Chase, Amex, your Nutmeg ISA and Lifetime ISA, your Hargreaves Lansdown ISA, Robinhood, your Trading 212 CFD account, the Crypto.com App), type the balance here whenever you check it. Credit cards go in as negative numbers.</div>
+  return `<div class="help">Banks and cards (HSBC, Chase, Amex) connect automatically under Connections → Banks &amp; cards, and Hargreaves Lansdown and Robinhood under Connections → Brokers. Once connected, the matching row below is ignored so nothing is counted twice. Keep typing balances here only for providers with no connection — Nutmeg ISA and Lifetime ISA, your Trading 212 CFD account and the Crypto.com App. Credit cards go in as negative numbers.</div>
   <section class="card col g12"><table class="t"><thead><tr><th scope="col"></th><th scope="col">Account</th><th scope="col">Type</th><th scope="col">Logo website</th><th scope="col" class="r">Balance (£)</th><th scope="col" class="r">CFD notional (£)</th><th scope="col"></th></tr></thead><tbody>
-    ${(D.local.manual || []).map((a) => `<tr data-man="${esc(a.id)}"><td>${logo(a, 30)}</td><td><input type="text" data-mf="name" value="${esc(a.name)}"></td><td><input type="text" data-mf="type" value="${esc(a.type)}"></td><td><input type="text" data-mf="logo" value="${esc(a.logo || '')}" placeholder="e.g. hsbc.co.uk"></td><td class="r"><input type="number" step="0.01" data-mf="bal" value="${Number(a.bal) || 0}" style="text-align:right"></td><td class="r">${a.cat === 'Leveraged' ? `<input type="number" step="1" data-mf="notional" value="${Number(a.notional) || 0}" style="text-align:right">` : '<span class="muted">—</span>'}</td><td><button class="btn danger" data-act="delManual" data-arg="${esc(a.id)}" style="min-height:32px;font-size:11px;padding:0 10px">Remove</button></td></tr>`).join('')}
+    ${(D.local.manual || []).map((a) => `<tr data-man="${esc(a.id)}"${replacedByLive(a, D.cache.accounts || []) ? ' style="opacity:.45" title="Connected live — this manual balance is ignored"' : ''}><td>${logo(a, 30)}</td><td><input type="text" data-mf="name" value="${esc(a.name)}"></td><td><input type="text" data-mf="type" value="${esc(a.type)}"></td><td><input type="text" data-mf="logo" value="${esc(a.logo || '')}" placeholder="e.g. hsbc.co.uk"></td><td class="r"><input type="number" step="0.01" data-mf="bal" value="${Number(a.bal) || 0}" style="text-align:right"></td><td class="r">${a.cat === 'Leveraged' ? `<input type="number" step="1" data-mf="notional" value="${Number(a.notional) || 0}" style="text-align:right">` : '<span class="muted">—</span>'}</td><td><button class="btn danger" data-act="delManual" data-arg="${esc(a.id)}" style="min-height:32px;font-size:11px;padding:0 10px">Remove</button></td></tr>`).join('')}
   </tbody></table>
   <div class="row g8 wrap"><button class="btn primary" data-act="saveManual">Save balances</button><select id="newCat" style="width:auto"><option>Cash</option><option>Investments</option><option>Pension</option><option>Crypto</option><option>Liability</option><option>Leveraged</option></select><button class="btn" data-act="addManual">Add account</button></div></section>
   <section class="card col g12"><span class="lbl">Contributions this tax year</span><div class="grid3">
@@ -838,11 +950,11 @@ function openAI() {
   setTimeout(() => { const i = $('#aiq'); if (i) i.focus(); }, 0);
 }
 function localBriefing() {
-  const t = totals(); const ch = dayChange();
+  const t = totals(); const g = D.cache.perf && D.cache.perf.groups && D.cache.perf.groups.all ? D.cache.perf.groups.all.d1 : null;
   const today = withClashes(dayEvents(0)).filter((e) => !e.allDay);
   const clash = today.filter((e) => e.clash);
   const lines = [`Here's your day (made on your PC).`, ''];
-  lines.push(`• Net worth ${gbp(t.nw)}${ch !== null ? `, ${ch >= 0 ? 'up' : 'down'} ${gbp(Math.abs(ch))} since yesterday` : ''}.`);
+  lines.push(`• Net worth ${gbp(t.nw)}${g && g.pct != null ? `; investments ${sgn(g.abs)} (${pct(g.pct)}) today` : ''}.`);
   lines.push(today.length ? `• ${today.length} event${today.length > 1 ? 's' : ''} today — first is ${today[0].title} at ${hm(today[0].start)}.` : '• Nothing in the diary today.');
   if (clash.length) lines.push(`• Clash: ${clash.map((e) => e.title).join(' and ')}.`);
   const m = D.cache.mail || []; if (m.length) lines.push(`• ${m.length} unread email${m.length > 1 ? 's' : ''}, e.g. ${m[0].from}: “${m[0].subject}”.`);
@@ -989,6 +1101,17 @@ const ACT = {
   delManual: async (id) => { await saveLocal({ manual: (D.local.manual || []).filter((a) => a.id !== id) }); render(); },
   saveAllow: async () => { const allowances = {}; document.querySelectorAll('[data-al]').forEach((i) => { allowances[i.dataset.al] = Number(i.value) || 0; }); await saveLocal({ allowances }); toast('Contributions saved'); render(); },
   openData: () => window.yash.openDataFolder(),
+  loadBanks: async () => { toast('Loading UK banks…'); const r = await window.yash.bankList(); if (!r.ok) { toast(r.error); return; } UI.banks = r.data; render(); },
+  connectBank: async () => {
+    const pick = $('#bankPick'); const name = pick && pick.value;
+    if (!name) { if (!UI.banks) await ACT.loadBanks(); else toast('Choose your bank first'); return; }
+    UI.results.enablebanking = { ok: true, msg: `Opening ${name}… sign in in the new window` }; render();
+    const r = await window.yash.bankConnect(name);
+    UI.results.enablebanking = { ok: r.ok, msg: '● ' + (r.ok ? r.data : r.error) };
+    const st = await window.yash.getState(); if (st.ok) D = st.data; render();
+  },
+  removeBank: async (name) => { await window.yash.bankRemove(name); const st = await window.yash.getState(); if (st.ok) D = st.data; toast(name + ' removed'); render(); },
+  connectBroker: async () => { const r = await window.yash.brokerConnect(); UI.results.snaptrade = { ok: r.ok, msg: '● ' + (r.ok ? r.data : r.error) }; render(); },
   checkUpdates: async () => { const r = await window.yash.checkUpdates(); if (!r.ok) toast(r.error); else { D.update = r.data; toast(r.data.state === 'current' ? "You're on the latest version" : 'Checking…'); } render(); },
   installUpdate: async () => { const r = await window.yash.installUpdate(); if (!r.ok) toast(r.error); },
   openReleases: () => window.yash.openExternal('https://github.com/y4sh-b/yash-hq/releases'),
@@ -1041,7 +1164,10 @@ document.addEventListener('mouseup', () => { mouseDown = false; setTimeout(flush
 document.addEventListener('focusout', () => { setTimeout(flushPending, 0); });
 document.addEventListener('keydown', (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); UI.pal ? closePal() : openPal(); return; }
-  if (e.key === 'Escape') { if (UI.pal) closePal(); else if (UI.ai) { UI.ai = false; renderOverlay(); } return; }
+  const typing = /INPUT|TEXTAREA|SELECT/.test((e.target && e.target.tagName) || '') || (e.target && e.target.isContentEditable);
+  if (!typing && !e.ctrlKey && !e.metaKey && !e.altKey && /^[1-5]$/.test(e.key) && !UI.pal && !UI.ai) { ACT.go(SECTIONS[Number(e.key) - 1][0]); return; }
+  if (!typing && e.key === '/' && !UI.pal) { e.preventDefault(); openPal(); return; }
+  if (e.key === 'Escape') { if (UI.pal) closePal(); else if (UI.acct) { UI.acct = null; render(); } else if (UI.ai) { UI.ai = false; renderOverlay(); } return; }
   if (e.target.id === 'palq') {
     const f = filtered();
     if (e.key === 'ArrowDown') { e.preventDefault(); UI.sel = Math.min(f.length - 1, UI.sel + 1); $('#pallist').innerHTML = palList(); }
@@ -1099,7 +1225,7 @@ function afterRender() {
   D = r.data;
   render();
   window.yash.onUpdate((s) => { const keepToast = s.toast; delete s.toast; D = s; if (keepToast) toast(keepToast); render(true); if (UI.ai && !$('#overlay').contains(document.activeElement)) renderOverlay(); });
-  setInterval(() => { const c = $('#clock'); if (c) c.textContent = `${new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })} · ${hm(Date.now())}`; const b = $('#bigclock'); if (b) b.textContent = hm(Date.now()); }, 15000);
+  setInterval(() => { const c = $('#clock'); if (c) c.textContent = `${new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })} · ${hm(Date.now())}`; const b = $('#bigclock'); if (b) b.textContent = hm(Date.now()); const ss = $('#sessions'); if (ss) ss.outerHTML = sessionsStrip(); }, 15000);
   pollSpotify(); setInterval(pollSpotify, 15000);
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { pollSpotify(); render(true); } });
 })();

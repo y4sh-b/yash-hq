@@ -10,6 +10,8 @@ const icloud = require('./src/connectors/icloud');
 const { fetchIcsUrl } = require('./src/connectors/ics');
 const yahoo = require('./src/connectors/yahoo');
 const news = require('./src/connectors/news');
+const eb = require('./src/connectors/enablebanking');
+const snap = require('./src/connectors/snaptrade');
 
 // ---------------- Automatic updates (GitHub Releases) ----------------
 let updater = null;
@@ -159,8 +161,54 @@ ipcMain.handle('connect:spotify', ok(async () => {
   const refresh = await spotify.connect({ clientId: store.settings().spotifyClientId });
   store.setSecret('spotifyRefresh', refresh); push(); return true;
 }));
+// ---- Open banking (Enable Banking): sign in to your bank in a window; we catch the redirect back.
+function bankWindow(url, redirect) {
+  return new Promise((resolve, reject) => {
+    const w = new BrowserWindow({ width: 520, height: 760, parent: win || undefined, modal: false, title: 'Connect your bank', autoHideMenuBar: true, webPreferences: { partition: 'bank-auth', contextIsolation: true, sandbox: true, nodeIntegration: false } });
+    let done = false;
+    const check = (e, target) => {
+      if (done || !String(target).startsWith(redirect)) return;
+      done = true; if (e && e.preventDefault) e.preventDefault();
+      const u = new URL(target); w.destroy();
+      const err = u.searchParams.get('error');
+      if (err) reject(new Error(u.searchParams.get('error_description') || err)); else resolve({ code: u.searchParams.get('code'), state: u.searchParams.get('state') });
+    };
+    w.webContents.on('will-redirect', check);
+    w.webContents.on('will-navigate', check);
+    w.webContents.setWindowOpenHandler(({ url: u }) => { if (/^https:/i.test(u)) shell.openExternal(u); return { action: 'deny' }; });
+    w.on('closed', () => { if (!done) reject(new Error('Bank window closed before finishing')); });
+    w.loadURL(url);
+  });
+}
+const ebCfg = () => ({ appId: store.settings().ebAppId, pem: store.secret('ebKey') });
+const ebLinks = () => { try { return JSON.parse(store.secret('ebSessions') || '[]'); } catch (e) { return []; } };
+ipcMain.handle('bank:list', ok(() => eb.banks(ebCfg())));
+ipcMain.handle('bank:connect', ok(async (bankName) => {
+  const redirect = store.settings().ebRedirect;
+  const a = await eb.startAuth(ebCfg(), bankName, redirect);
+  const r = await bankWindow(a.url, redirect);
+  if (r.state !== a.state) throw new Error('Bank sign-in did not match — please try again');
+  const sess = await eb.createSession(ebCfg(), r.code);
+  const links = ebLinks().filter((l) => l.bank !== bankName);
+  links.push({ bank: bankName, sessionId: sess.sessionId, accounts: sess.accounts, validUntil: a.validUntil });
+  store.setSecret('ebSessions', JSON.stringify(links));
+  await sync.syncFinance(); push();
+  return `${bankName} connected · ${sess.accounts.length} account(s) · renew by ${new Date(a.validUntil).toLocaleDateString('en-GB')}`;
+}));
+ipcMain.handle('bank:remove', ok((bankName) => {
+  store.setSecret('ebSessions', JSON.stringify(ebLinks().filter((l) => l.bank !== bankName)));
+  store.setCache({ accounts: (store.cache().accounts || []).filter((x) => !(String(x.id).startsWith('eb:') && x.name === bankName)) });
+  push(); return true;
+}));
+ipcMain.handle('broker:connect', ok(async () => {
+  const url = await snap.connectUrl({ clientId: store.settings().snapClientId, consumerKey: store.secret('snapKey') });
+  if (!/^https:\/\//.test(url || '')) throw new Error('SnapTrade did not return a connection link');
+  shell.openExternal(url);
+  return 'Finish connecting in your browser, then press Sync';
+}));
+
 ipcMain.handle('disconnect', ok((which) => {
-  const map = { google: ['googleRefresh'], spotify: ['spotifyRefresh'], icloud: ['icloudAppPassword'], starling: ['starlingToken'], cdc: ['cdcKey', 'cdcSecret'], market: ['twelveKey'], claude: ['anthropicKey'] };
+  const map = { google: ['googleRefresh'], spotify: ['spotifyRefresh'], icloud: ['icloudAppPassword'], starling: ['starlingToken'], cdc: ['cdcKey', 'cdcSecret'], market: ['twelveKey'], claude: ['anthropicKey'], snaptrade: ['snapKey'], enablebanking: ['ebKey', 'ebSessions'] };
   const t = /^t212:([a-z0-9-]{1,24})$/.exec(String(which));
   const names = t ? ['t212Key:' + t[1], 't212Secret:' + t[1]] : (map[which] || []);
   names.forEach((n) => store.setSecret(n, ''));
@@ -183,6 +231,8 @@ ipcMain.handle('test', ok(async (which) => {
   if (which === 'outlook') { const r = await fetchIcsUrl(s.outlookIcsUrl, 'outlook', now, now + 14 * 86400000); return `Connected · ${r.length} events in the next 2 weeks`; }
   if (which === 'market') { const r = await yahoo.quote('^GSPC'); return `Working · S&P 500 ${r.price.toLocaleString('en-GB', { maximumFractionDigits: 0 })}`; }
   if (which === 'news') { const feeds = (s.newsFeeds || []).filter((f) => f.on); let n = 0; const bad = []; for (const f of feeds) { try { n += (await news.fetchFeed(f.url, f.name)).length; } catch (e) { bad.push(f.name); } } await sync.syncNews(); if (!n) throw new Error('No headlines came back' + (bad.length ? ' from ' + bad.join(', ') : '')); return `Working · ${n} headlines${bad.length ? ' · failed: ' + bad.join(', ') : ''}`; }
+  if (which === 'snaptrade') { const r = await snap.accounts({ clientId: s.snapClientId, consumerKey: store.secret('snapKey') }); await sync.syncFinance(); return r.length ? `Connected · ${r.length} account(s): ${r.map((a) => a.broker || a.name).join(', ')}` : 'Keys work · no brokers linked yet — press Link a broker'; }
+  if (which === 'enablebanking') { const r = await eb.banks(ebCfg()); return `Keys work · ${r.length} UK banks available`; }
   if (which === 'spotify') { const r = await spotify.nowPlaying(sync.spotifyCreds()); return r.title ? `Connected · ${r.title}` : 'Connected · nothing playing'; }
   throw new Error('Nothing to test');
 }));

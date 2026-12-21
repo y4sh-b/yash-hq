@@ -20,6 +20,11 @@ async function chart(symbol, { range = '2y', interval = '1d' } = {}) {
         if (q.close == null || q.close[i] == null) continue;
         bars.push({ t: ts[i] * 1000, o: q.open[i], h: q.high[i], l: q.low[i], c: q.close[i], v: q.volume ? q.volume[i] || 0 : 0 });
       }
+      // Yahoo sometimes mixes pence and pounds on London listings; put stray bars back in the right unit.
+      for (let i = 1; i < bars.length; i++) {
+        const r0 = bars[i].c / bars[i - 1].c;
+        if (r0 > 50 || r0 < 0.02) { const k = r0 > 50 ? 0.01 : 100; for (const f of ['o', 'h', 'l', 'c']) if (bars[i][f] != null) bars[i][f] *= k; }
+      }
       const m = r.meta || {};
       return {
         symbol, name: m.longName || m.shortName || symbol, currency: m.currency || '', exchange: m.exchangeName || '',
@@ -35,9 +40,12 @@ async function chart(symbol, { range = '2y', interval = '1d' } = {}) {
 async function quote(symbol) {
   const c = await chart(symbol, { range: '5d', interval: '1d' });
   const b = c.bars;
-  const prev = b.length > 1 ? b[b.length - 2].c : NaN;
   const price = c.price || (b.length ? b[b.length - 1].c : 0);
-  return { symbol, name: c.name, currency: c.currency, price, changePct: prev ? (price / prev - 1) * 100 : 0, at: Date.now(), marketTime: c.marketTime };
+  // Previous close = last daily bar from an earlier date than the latest session.
+  const lastDay = b.length ? new Date(b[b.length - 1].t).toDateString() : '';
+  const prevBar = [...b].reverse().find((x) => new Date(x.t).toDateString() !== lastDay);
+  const prev = prevBar ? prevBar.c : NaN;
+  return { symbol, name: c.name, currency: c.currency, price, prev: prev || null, changePct: prev ? (price / prev - 1) * 100 : 0, at: Date.now(), marketTime: c.marketTime };
 }
 
 // Trading 212 ticker → Yahoo symbol. AAPL_US_EQ → AAPL, VUSAl_EQ → VUSA.L, SAPd_EQ → SAP.DE.
@@ -52,7 +60,7 @@ function fromT212(ticker) {
 }
 
 // Friendly names for common symbols in the watchlist.
-const NAMES = { 'GC=F': 'Gold', 'SI=F': 'Silver', 'CL=F': 'Crude oil', 'BTC-USD': 'Bitcoin', 'ETH-USD': 'Ethereum', '^GSPC': 'S&P 500', '^FTSE': 'FTSE 100', '^IXIC': 'Nasdaq', '^NDX': 'Nasdaq 100', '^DJI': 'Dow Jones', '^VIX': 'VIX', 'GBPUSD=X': 'GBP/USD', 'GBPEUR=X': 'GBP/EUR' };
+const NAMES = { '^FTMC': 'FTSE 250', '^GDAXI': 'DAX', '^N225': 'Nikkei 225', 'BZ=F': 'Brent crude', '^TNX': 'US 10Y yield', 'GC=F': 'Gold', 'SI=F': 'Silver', 'CL=F': 'Crude oil', 'BTC-USD': 'Bitcoin', 'ETH-USD': 'Ethereum', '^GSPC': 'S&P 500', '^FTSE': 'FTSE 100', '^IXIC': 'Nasdaq', '^NDX': 'Nasdaq 100', '^DJI': 'Dow Jones', '^VIX': 'VIX', 'GBPUSD=X': 'GBP/USD', 'GBPEUR=X': 'GBP/EUR' };
 
 // What a security is: type (EQUITY/ETF…), sector and industry, from Yahoo's public search. Used for themes.
 async function profile(q, preferSymbol) {
