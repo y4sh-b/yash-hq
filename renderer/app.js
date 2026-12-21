@@ -93,7 +93,7 @@ function topbarHtml() {
   return `<header class="topbar">
     <button class="brandbtn" data-act="go" data-arg="home" aria-label="Yash's Command Centre">${MARK(34)}<span class="wm"><b>YASH</b><small>Command Centre</small></span></button>
     <nav class="sections" aria-label="Sections">${SECTIONS.map(([id, l], i) => `<button class="${UI.view === id ? 'on' : ''}" data-act="go" data-arg="${id}" title="${l} · press ${i + 1}"${UI.view === id ? ' aria-current="page"' : ''}>${l}</button>`).join('')}</nav>
-    <div class="tbr">${u.state === 'ready' ? `<button class="updpill" data-act="installUpdate">Update ${esc(u.version)} · Restart</button>` : ''}<div id="sp">${spotifyChip()}</div>
+    <div class="tbr">${u.state === 'ready' ? `<button class="updpill" data-act="installUpdate">Update ${esc(u.version)} · Restart</button>` : ''}
       <button class="iconbtn2" data-act="syncNow" title="${esc(tip)}" aria-label="${esc(tip)}"><span class="dot ${D.syncing ? 'pulse' : ''}" style="background:${health};box-shadow:0 0 8px ${health};margin:0"></span></button>
       <button class="iconbtn2" data-act="openPal" aria-label="Search and commands, Ctrl K" title="Search and commands · Ctrl K">${svgIcon('M11 4a7 7 0 1 0 0 14a7 7 0 1 0 0-14M20 20l-3.5-3.5', 17, 1.8)}</button>
       <button class="orb sm ${UI.orb}" data-act="openAI" aria-label="Open YASH AI"><span class="r1"></span><span class="r2"></span><span class="core"></span></button></div>
@@ -118,15 +118,25 @@ function headline() {
 }
 function fmtPrice(p) { return p >= 1000 ? p.toLocaleString('en-GB', { maximumFractionDigits: 0 }) : p >= 10 ? p.toFixed(2) : p.toFixed(4); }
 
-function spotifyChip() {
-  if (!D.secrets.spotifyRefresh) return '';
+// Spotify lives on the Command Centre as a panel (not in the top bar).
+function spotifyBody() {
+  if (!D.secrets.spotifyRefresh) return `<div class="empty" style="padding:14px">Control your music from here while you work. <button class="linkbtn" data-act="settingsTab" data-arg="connections">Connect Spotify →</button></div>`;
   const s = UI.sp || {};
-  const note = svgIcon('M9 18V5l12-2v13M9 18a3 3 0 1 1-6 0a3 3 0 0 1 6 0M21 16a3 3 0 1 1-6 0a3 3 0 0 1 6 0', 15);
-  if (!s.title) return `<button class="iconbtn2 sponly" data-act="sp" data-arg="play" title="${esc(s.error || 'Spotify · nothing playing — click to resume')}" aria-label="Spotify: resume playback">${note}</button>`;
-  const play = s.playing;
-  return `<div class="spchip" role="group" aria-label="Spotify">${s.art ? `<img src="${esc(s.art)}" alt="">` : `<span class="art">${note}</span>`}
-    <span class="sptxt" title="${esc(s.title + ' — ' + (s.artist || ''))}"><b>${esc(s.title)}</b><small>${esc(s.artist || '')}</small></span>
-    <span class="spctl"><button class="spb" data-act="sp" data-arg="previous" aria-label="Previous track">${svgIcon('M19 20L9 12l10-8zM5 19V5', 13, 2)}</button><button class="spb spplay" data-act="sp" data-arg="${play ? 'pause' : 'play'}" aria-label="${play ? 'Pause' : 'Play'}">${svgIcon(play ? 'M7 5h3v14H7zM14 5h3v14h-3z' : 'M8 5l11 7-11 7z', 13, 2)}</button><button class="spb" data-act="sp" data-arg="next" aria-label="Next track">${svgIcon('M5 4l10 8-10 8zM19 5v14', 13, 2)}</button></span></div>`;
+  const note = svgIcon('M9 18V5l12-2v13M9 18a3 3 0 1 1-6 0a3 3 0 0 1 6 0M21 16a3 3 0 1 1-6 0a3 3 0 0 1 6 0', 20);
+  const lists = UI.spLists;
+  const listHtml = lists ? `<div class="splists">${lists.length ? lists.slice(0, 8).map((p, i) => `<button class="splist" data-act="spPlay" data-arg="${i}">${svgIcon('M8 5l11 7-11 7z', 11, 2)}<span class="t">${esc(p.name)}</span></button>`).join('') : '<span class="smuted" style="padding:6px 0">No playlists found.</span>'}</div>` : '';
+  if (!s.title) {
+    return `<div class="spnow"><span class="spart">${note}</span><div class="col g4" style="flex:1;min-width:0"><b class="sptitle">${s.error ? 'Spotify unavailable' : 'Nothing playing'}</b><span class="smuted">${esc(s.error || 'Open Spotify on any device, or pick a playlist')}</span></div><button class="spb spplay" data-act="sp" data-arg="play" aria-label="Resume playback">${svgIcon('M8 5l11 7-11 7z', 14, 2)}</button></div>${listHtml}`;
+  }
+  const pctDone = s.duration ? Math.min(100, (s.progress || 0) / s.duration * 100) : 0;
+  return `<div class="spnow">${s.art ? `<img class="spart" src="${esc(s.art)}" alt="">` : `<span class="spart">${note}</span>`}
+    <div class="col g4" style="flex:1;min-width:0"><b class="sptitle" title="${esc(s.title)}">${esc(s.title)}</b><span class="smuted sptx" title="${esc(s.artist || '')}">${esc(s.artist || '')}</span>${s.device ? `<span class="smuted sptx">On ${esc(s.device)}</span>` : ''}</div>
+    <div class="spctl"><button class="spb" data-act="sp" data-arg="previous" aria-label="Previous track">${svgIcon('M19 20L9 12l10-8zM5 19V5', 14, 2)}</button><button class="spb spplay" data-act="sp" data-arg="${s.playing ? 'pause' : 'play'}" aria-label="${s.playing ? 'Pause' : 'Play'}">${svgIcon(s.playing ? 'M7 5h3v14H7zM14 5h3v14h-3z' : 'M8 5l11 7-11 7z', 14, 2)}</button><button class="spb" data-act="sp" data-arg="next" aria-label="Next track">${svgIcon('M5 4l10 8-10 8zM19 5v14', 14, 2)}</button></div></div>
+    <div class="spbar" role="progressbar" aria-label="Track progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(pctDone)}"><i style="width:${pctDone.toFixed(1)}%"></i></div>${listHtml}`;
+}
+function spotifyHtml() {
+  const right = D.secrets.spotifyRefresh ? `<button class="tpr linkbtn" data-act="spLists">${UI.spLists ? 'Hide playlists' : 'Playlists'}</button>` : '';
+  return panel('Now playing', `<div id="sp">${spotifyBody()}</div>`, right, 'spotify');
 }
 
 function viewHtml() {
@@ -311,7 +321,7 @@ function dayHtml() {
   const nx = upcoming();
   const today = withClashes(dayEvents(0)).filter((e) => !e.allDay);
   const list = nx.slice(0, 5);
-  return panel('Today', list.length ? `<table class="tt"><tbody>${list.map((e) => `<tr class="click" data-act="openEvent" data-arg="${esc(e.id)}"><td class="mono" style="width:76px">${e.start >= dayStart(1) ? new Date(e.start).toLocaleDateString('en-GB', { weekday: 'short' }) + ' ' : ''}${hm(e.start)}</td><td><span class="row g8"><i class="cdot" style="background:${srcOf(e.src)[1]}"></i><span class="t">${esc(e.title)}</span>${today.find((x) => x.id === e.id && x.clash) ? '<b class="mine neg">CLASH</b>' : ''}</span></td></tr>`).join('')}</tbody></table>` : `<div class="empty" style="padding:14px">Nothing coming up. ${(D.cache.events || []).length ? '' : '<button class="linkbtn" data-act="settingsTab" data-arg="connections">Connect a calendar →</button>'}</div>`, `<button class="tpr linkbtn" data-act="wtab2" data-arg="calendar">Calendar →</button>`);
+  return panel('Today', list.length ? `<table class="tt"><tbody>${list.map((e) => `<tr class="click" data-act="openEvent" data-arg="${esc(e.id)}"><td class="mono" style="width:92px">${e.start >= dayStart(1) ? new Date(e.start).toLocaleDateString('en-GB', { weekday: 'short' }) + ' ' : ''}${hm(e.start)}</td><td><span class="row g8"><i class="cdot" style="background:${srcOf(e.src)[1]}"></i><span class="t">${esc(e.title)}</span>${today.find((x) => x.id === e.id && x.clash) ? '<b class="mine neg">CLASH</b>' : ''}</span></td></tr>`).join('')}</tbody></table>` : `<div class="empty" style="padding:14px">Nothing coming up. ${(D.cache.events || []).length ? '' : '<button class="linkbtn" data-act="settingsTab" data-arg="connections">Connect a calendar →</button>'}</div>`, `<button class="tpr linkbtn" data-act="wtab2" data-arg="calendar">Calendar →</button>`);
 }
 function prioritiesHtml() {
   const tasks = (D.local.tasks || []).filter((x) => x.key && (!x.done || x.doneDay === dayKey())).slice(0, 6);
@@ -337,7 +347,7 @@ function homeView() {
     ${ins ? `<div class="insight"><span class="lbl" style="color:var(--amber)">Insight</span><span>${ins}</span></div>` : ''}
     <div class="tgrid">
       <div class="tcol">${monitorHtml()}</div>
-      <div class="tcol">${portfolioHtml()}${moversHtml()}</div>
+      <div class="tcol">${portfolioHtml()}${moversHtml()}${spotifyHtml()}</div>
       <div class="tcol">${wealthHtml()}${newsHtml()}</div>
     </div>
     <div class="tgrid four">${dayHtml()}${prioritiesHtml()}${habitsHtml()}${verseHtml()}</div>
@@ -1008,17 +1018,18 @@ async function spotify(action, arg) {
   if (!D.secrets.spotifyRefresh) { toast('Connect Spotify in Settings first'); return; }
   const r = await window.yash.spotifyControl(action, arg);
   if (r.ok) UI.sp = r.data; else { toast(r.error); }
-  const el = $('#sp'); if (el) el.innerHTML = spotifyChip();
+  const el = $('#sp'); if (el) el.innerHTML = spotifyBody();
 }
 async function pollSpotify() {
-  if (!D || !D.secrets.spotifyRefresh || document.visibilityState !== 'visible') return;
+  if (!D || !D.secrets.spotifyRefresh || document.visibilityState !== 'visible' || UI.view !== 'home') return; // only while the panel is on screen
   const r = await window.yash.spotifyNow();
   UI.sp = r.ok ? r.data : { error: r.error };
-  const el = $('#sp'); if (el && !el.contains(document.activeElement)) el.innerHTML = spotifyChip();
+  const el = $('#sp'); if (el && !el.contains(document.activeElement) && !mouseDown) el.innerHTML = spotifyBody();
 }
 
 const ACT = {
   go: (v) => {
+    if (v === 'home') setTimeout(pollSpotify, 50);
     const alias = { wealth: ['money', { wtab: 'overview' }], investments: ['money', { wtab: 'investments' }], markets: ['money', { wtab: 'markets' }], swing: ['money', { wtab: 'markets' }], diary: ['work', { wtab2: 'calendar' }], mail: ['work', { wtab2: 'inbox' }], university: ['work', { wtab2: 'tasks', area: 'university' }], career: ['work', { wtab2: 'tasks', area: 'career' }], projects: ['work', { wtab2: 'tasks', area: 'projects' }], health: ['work', { wtab2: 'tasks', area: 'health' }], goals: ['work', { wtab2: 'tasks', area: 'goals' }], command: ['home', {}] };
     const [view, extra] = alias[v] || [v, {}];
     Object.assign(UI, { view, acct: null }, extra); render(); $('#main').scrollTop = 0;
@@ -1074,6 +1085,12 @@ const ACT = {
   toggleHabit: (h) => { const log = { ...(D.local.habitLog || {}) }; const d = { ...(log[dayKey()] || {}) }; d[h] = !d[h]; log[dayKey()] = d; saveLocal({ habitLog: log }); render(); },
   openMail: (id) => { const m = (D.cache.mail || []).find((x) => x.id === id); if (m) window.yash.openExternal(m.link); },
   sp: (a) => spotify(a),
+  spLists: async () => {
+    if (UI.spLists) { UI.spLists = null; render(); return; }
+    const r = await window.yash.spotifyPlaylists();
+    if (!r.ok) { toast(r.error); return; }
+    UI.spLists = r.data || []; render();
+  },
   spPlay: (i) => { const p = UI.spLists && UI.spLists[Number(i)]; if (p) { UI.spLists = null; spotify('play', p.uri); } },
   syncNow,
   settingsTab: (k) => { UI.view = 'settings'; UI.stab = k; UI.acct = null; render(); },

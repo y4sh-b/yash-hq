@@ -69,7 +69,7 @@ Also in Settings → Accounts: enter your ISA, Lifetime ISA and pension contribu
 | Calendars + Gmail | every 15 min (change in Settings → General) |
 | Bank and broker balances | every 30 min |
 | Market prices | every 20 min (stays within Twelve Data's free limits) |
-| Spotify now-playing | every 15 s, only while the window is visible |
+| Spotify now-playing | every 15 s, only while the Command Centre is on screen |
 | Net-worth snapshot | once a day, which builds your history chart |
 | Event reminders | 10 minutes before each event |
 
@@ -87,7 +87,7 @@ Also in Settings → Accounts: enter your ISA, Lifetime ISA and pension contribu
 
 ## 7. Command Centre and Net Worth
 
-**Command Centre** is laid out like a trading terminal: live session status for London (LSE), New York (NYSE), Nasdaq, Frankfurt, Tokyo and crypto, with UK time, countdowns to open/close, pre-market, after-hours, holidays and half days; a markets monitor (FTSE 100/250, S&P 500, Nasdaq, Dow, DAX, Nikkei, US 10-year, VIX, gold, Brent, GBP/USD, GBP/EUR, Bitcoin); your portfolio gains vs the S&P 500; your biggest movers today; net worth; top news; and your day, priorities, habits, focus timer and the day's verse. Press **1–5** to jump between sections, **/** or **Ctrl K** to search.
+**Command Centre** is laid out like a trading terminal: live session status for London (LSE), New York (NYSE), Nasdaq, Frankfurt, Tokyo and crypto, with UK time, countdowns to open/close, pre-market, after-hours, holidays and half days; a markets monitor (FTSE 100/250, S&P 500, Nasdaq, Dow, DAX, Nikkei, US 10-year, VIX, gold, Brent, GBP/USD, GBP/EUR, Bitcoin); your portfolio gains vs the S&P 500; your biggest movers today; net worth; top news; and your day, priorities, habits, focus timer, Spotify (now playing, controls and playlists) and the day's verse. Press **1–5** to jump between sections, **/** or **Ctrl K** to search.
 
 **How gains are calculated (from 1.5.0).** YASH HQ downloads your Trading 212 trades, dividends and deposits, rebuilds what you held on each date, and values it with that day's market price in pounds. For each period:
 

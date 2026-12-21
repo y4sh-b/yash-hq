@@ -1,7 +1,7 @@
 {
   "name": "yash-hq",
   "productName": "YASH HQ",
-  "version": "1.5.0",
+  "version": "1.5.1",
   "description": "Yash's Command Centre",
   "main": "main.js",
   "author": "Yash",
