@@ -78,6 +78,8 @@ const DEFAULTS = {
     focusLog: {},
     themeOverrides: {},
     customThemes: [],
+    imports: {},
+    prefs: {},
     justUpdated: null,
     migrated: 0,
     aiUsage: { month: '', calls: 0, inTok: 0, outTok: 0, costUSD: 0 },

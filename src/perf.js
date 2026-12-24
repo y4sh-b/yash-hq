@@ -142,17 +142,19 @@ function compute({ accounts, prices, fxFor, spx, quotes, now = Date.now() }) {
   for (const k of Object.keys(starts)) groups.all[k] = periodResult(models.map((x) => x.m), starts[k], now);
   for (const x of models) { groups[x.id] = {}; for (const k of Object.keys(starts)) groups[x.id][k] = periodResult([x.m], starts[k], now); }
   // All time: account value (incl. cash) − net deposits.
-  let nd = 0, haveDeposits = false, firstDeposit = Infinity;
+  let nd = 0, base = 0, haveDeposits = false, firstDeposit = Infinity;
   for (const x of models) {
     const a = x.a; const deps = a.deposits || [];
     const net = deps.reduce((s, d) => s + d.amt, 0);
-    if (deps.length) { haveDeposits = true; firstDeposit = Math.min(firstDeposit, ...deps.map((d) => d.at)); }
-    const g = deps.length ? (a.totalValue || 0) - net : (a.unrealised || 0) + (a.realised || 0);
-    groups[x.id].all = { abs: g, pct: deps.length && net > 0 ? g / net * 100 : (a.cost ? g / a.cost * 100 : null), deposits: deps.length ? net : null };
-    nd += net;
+    if (deps.length) { firstDeposit = Math.min(firstDeposit, ...deps.map((d) => d.at)); }
+    // Use deposits when the record looks complete; otherwise (e.g. shares transferred in with no cash record) use profit on cost.
+    const useDeps = deps.length && net > 0 && (a.totalValue || 0) / net < 10;
+    const g = useDeps ? (a.totalValue || 0) - net : (a.unrealised || 0) + (a.realised || 0);
+    groups[x.id].all = { abs: g, pct: useDeps ? g / net * 100 : (a.cost ? g / a.cost * 100 : null), deposits: useDeps ? net : null };
+    if (groups[x.id].all.deposits != null) { haveDeposits = true; nd += net; base += net; } else base += a.cost || 0;
   }
   const allAbs = models.reduce((s, x) => s + (groups[x.id].all ? groups[x.id].all.abs : 0), 0);
-  groups.all.all = { abs: allAbs, pct: haveDeposits && nd > 0 ? allAbs / nd * 100 : null, deposits: haveDeposits ? nd : null };
+  groups.all.all = { abs: allAbs, pct: base > 0 ? allAbs / base * 100 : null, deposits: haveDeposits ? nd : null };
   const spxOut = {};
   for (const k of Object.keys(starts)) spxOut[k] = spxChange(spx, starts[k], now);
   const since = isFinite(firstDeposit) ? firstDeposit : null;

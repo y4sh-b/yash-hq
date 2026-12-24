@@ -30,7 +30,7 @@ Suggested order (quickest wins first):
 |---|---|---|
 | **Trading 212** | One API key + secret **per account** (Stocks ISA and each Invest account): in the app, switch account → Settings → API (Beta). Read permissions only. Add more accounts with "Add account" | 3 min each |
 | **Banks & cards (HSBC, Chase, Amex…)** | A free Enable Banking application (enablebanking.com, "activate by linking accounts"), its ID and private key. Then **Connect a bank** and sign in on your bank's own page. Renew every ~90 days | 10 min once |
-| **Brokers (Hargreaves Lansdown, Robinhood…)** | Free SnapTrade personal keys (dashboard.snaptrade.com), then **Link a broker** | 5 min |
+| **Brokers & Coinbase (Hargreaves Lansdown, Robinhood, Coinbase…)** | Free SnapTrade personal keys (dashboard.snaptrade.com), then **Link a broker** once per provider. Brings in balances, holdings and full transaction history, so they get the same gains, logos and themes as Trading 212 | 5 min |
 | **Starling** | Personal access token from developer.starlingbank.com (`account:read`, `balance:read`) | 5 min |
 | **iCloud Calendar** | App-specific password from account.apple.com | 3 min |
 | **Outlook** | Publish your calendar on outlook.com and paste the ICS link | 3 min |
@@ -47,7 +47,7 @@ Suggested order (quickest wins first):
 
 Once HSBC, Chase and Amex are connected through open banking, and Hargreaves Lansdown and Robinhood through SnapTrade, their manual rows in **Settings → Accounts** are greyed out and ignored, so nothing is counted twice.
 
-Still manual: your **Nutmeg** ISA and Lifetime ISA (no free service supports Nutmeg), your **Trading 212 CFD** account (the API only covers Invest and Stocks ISA) and coins held in the **Crypto.com App**. Credit cards go in as negative numbers. For the CFD account, enter equity as the balance and the position's **notional exposure** separately. Net worth counts the equity only.
+Still manual: your **Nutmeg** ISA and Lifetime ISA (no free service supports Nutmeg — type the pot value, and on each Nutmeg account page press **Import statement (CSV)** with the transaction export from nutmeg.com; YASH HQ reads your contributions, withdrawals, fees and the Lifetime ISA bonus, and shows the real gain = value − what you paid in), your **Trading 212 CFD** account (the API only covers Invest and Stocks ISA) and coins held in the **Crypto.com App**. Credit cards go in as negative numbers. For the CFD account, enter equity as the balance and the position's **notional exposure** separately. Net worth counts the equity only.
 
 Also in Settings → Accounts: enter your ISA, Lifetime ISA and pension contributions to fill in the Tax wrappers view.
 
@@ -97,7 +97,9 @@ Also in Settings → Accounts: enter your ISA, Lifetime ISA and pension contribu
 - "Today" means since midnight; at the weekend it shows Friday's session. Year to date starts on 1 January.
 - The S&P 500 is measured over exactly the same dates; the chart uses a time-weighted index so money in and out doesn't move your line.
 
-Other accounts (banks, brokers via SnapTrade, manual) show **balance change**, which is labelled as such.
+Brokers connected through SnapTrade (HL, Robinhood, Coinbase) use the same method from their transaction history, converted to pounds at each day's exchange rate. Banks and manual accounts show **balance change**, which is labelled as such.
+
+**Holdings table:** search by name, ticker, account or theme; sort by value, name, today, 1 week, 1 month, YTD, 1 year or total return (click a column heading, or use the Sort menu, and switch High → low / Low → high); show only holdings in profit, in loss, or moving more than 1% today. Your sort choice is remembered.
 
 Logos are each company's own website icon. Change or add one under Settings → Accounts → Logo website.
 

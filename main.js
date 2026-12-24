@@ -143,7 +143,7 @@ ipcMain.handle('settings:set', ok((patch) => {
 }));
 ipcMain.handle('secret:set', ok((name, value) => { store.setSecret(name, value); push(); return true; }));
 ipcMain.handle('local:set', ok((patch) => {
-  const allowed = ['tasks', 'habits', 'habitLog', 'journal', 'manual', 'allowances', 'focusLog', 'themeOverrides', 'customThemes'];
+  const allowed = ['tasks', 'habits', 'habitLog', 'journal', 'manual', 'allowances', 'focusLog', 'themeOverrides', 'customThemes', 'imports', 'prefs'];
   const clean = {};
   for (const k of Object.keys(patch || {})) if (allowed.includes(k)) clean[k] = patch[k];
   store.setLocal(clean);

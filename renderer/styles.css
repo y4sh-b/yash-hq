@@ -101,7 +101,7 @@ table.t{border-collapse:separate;border-spacing:0;width:100%}
 /* Forms */
 .field{display:flex;flex-direction:column;gap:6px}
 .field label{font-size:12px;color:var(--muted)}
-input[type=text],input[type=password],input[type=number],input[type=time],input[type=email],textarea,select{background:rgba(5,6,9,.6);border:1px solid rgba(255,255,255,.09);border-radius:12px;min-height:42px;padding:0 12px;color:var(--text);font:14px var(--sans);outline:none;width:100%}
+input[type=text],input[type=password],input[type=number],input[type=time],input[type=email],input[type=search],textarea,select{background:rgba(5,6,9,.6);border:1px solid rgba(255,255,255,.09);border-radius:12px;min-height:42px;padding:0 12px;color:var(--text);font:14px var(--sans);outline:none;width:100%}
 textarea{padding:10px 12px;min-height:84px;resize:vertical}
 input:focus,textarea:focus,select:focus{border-color:rgba(128,228,255,.5)}
 .switch{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;min-height:44px;border:0;background:transparent;padding:0;text-align:left}
@@ -290,3 +290,12 @@ button.arow:hover{background:rgba(255,255,255,.03)}
 .splist{display:flex;align-items:center;gap:8px;min-width:0;height:32px;padding:0 10px;border-radius:8px;border:1px solid var(--line);background:rgba(255,255,255,.02);font-size:12px;color:var(--soft)}
 .splist:hover{border-color:rgba(30,215,96,.4);color:#fff}.splist svg{color:#1ED760;flex:0 0 auto}
 .tp.spotify>header>span:first-child{color:#1ED760}
+
+/* ---------- Holdings tools ---------- */
+.htools{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.htools input[type=search]{flex:1 1 260px;min-height:36px;font-size:13px}
+.htools select{width:auto;min-height:36px;font-size:13px}
+.sortbtn{all:unset;cursor:pointer;font:inherit;color:inherit;letter-spacing:inherit;text-transform:inherit;white-space:nowrap}
+.sortbtn:hover{color:var(--ice)}.sortbtn.on{color:var(--text)}
+.sortbtn:focus-visible{outline:2px solid var(--ice);outline-offset:2px;border-radius:4px}
+.t tfoot td{border-top:1px solid var(--line);padding-top:10px}

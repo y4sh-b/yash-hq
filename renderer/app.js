@@ -39,6 +39,8 @@ function replacedByLive(m, live) {
   if (!n || m.id === 't212cfd') return false;
   return live.some((a) => /^(eb|snap):/.test(String(a.id)) && String(a.name || '').toLowerCase().includes(n) && (m.cat !== 'Liability' || a.cat === 'Liability'));
 }
+const isInv = (a) => !!(a && (a.t212 || a.snap));
+const acctShort = (a) => a.t212 ? a.type : `${a.name} · ${a.type}`;
 function totals() {
   const acc = accounts();
   let nw = 0, assets = 0, liab = 0; const byCat = {};
@@ -184,6 +186,8 @@ function insight() {
   const t = totals();
   const today = withClashes(dayEvents(0));
   const clash = today.filter((e) => e.clash);
+  const exp = t.acc.find((a) => a.expires && new Date(a.expires).getTime() - Date.now() < 10 * 864e5);
+  if (exp) return `Your open-banking access to ${esc(exp.name)} ${new Date(exp.expires).getTime() < Date.now() ? 'has expired' : 'ends ' + new Date(exp.expires).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })} — reconnect it in Settings → Connections → Banks &amp; cards to keep its balance live.`;
   if (clash.length >= 2) return `${esc(clash[0].title)} overlaps ${esc(clash[1].title)} today — worth moving one.`;
   const cash = t.byCat.Cash || 0;
   if (t.assets > 0 && cash / t.assets > 0.45) return `Cash is ${Math.round(cash / t.assets * 100)}% of your assets. If some of it is long-term money, your ISA allowance has ${gbp(Math.max(0, 20000 - (D.local.allowances.isaUsed || 0)))} left this tax year.`;
@@ -288,12 +292,13 @@ function monitorHtml() {
 }
 function portfolioHtml() {
   const perf = D.cache.perf;
-  const t212 = accounts().filter((a) => a.t212);
+  const t212 = accounts().filter(isInv);
   const value = t212.reduce((s, a) => s + Number(a.bal || 0), 0);
-  if (!t212.length) return panel('Portfolio', `<div class="empty" style="padding:14px">Connect Trading 212 to see real gains here. <button class="linkbtn" data-act="settingsTab" data-arg="connections">Connect →</button></div>`);
+  if (!t212.length) return panel('Portfolio', `<div class="empty" style="padding:14px">Connect Trading 212 or a broker to see real gains here. <button class="linkbtn" data-act="settingsTab" data-arg="connections">Connect →</button></div>`);
   const g = perf && perf.groups ? perf.groups.all : null;
   const rows = GKEYS.map(([k, l]) => { const c = g && g[k]; const sp = perf && perf.spx ? perf.spx[k] : null; const d0 = c && c.pct != null && sp != null ? c.pct - sp : null; const diff = d0 != null && Math.abs(d0) < 0.05 ? 0 : d0; return `<tr><td>${l}</td><td class="mono r ${c ? (c.abs >= 0 ? 'pos' : 'neg') : ''}">${c ? sgn(c.abs) : '—'}</td><td class="mono r ${c && c.pct != null ? (c.pct >= 0 ? 'pos' : 'neg') : ''}">${c && c.pct != null ? pct(c.pct) : '—'}</td><td class="mono r">${sp != null ? pct(sp) : '—'}</td><td class="mono r ${!diff ? '' : diff > 0 ? 'pos' : 'neg'}">${diff == null ? '—' : diff === 0 ? '0.0' : (diff > 0 ? '+' : '−') + Math.abs(diff).toFixed(1)}</td></tr>`; }).join('');
-  return panel('Portfolio · Trading 212', `<div class="pfhead click" data-act="mtab" data-arg="investments"><span class="mono" style="font-size:30px;letter-spacing:-.02em">${gbp(value, 2)}</span><span class="smuted">${t212.length} account${t212.length > 1 ? 's' : ''} · ${(D.cache.positions || []).length} holdings</span></div>
+  const brokers = Array.from(new Set(t212.map((a) => a.t212 ? 'Trading 212' : a.name)));
+  return panel(`Portfolio · ${esc(brokers.length > 2 ? brokers.length + ' brokers' : brokers.join(' + '))}`, `<div class="pfhead click" data-act="mtab" data-arg="investments"><span class="mono" style="font-size:30px;letter-spacing:-.02em">${gbp(value, 2)}</span><span class="smuted">${t212.length} account${t212.length > 1 ? 's' : ''} · ${(D.cache.positions || []).length} holdings</span></div>
     <table class="tt"><thead><tr><th>Period</th><th class="r">Gain</th><th class="r">Return</th><th class="r">S&amp;P</th><th class="r">vs</th></tr></thead><tbody>${rows}</tbody></table>
     ${perf && perf.historyReady === false ? '<div class="smuted" style="padding:8px 12px">Downloading trade history… figures firm up shortly.</div>' : ''}`, `<button class="tpr linkbtn" data-act="mtab" data-arg="investments">Details →</button>`);
 }
@@ -449,7 +454,7 @@ function autoTheme(p) {
   const prof = (D.cache.profiles || {})[holdingId(p)] || {};
   const name = `${p.name || ''} ${prof.name || ''}`;
   const ind = `${prof.industry || ''}`, sec = `${prof.sector || ''}`, type = String(prof.quoteType || '').toUpperCase();
-  const fund = type === 'ETF' || type === 'MUTUALFUND' || /\b(ETF|UCITS|ETC|ETP|Fund|Trust|iShares|Vanguard|SPDR|Invesco|Xtrackers|Amundi|WisdomTree|Global X|L&G|HANetf|VanEck)\b/i.test(name);
+  const fund = type === 'ETF' || type === 'MUTUALFUND' || /\b(ETF|UCITS|ETC|ETP|Fund|Trust|OEIC|iShares|Vanguard|SPDR|Invesco|Xtrackers|Amundi|WisdomTree|Global X|L&G|Legal & General|HANetf|VanEck|Fundsmith|Fidelity|BlackRock|Baillie Gifford|Jupiter|Liontrust|Royal London|HSBC FTSE|Artemis|Ninety One|Rathbone)\b|\b(Acc|Inc)\b\s*$/i.test(name);
   if (/bitcoin|ethereum|crypto|blockchain|solana/i.test(name) || type === 'CRYPTOCURRENCY') return 'Crypto';
   if (knownTheme) return knownTheme;
   if (/defen[cs]e|aerospace|military|armament/i.test(name + ' ' + ind)) return 'Defence';
@@ -476,7 +481,8 @@ function themeGroups(pos, includeCrypto) {
     for (const k of ['d1', 'm1', 'y1']) if (h && h[k]) { t.pv[k][0] += value * h[k].pct; t.pv[k][1] += value; }
   };
   for (const p of pos) add(themeOf(p), p.value, hp[p.acct + '|' + p.ticker]);
-  if (includeCrypto) for (const a of accounts().filter((x) => x.cat === 'Crypto' && Number(x.bal) > 0)) add('Crypto', Number(a.bal), null);
+  // Crypto balances without a holdings feed (SnapTrade crypto like Coinbase is already in the holdings)
+  if (includeCrypto) for (const a of accounts().filter((x) => x.cat === 'Crypto' && !x.snap && Number(x.bal) > 0)) add('Crypto', Number(a.bal), null);
   const total = Object.values(g).reduce((s, x) => s + x.value, 0);
   return Object.values(g).map((x) => ({ ...x, weight: total ? x.value / total * 100 : 0, d1: x.pv.d1[1] ? x.pv.d1[0] / x.pv.d1[1] : null, m1: x.pv.m1[1] ? x.pv.m1[0] / x.pv.m1[1] : null, y1: x.pv.y1[1] ? x.pv.y1[0] / x.pv.y1[1] : null })).sort((a, b) => b.value - a.value);
 }
@@ -497,27 +503,156 @@ function themesSection(pos, includeCrypto) {
     <span class="help">Themes are set automatically from each holding's name, type and sector. Change any holding's theme in the table below — your choice sticks. Click a theme to see just its holdings.</span></section>`;
 }
 
+// ---------- Statement import (Nutmeg and any provider without a live connection) ----------
+function csvRows(text) {
+  const rows = []; let row = [], cell = '', q = false;
+  text = String(text).replace(/^\uFEFF/, '');
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (q) { if (ch === '"' && text[i + 1] === '"') { cell += '"'; i++; } else if (ch === '"') q = false; else cell += ch; continue; }
+    if (ch === '"') q = true; else if (ch === ',' || ch === ';' || ch === '\t') { row.push(cell); cell = ''; } else if (ch === '\n' || ch === '\r') { if (ch === '\r' && text[i + 1] === '\n') i++; row.push(cell); rows.push(row); row = []; cell = ''; } else cell += ch;
+  }
+  if (cell || row.length) { row.push(cell); rows.push(row); }
+  return rows.map((r) => r.map((c) => c.trim())).filter((r) => r.some(Boolean));
+}
+const MONTHS = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, sept: 8, oct: 9, nov: 10, dec: 11 };
+function parseDateUK(s) {
+  s = String(s || '').trim(); let m;
+  if ((m = s.match(/^(\d{4})-(\d{2})-(\d{2})/))) return new Date(+m[1], +m[2] - 1, +m[3]).getTime();
+  if ((m = s.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{2,4})/))) { const y = +m[3] < 100 ? 2000 + +m[3] : +m[3]; return new Date(y, +m[2] - 1, +m[1]).getTime(); }
+  if ((m = s.match(/^(\d{1,2})(?:st|nd|rd|th)?\s+([A-Za-z]{3,9})\.?,?\s+(\d{4})/))) { const mo = MONTHS[m[2].slice(0, 4).toLowerCase()] ?? MONTHS[m[2].slice(0, 3).toLowerCase()]; if (mo != null) return new Date(+m[3], mo, +m[1]).getTime(); }
+  if ((m = s.match(/^([A-Za-z]{3,9})\s+(\d{1,2}),?\s+(\d{4})/))) { const mo = MONTHS[m[1].slice(0, 3).toLowerCase()]; if (mo != null) return new Date(+m[3], mo, +m[2]).getTime(); }
+  return NaN;
+}
+const money = (s) => { s = String(s || '').trim(); if (!s) return null; const neg = /^\(.*\)$/.test(s) || /^-|−/.test(s) || /\bDR\b/i.test(s); const n = parseFloat(s.replace(/[^0-9.]/g, '')); return isFinite(n) ? (neg ? -n : n) : null; };
+function classify(desc, amt) {
+  const d = desc.toLowerCase();
+  if (/bonus|government|hm ?treasury|\bhmrc\b|top[- ]?up from/.test(d)) return 'bonus';
+  if (/fee|charge|commission/.test(d)) return 'fee';
+  if (/withdraw|payment out|paid out|money out|transfer out|closure/.test(d)) return 'withdrawal';
+  if (/contribut|deposit|payment in|paid in|money in|transfer in|direct debit|lump ?sum|\bdd\b|card payment|bank transfer|subscription|isa transfer/.test(d)) return amt < 0 ? 'withdrawal' : 'contribution';
+  if (/dividend|interest|income/.test(d)) return 'income';
+  return 'other'; // trades inside the portfolio don't change what you've paid in
+}
+function parseStatement(text) {
+  const rows = csvRows(text);
+  const hi = rows.findIndex((r) => r.some((c) => /date/i.test(c)));
+  if (hi < 0) throw new Error('Couldn\'t find a header row with a Date column');
+  const H = rows[hi].map((c) => c.toLowerCase());
+  const col = (re, not) => H.findIndex((h) => re.test(h) && !(not && not.test(h)));
+  const cDate = col(/date/, /settle|value date/) >= 0 ? col(/date/, /settle|value date/) : col(/date/);
+  const cDesc = [col(/desc|detail|narrative|reference/), col(/type|transaction|activity/)].filter((i) => i >= 0);
+  const cIn = col(/money in|paid in|credit|\bin\b/), cOut = col(/money out|paid out|debit|\bout\b/);
+  const cAmt = col(/amount|value|£|gbp|total/, /balance|running|price|units|shares/);
+  if (cDate < 0 || (cAmt < 0 && cIn < 0 && cOut < 0)) throw new Error('Couldn\'t find Date and Amount columns');
+  const out = [];
+  for (const r of rows.slice(hi + 1)) {
+    const at = parseDateUK(r[cDate]); if (!isFinite(at)) continue;
+    let amt = cIn >= 0 || cOut >= 0 ? (money(r[cIn]) || 0) - Math.abs(money(r[cOut]) || 0) : money(r[cAmt]);
+    if (amt == null || amt === 0) continue;
+    const desc = cDesc.map((i) => r[i] || '').filter(Boolean).join(' · ');
+    out.push({ at, desc, amt: Math.round(amt * 100) / 100, kind: classify(desc, amt) });
+  }
+  if (!out.length) throw new Error('No dated money rows found in this file');
+  return out;
+}
+function importTotals(imp) {
+  const t = { contribution: 0, withdrawal: 0, bonus: 0, fee: 0, income: 0, other: 0 };
+  for (const r of imp.rows) t[r.kind] += r.kind === 'withdrawal' || r.kind === 'fee' ? Math.abs(r.amt) : r.amt;
+  const first = Math.min(...imp.rows.map((r) => r.at)), last = Math.max(...imp.rows.map((r) => r.at));
+  return { ...t, net: t.contribution - t.withdrawal, first, last };
+}
+async function importStatement(id, file) {
+  try {
+    if (file.size > 5e6) throw new Error('File is too large for a statement');
+    const rows = parseStatement(await file.text());
+    const prev = (D.local.imports || {})[id] || { rows: [], files: [] };
+    const key = (r) => `${r.at}|${r.amt}|${r.desc}`;
+    const m = new Map(prev.rows.map((r) => [key(r), r])); let added = 0;
+    for (const r of rows) if (!m.has(key(r))) { m.set(key(r), r); added++; }
+    const imp = { rows: [...m.values()].sort((a, b) => a.at - b.at), files: [...prev.files, file.name].slice(-12), at: Date.now() };
+    saveLocal({ imports: { ...(D.local.imports || {}), [id]: imp } });
+    const t = importTotals(imp);
+    toast(`${added} new rows · paid in ${gbp(t.net)}${t.bonus ? ' · bonus ' + gbp(t.bonus) : ''}`);
+    render();
+  } catch (e) { toast('Import failed: ' + e.message); }
+}
+function importGains(a, imp) {
+  const t = importTotals(imp);
+  const gain = Number(a.bal || 0) - t.net; const market = gain - t.bonus;
+  const cell = (l, v, p, note, plain) => `<div class="perfcell"><span class="lbl">${l}</span><span class="mono ${v == null || plain ? '' : v >= 0 ? 'pos' : 'neg'}" style="font-size:20px">${v == null ? '—' : plain ? gbp(v) : sgn(v)}</span>${p != null ? `<span class="pill ${p >= 0 ? 'pos' : 'neg'}">${pct(p)}</span>` : ''}${note ? `<span class="muted" style="font-size:11px">${note}</span>` : ''}</div>`;
+  return `<div class="perf">${cell('Paid in (net)', t.net, null, 'Your contributions minus withdrawals', true)}${t.bonus ? cell('Government bonus', t.bonus, null, 'Lifetime ISA 25% bonus', true) : ''}${cell('Investment gain', market, t.net + t.bonus > 0 ? market / (t.net + t.bonus) * 100 : null, 'Value − paid in − bonus')}${cell('Total gain', gain, t.net > 0 ? gain / t.net * 100 : null, t.bonus ? 'Including the bonus' : 'Value − paid in')}</div>
+    <span class="help">From imported statements up to ${new Date(t.last).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })} and the balance you entered${a.updated ? ' ' + ago(a.updated) : ''}.${Date.now() - t.last > 45 * 864e5 ? ' <b>The latest statement is over 45 days old</b> — import a newer one so recent payments aren\'t counted as gains.' : ''}${t.net > 0 && gain / t.net > 1 ? ' <b>Gain looks very high</b> — your statements probably don\'t go back to when you opened the account. Import the earlier ones too (or your full transaction history) so everything you paid in is counted.' : ''}</span>`;
+}
+function importSummary(a, imp) {
+  const t = importTotals(imp);
+  const recent = imp.rows.filter((r) => r.kind !== 'other').slice(-6).reverse();
+  return `<div class="kv"><span>Statements</span><span class="mono">${imp.files.length} file${imp.files.length === 1 ? '' : 's'} · ${imp.rows.length} rows</span><span>Covers</span><span class="mono">${new Date(t.first).toLocaleDateString('en-GB')} – ${new Date(t.last).toLocaleDateString('en-GB')}</span><span>Contributions</span><span class="mono">${gbp(t.contribution, 2)}</span><span>Withdrawals</span><span class="mono">${gbp(t.withdrawal, 2)}</span>${t.bonus ? `<span>Government bonus</span><span class="mono">${gbp(t.bonus, 2)}</span>` : ''}${t.fee ? `<span>Fees</span><span class="mono">${gbp(t.fee, 2)}</span>` : ''}</div>
+    ${recent.length ? `<div class="col g4">${recent.map((r) => `<div class="row between" style="font-size:12px"><span class="muted">${new Date(r.at).toLocaleDateString('en-GB')} · ${esc(r.kind)}</span><span class="t" style="flex:1;margin:0 10px;color:var(--soft)">${esc(r.desc)}</span><span class="mono">${gbp(r.amt, 2)}</span></div>`).join('')}</div>` : ''}
+    <button class="linkbtn" data-act="removeImport" data-arg="${esc(a.id)}" style="align-self:flex-start;font-size:12px">Remove imported statements</button>`;
+}
+
+const HSORT = [['value', 'Value'], ['name', 'Name'], ['d1', 'Today %'], ['w1', '1 week %'], ['m1', '1 month %'], ['ytd', 'YTD %'], ['y1', '1 year %'], ['plAbs', 'Total return £'], ['plPct', 'Total return %']];
+function hsortState() { const p = (D.local.prefs || {}).hsort; return p && HSORT.some(([k]) => k === p.k) ? p : { k: 'value', dir: -1 }; }
+function holdingMetric(p, k, hp) {
+  if (k === 'value') return p.value;
+  if (k === 'name') return String(p.name || '').toLowerCase();
+  if (k === 'plAbs') return p.pl || 0;
+  if (k === 'plPct') return p.cost ? p.pl / p.cost * 100 : null;
+  const h = hp[p.acct + '|' + p.ticker];
+  return h && h[k] && isFinite(h[k].pct) ? h[k].pct : null;
+}
+// Holdings after the account chip, theme, search and profit/loss filters, sorted.
+function filteredHoldings(acctPos) {
+  const hp = (D.cache.perf || {}).holdings || {};
+  const st = hsortState();
+  const q = String(UI.hq || '').trim().toLowerCase();
+  let pos = UI.theme ? acctPos.filter((p) => themeOf(p) === UI.theme) : acctPos.slice();
+  if (q) pos = pos.filter((p) => `${p.name} ${p.ticker} ${p.ysym || ''} ${p.acctLabel || ''} ${themeOf(p)}`.toLowerCase().includes(q));
+  if (UI.hshow === 'up') pos = pos.filter((p) => (p.pl || 0) > 0);
+  if (UI.hshow === 'down') pos = pos.filter((p) => (p.pl || 0) < 0);
+  if (UI.hshow === 'today') pos = pos.filter((p) => { const v = holdingMetric(p, 'd1', hp); return v != null && Math.abs(v) >= 1; });
+  pos.sort((a, b) => {
+    const x = holdingMetric(a, st.k, hp), y = holdingMetric(b, st.k, hp);
+    if (x == null && y == null) return b.value - a.value;
+    if (x == null) return 1; if (y == null) return -1; // missing data always last
+    return (typeof x === 'string' ? x.localeCompare(y) : x - y) * st.dir;
+  });
+  return pos;
+}
+function holdingsTable(acctPos, showAcct) {
+  const hp = (D.cache.perf || {}).holdings || {};
+  const pos = filteredHoldings(acctPos);
+  const tot = acctPos.reduce((s, p) => s + p.value, 0);
+  const st = hsortState();
+  const pc = (h, k) => h && h[k] && isFinite(h[k].pct) ? `<span class="${h[k].pct >= 0 ? 'pos' : 'neg'}">${pct(h[k].pct)}</span>` : '<span class="muted">—</span>';
+  const th = (k, label, cls = 'r', w = '') => `<th scope="col" class="${cls}"${w ? ` style="width:${w}"` : ''}${st.k === k ? ` aria-sort="${st.dir < 0 ? 'descending' : 'ascending'}"` : ''}><button class="sortbtn ${st.k === k ? 'on' : ''}" data-act="hsort" data-arg="${k}">${label}${st.k === k ? (st.dir < 0 ? ' ↓' : ' ↑') : ''}</button></th>`;
+  if (!pos.length) return `<div class="empty" style="padding:18px 0">${acctPos.length ? 'No holdings match these filters. <button class="linkbtn" data-act="hclear">Clear filters</button>' : 'No open positions in this account.'}</div>`;
+  return `<table class="t" style="min-width:1040px"><thead><tr>${th('name', 'Holding', '', '28%')}${showAcct ? '<th scope="col" style="width:14%">Account</th>' : ''}<th scope="col" style="width:14%">Theme</th>${th('value', 'Value')}<th scope="col" class="r">Weight</th>${th('d1', 'Today')}${th('m1', '1 month')}${th('ytd', 'YTD')}${th('y1', '1 year')}${th('plAbs', 'Total return')}</tr></thead><tbody>
+    ${pos.map((p) => { const h = hp[p.acct + '|' + p.ticker]; return `<tr><td><div class="row g12">${holdingLogo(p)}<div class="col" style="min-width:0"><span class="t">${esc(p.name)}</span><span class="mono muted" style="font-size:11px">${esc(p.ysym || p.ticker)} · ${p.qty.toLocaleString('en-GB', { maximumFractionDigits: 6 })} ${p.kind === 'crypto' ? 'units' : 'shares'}</span></div></div></td>${showAcct ? `<td class="muted" style="font-size:13px">${esc(p.acctLabel || '')}</td>` : ''}<td><label class="sr" for="th_${esc(holdingId(p))}_${esc(p.acct)}">Theme for ${esc(p.name)}</label><select class="themesel" id="th_${esc(holdingId(p))}_${esc(p.acct)}" data-themekey="${esc(holdingId(p))}" style="--tc:${themeColour(themeOf(p))}">${themeList().map((t) => `<option ${t === themeOf(p) ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></td><td class="mono r">${gbp(p.value, 2)}</td><td class="mono r">${tot ? (p.value / tot * 100).toFixed(1) + '%' : '—'}</td><td class="mono r">${pc(h, 'd1')}</td><td class="mono r">${pc(h, 'm1')}</td><td class="mono r">${pc(h, 'ytd')}</td><td class="mono r">${pc(h, 'y1')}</td><td class="mono r ${p.cost ? (p.pl >= 0 ? 'pos' : 'neg') : 'muted'}">${p.cost ? `<div>${p.pl >= 0 ? '+' : ''}${gbp(p.pl, 2)}</div><div style="font-size:11px;opacity:.8">${pct(p.pl / p.cost * 100)}</div>` : '—'}</td></tr>`; }).join('')}
+    </tbody><tfoot><tr><td colspan="${showAcct ? 3 : 2}" class="muted" style="font-size:12px">${pos.length} of ${acctPos.length} shown</td><td class="mono r">${gbp(pos.reduce((t, p) => t + p.value, 0), 2)}</td><td class="mono r muted">${tot ? (pos.reduce((t, p) => t + p.value, 0) / tot * 100).toFixed(1) + '%' : ''}</td><td colspan="5"></td></tr></tfoot></table>`;
+}
 function investmentsHtml() {
   const t = totals();
-  const t212 = t.acc.filter((a) => a.t212);
-  const sel = UI.hacct && t212.some((a) => a.id === UI.hacct) ? UI.hacct : 'all';
+  const inv = t.acc.filter(isInv);
+  const sel = UI.hacct && inv.some((a) => a.id === UI.hacct) ? UI.hacct : 'all';
   const all = D.cache.positions || [];
-  const acctPos = (sel === 'all' ? all : all.filter((p) => p.acct === sel)).slice().sort((a, b) => b.value - a.value);
-  const pos = UI.theme ? acctPos.filter((p) => themeOf(p) === UI.theme) : acctPos;
-  const tot = acctPos.reduce((s, p) => s + p.value, 0);
-  const hp = (D.cache.perf || {}).holdings || {};
-  const cov = (D.cache.perf || {}).coverage;
-  const pc = (h, k) => h && h[k] ? `<span class="${h[k].pct >= 0 ? 'pos' : 'neg'}">${pct(h[k].pct)}</span>` : '<span class="muted">—</span>';
-  if (!t212.length) return `<section class="card col g12"><span class="lbl">Investments</span><p class="empty" style="margin:0">Connect your Trading 212 accounts in Settings → Connections. Each account (your Stocks ISA and every Invest account) uses its own API key.</p><button class="btn primary" data-act="settingsTab" data-arg="connections" style="align-self:flex-start">Open Settings</button></section>`;
-  return `${t212.length > 1 ? `<div class="row g8 wrap"><button class="tabchip ${sel === 'all' ? 'on' : ''}" data-act="hacct" data-arg="all" style="padding:0 14px">All Trading 212 <span class="mono muted">${gbp(t212.reduce((s, a) => s + a.bal, 0))}</span></button>${t212.map((a) => `<button class="tabchip ${sel === a.id ? 'on' : ''}" data-act="hacct" data-arg="${esc(a.id)}">${logo(a, 20)}${esc(a.type)} <span class="mono muted">${gbp(a.bal)}</span></button>`).join('')}</div>` : ''}
-    <section class="card col g12"><span class="lbl">Performance vs S&amp;P 500${sel === 'all' ? '' : ' · ' + esc((t212.find((a) => a.id === sel) || {}).type || '')}</span>${D.cache.perf ? perfTable(sel === 'all' ? 'all' : sel, sel === 'all' ? t212 : t212.filter((a) => a.id === sel)) : '<span class="empty">Performance appears after the first price sync (a minute or two after connecting).</span>'}</section>
+  const acctPos = sel === 'all' ? all : all.filter((p) => p.acct === sel);
+  const st = hsortState();
+  if (!inv.length) return `<section class="card col g12"><span class="lbl">Investments</span><p class="empty" style="margin:0">Connect Trading 212 (each account has its own API key) and your other brokers — Hargreaves Lansdown, Robinhood, Coinbase — in Settings → Connections.</p><button class="btn primary" data-act="settingsTab" data-arg="connections" style="align-self:flex-start">Open Settings</button></section>`;
+  const selA = inv.find((a) => a.id === sel);
+  const nonT212Manual = t.acc.filter((a) => !a.live && a.cat === 'Investments');
+  return `${inv.length > 1 ? `<div class="row g8 wrap"><button class="tabchip ${sel === 'all' ? 'on' : ''}" data-act="hacct" data-arg="all" style="padding:0 14px">All accounts <span class="mono muted">${gbp(inv.reduce((s, a) => s + a.bal, 0))}</span></button>${inv.map((a) => `<button class="tabchip ${sel === a.id ? 'on' : ''}" data-act="hacct" data-arg="${esc(a.id)}">${logo(a, 20)}${esc(acctShort(a))} <span class="mono muted">${gbp(a.bal)}</span></button>`).join('')}</div>` : ''}
+    <section class="card col g12"><span class="lbl">Performance vs S&amp;P 500${selA ? ' · ' + esc(acctShort(selA)) : ''}</span>${D.cache.perf ? perfTable(sel === 'all' ? 'all' : sel, sel === 'all' ? inv : [selA]) : '<span class="empty">Performance appears after the first price sync (a minute or two after connecting).</span>'}</section>
     ${themesSection(acctPos, sel === 'all')}
     ${sel === 'all' ? perfChart('all') : ''}
-    <section class="card col g8" style="overflow-x:auto"><div class="row between"><span class="lbl">Holdings · ${pos.length}${UI.theme ? ' · ' + esc(UI.theme) : ''}</span>${PARQET}</div>
-      ${pos.length ? `<table class="t" style="min-width:980px"><thead><tr><th scope="col" style="width:30%">Holding</th>${sel === 'all' && t212.length > 1 ? '<th scope="col" style="width:14%">Account</th>' : ''}<th scope="col" style="width:15%">Theme</th><th scope="col" class="r">Value</th><th scope="col" class="r">Weight</th><th scope="col" class="r">Today</th><th scope="col" class="r">1 month</th><th scope="col" class="r">YTD</th><th scope="col" class="r">1 year</th><th scope="col" class="r">Total return</th></tr></thead><tbody>
-      ${pos.map((p) => { const h = hp[p.acct + '|' + p.ticker]; return `<tr><td><div class="row g12">${holdingLogo(p)}<div class="col"><span>${esc(p.name)}</span><span class="mono muted" style="font-size:11px">${esc(p.ysym || p.ticker)} · ${p.qty.toLocaleString('en-GB', { maximumFractionDigits: 4 })} shares</span></div></div></td>${sel === 'all' && t212.length > 1 ? `<td class="muted" style="font-size:13px">${esc(p.acctLabel || '')}</td>` : ''}<td><label class="sr" for="th_${esc(holdingId(p))}_${esc(p.acct)}">Theme for ${esc(p.name)}</label><select class="themesel" id="th_${esc(holdingId(p))}_${esc(p.acct)}" data-themekey="${esc(holdingId(p))}" style="--tc:${themeColour(themeOf(p))}">${themeList().map((t) => `<option ${t === themeOf(p) ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></td><td class="mono r">${gbp(p.value, 2)}</td><td class="mono r">${tot ? (p.value / tot * 100).toFixed(1) + '%' : '—'}</td><td class="mono r">${pc(h, 'd1')}</td><td class="mono r">${pc(h, 'm1')}</td><td class="mono r">${pc(h, 'ytd')}</td><td class="mono r">${pc(h, 'y1')}</td><td class="mono r ${p.pl >= 0 ? 'pos' : 'neg'}">${p.pl >= 0 ? '+' : ''}${gbp(p.pl, 2)}${p.cost ? ' · ' + pct(p.pl / p.cost * 100) : ''}</td></tr>`; }).join('')}
-      </tbody></table>` : '<span class="empty">No open positions in this account.</span>'}
-      ${cov && cov.missing && cov.missing.length ? `<span class="help">No price history for: ${esc(cov.missing.join(', '))} — these are left out of the period figures.</span>` : ''}</section>`;
+    <section class="card col g12" style="overflow-x:auto"><div class="row between wrap g8"><span class="lbl">Holdings · ${acctPos.length}${UI.theme ? ' · ' + esc(UI.theme) : ''}</span>${PARQET}</div>
+      <div class="htools"><label class="sr" for="hq">Search holdings</label><input type="search" id="hq" placeholder="Search name, ticker, account or theme" value="${esc(UI.hq || '')}">
+        <label class="sr" for="hsortSel">Sort by</label><select id="hsortSel" data-hsort="1">${HSORT.map(([k, l]) => `<option value="${k}" ${st.k === k ? 'selected' : ''}>Sort: ${l}</option>`).join('')}</select>
+        <button class="btn sm" data-act="hdir" title="Switch order" aria-label="Order: ${st.dir < 0 ? 'high to low' : 'low to high'}">${st.dir < 0 ? 'High → low' : 'Low → high'}</button>
+        <div class="seg" role="group" aria-label="Show">${[['all', 'All'], ['up', 'In profit'], ['down', 'In loss'], ['today', 'Moving ±1% today']].map(([k, l]) => `<button class="${(UI.hshow || 'all') === k ? 'on' : ''}" data-act="hshow" data-arg="${k}">${l}</button>`).join('')}</div></div>
+      <div id="htable">${holdingsTable(acctPos, sel === 'all' && inv.length > 1)}</div></section>
+    ${nonT212Manual.length ? `<div class="help">Not included above (no holdings feed): ${nonT212Manual.map((a) => esc(a.name + ' ' + a.type)).join(', ')}. Import their statements from the account page to track their gains.</div>` : ''}`;
 }
 function marketsHtml() {
   const q = quotesList();
@@ -594,7 +729,7 @@ const CAT_ORDER = ['Cash', 'Investments', 'Pension', 'Crypto', 'Leveraged', 'Lia
 const CAT_COLOR = { Cash: '#80E4FF', Investments: '#A78BFA', Pension: '#6EE7B7', Crypto: '#D4B47B', Leveraged: '#FB7185', Liability: '#8996A8', Other: '#8996A8' };
 function acctRow(a) {
   const s = seriesFor(a.id);
-  const g = a.t212 && D.cache.perf && D.cache.perf.groups ? D.cache.perf.groups[a.id] : null;
+  const g = isInv(a) && D.cache.perf && D.cache.perf.groups ? D.cache.perf.groups[a.id] : null;
   const gk = { 1: 'd1', 7: 'w1', 30: 'm1', 365: 'y1' };
   const cell = (days) => { const c = g ? g[gk[days]] : changeOver(s, days); if (c && c.pct == null) return '<span class="mono muted" style="font-size:12px">—</span>'; return c ? `<span class="mono ${c.abs >= 0 ? 'pos' : 'neg'}" style="font-size:12px">${pct(c.pct)}</span>` : '<span class="mono muted" style="font-size:12px">—</span>'; };
   return `<button class="arow" data-act="openAcct" data-arg="${esc(a.id)}">
@@ -623,7 +758,7 @@ function moneyView() {
   } else if (UI.wtab === 'accounts') {
     const groups = CAT_ORDER.map((c) => [c, t.acc.filter((a) => (a.cat || 'Other') === c)]).filter(([, l]) => l.length);
     body = groups.length ? groups.map(([c, l]) => `<section class="card col" style="padding:18px 20px"><div class="row between" style="padding:0 6px 10px"><span class="row g8"><span style="width:8px;height:8px;border-radius:2px;background:${CAT_COLOR[c]}"></span><span class="lbl">${esc(c)}</span></span><span class="mono" style="font-size:14px">${gbp(l.reduce((s, a) => s + Number(a.bal || 0), 0))}</span></div>
-      <div class="arow head"><span class="lbl">Account</span><span class="lbl" style="text-align:right">Balance</span><span class="lbl">1D</span><span class="lbl">1W</span><span class="lbl">1M</span><span class="lbl">1Y</span><span></span></div>${l.map(acctRow).join('')}</section>`).join('') + `<div class="help">Trading 212 accounts show investment gains (from your trades); other accounts show balance change. Click an account for its full history and holdings. Manual balances are edited in <button class="linkbtn" data-act="settingsTab" data-arg="accounts" style="font-size:12px">Settings → Accounts</button>.</div>`
+      <div class="arow head"><span class="lbl">Account</span><span class="lbl" style="text-align:right">Balance</span><span class="lbl">1D</span><span class="lbl">1W</span><span class="lbl">1M</span><span class="lbl">1Y</span><span></span></div>${l.map(acctRow).join('')}</section>`).join('') + `<div class="help">Trading 212 and broker accounts show investment gains (from your trades); other accounts show balance change. Click an account for its full history and holdings. Manual balances are edited in <button class="linkbtn" data-act="settingsTab" data-arg="accounts" style="font-size:12px">Settings → Accounts</button>.</div>`
       : '<div class="empty">No accounts yet — connect Trading 212 or Starling, or enter balances in Settings → Accounts.</div>';
   } else if (UI.wtab === 'investments') {
     body = investmentsHtml();
@@ -645,23 +780,27 @@ function accountDetail(id) {
   if (!a) { UI.acct = null; return moneyView(); }
   const s = seriesFor(a.id);
   const pos = (D.cache.positions || []).filter((p) => p.acct === a.id);
-  const st = a.t212 ? (D.cache.status || {})['t212:' + a.t212] : null;
+  const st = a.t212 ? (D.cache.status || {})['t212:' + a.t212] : a.snap ? (D.cache.status || {}).snaptrade : null;
+  const invested = a.invested || pos.reduce((t, p) => t + p.value, 0);
+  const imp = (D.local.imports || {})[a.id];
   return `<div class="col g16 fade">
     <button class="linkbtn" data-act="closeAcct" style="align-self:flex-start">‹ Back to Net Worth</button>
     <section class="row between wrap g16" style="align-items:flex-end"><div class="row g16">${logo(a, 56)}<div class="col g4"><span style="font:500 26px var(--head)">${esc(a.name)}</span><span class="muted">${esc(a.type || '')} · ${a.live ? (st ? 'synced ' + ago(st.at) : 'live') : 'manual balance' + (a.updated ? ', updated ' + ago(a.updated) : '')}</span></div></div>
       <div class="mono ${a.bal < 0 ? 'neg' : ''}" style="font-size:52px;letter-spacing:-.03em">${gbp(a.bal, 2)}</div></section>
-    ${a.t212 && D.cache.perf && D.cache.perf.groups && D.cache.perf.groups[a.id] ? gainsStrip(a.id) : balanceStrip(s)}
-    ${a.t212 && D.cache.perf ? `<section class="card col g12"><span class="lbl">Performance vs S&amp;P 500</span>${perfTable(a.id, [a])}</section>` : ''}
+    ${isInv(a) && D.cache.perf && D.cache.perf.groups && D.cache.perf.groups[a.id] ? gainsStrip(a.id) + gainsNote() : imp ? importGains(a, imp) : balanceStrip(s)}
+    ${isInv(a) && D.cache.perf ? `<section class="card col g12"><span class="lbl">Performance vs S&amp;P 500</span>${perfTable(a.id, [a])}</section>` : ''}
     <div class="grid2">
       <section class="card col g12"><span class="lbl">History</span>${miniChart(s)}</section>
       <section class="card col g12"><span class="lbl">Details</span>
         ${a.t212 ? `<div class="kv"><span>Invested (cost)</span><span class="mono">${gbp(a.cost, 2)}</span><span>Value of holdings</span><span class="mono">${gbp(a.invested, 2)}</span><span>Cash available</span><span class="mono">${gbp(a.cash, 2)}</span><span>Unrealised P/L</span><span class="mono ${a.pl >= 0 ? 'pos' : 'neg'}">${gbp(a.pl, 2)}</span><span>Realised P/L</span><span class="mono ${a.realized >= 0 ? 'pos' : 'neg'}">${gbp(a.realized, 2)}</span></div>` : ''}
         ${a.cat === 'Leveraged' ? `<div class="kv"><span>CFD equity (counted)</span><span class="mono">${gbp(a.bal, 2)}</span><span>Notional exposure (not counted)</span><span class="mono gold">${gbp(a.notional || 0)}</span><span>Leverage</span><span class="mono">${a.bal > 0 && a.notional ? (a.notional / a.bal).toFixed(1) + '×' : '—'}</span></div>` : ''}
-        ${!a.live ? `<span class="help">This provider has no personal API, so update the balance in Settings → Accounts whenever you check it.</span><button class="btn" data-act="settingsTab" data-arg="accounts" style="align-self:flex-start">Update balance</button>` : ''}
+        ${a.snap ? `<div class="kv"><span>Invested (cost)</span><span class="mono">${gbp(a.cost, 2)}</span><span>Value of holdings</span><span class="mono">${gbp(invested, 2)}</span><span>Unrealised P/L</span><span class="mono ${a.pl >= 0 ? 'pos' : 'neg'}">${gbp(a.pl, 2)}</span></div>` : ''}
+        ${!a.live ? `<span class="help">No live connection for this provider. Update the balance whenever you check it${a.cat === 'Investments' ? ', and import statements so gains exclude the money you paid in' : ''}.</span><div class="row g8 wrap"><button class="btn" data-act="settingsTab" data-arg="accounts">Update balance</button>${a.cat === 'Investments' ? `<button class="btn primary" data-act="importStmt" data-arg="${esc(a.id)}">${imp ? 'Import another statement' : 'Import statement (CSV)'}</button>` : ''}</div>` : ''}
+        ${imp ? importSummary(a, imp) : ''}
         ${a.holdings && a.holdings.length ? a.holdings.map((h) => `<div class="row between" style="font-size:13px"><span>${esc(h.name)}</span><span class="mono">${gbp(h.gbp)}</span></div>`).join('') : ''}
         ${a.note ? `<span class="help">${esc(a.note)}</span>` : ''}</section>
     </div>
-    ${pos.length ? `<section class="card col g12" style="overflow-x:auto"><div class="row between"><span class="lbl">Holdings · ${pos.length}</span>${PARQET}</div><table class="t" style="min-width:760px"><thead><tr><th scope="col">Instrument</th><th scope="col" class="r">Quantity</th><th scope="col" class="r">Value</th><th scope="col" class="r">Weight</th><th scope="col" class="r">Return</th></tr></thead><tbody>${pos.map((p) => `<tr><td><div class="row g12">${holdingLogo(p, 28)}<div class="col"><span>${esc(p.name)}</span><span class="mono muted" style="font-size:11px">${esc(p.ysym || p.ticker)}</span></div></div></td><td class="mono r">${p.qty.toLocaleString('en-GB', { maximumFractionDigits: 4 })}</td><td class="mono r">${gbp(p.value, 2)}</td><td class="mono r">${a.invested ? (p.value / a.invested * 100).toFixed(1) + '%' : '—'}</td><td class="mono r ${p.pl >= 0 ? 'pos' : 'neg'}">${p.pl >= 0 ? '+' : ''}${gbp(p.pl, 2)}${p.cost ? ' · ' + pct(p.pl / p.cost * 100) : ''}</td></tr>`).join('')}</tbody></table></section>` : ''}
+    ${pos.length ? `<section class="card col g12" style="overflow-x:auto"><div class="row between"><span class="lbl">Holdings · ${pos.length}</span>${PARQET}</div><table class="t" style="min-width:760px"><thead><tr><th scope="col">Instrument</th><th scope="col" class="r">Quantity</th><th scope="col" class="r">Value</th><th scope="col" class="r">Weight</th><th scope="col" class="r">Return</th></tr></thead><tbody>${pos.map((p) => `<tr><td><div class="row g12">${holdingLogo(p, 28)}<div class="col"><span>${esc(p.name)}</span><span class="mono muted" style="font-size:11px">${esc(p.ysym || p.ticker)}</span></div></div></td><td class="mono r">${p.qty.toLocaleString('en-GB', { maximumFractionDigits: 4 })}</td><td class="mono r">${gbp(p.value, 2)}</td><td class="mono r">${invested ? (p.value / invested * 100).toFixed(1) + '%' : '—'}</td><td class="mono r ${p.pl >= 0 ? 'pos' : 'neg'}">${p.pl >= 0 ? '+' : ''}${gbp(p.pl, 2)}${p.cost ? ' · ' + pct(p.pl / p.cost * 100) : ''}</td></tr>`).join('')}</tbody></table></section>` : ''}
   </div>`;
 }
 
@@ -837,9 +976,9 @@ function bankCard() {
 }
 function brokerCard() {
   const S = D.secrets;
-  return connCard('snaptrade', 'Brokers · SnapTrade', S.snapKey ? 'Keys saved' : 'Not connected', `<div class="grid2">${set('snapClientId', 'Client ID', 'PERS-…')}${sec('snapKey', 'Consumer key')}</div>`,
+  return connCard('snaptrade', 'Brokers & Coinbase · SnapTrade', S.snapKey ? 'Keys saved' : 'Not connected', `<div class="grid2">${set('snapClientId', 'Client ID', 'PERS-…')}${sec('snapKey', 'Consumer key')}</div>`,
     `<button class="btn primary" data-act="saveConn" data-test="snaptrade">Save &amp; test</button>${S.snapKey ? '<button class="btn" data-act="connectBroker">Link a broker</button><button class="btn danger" data-act="disconnect" data-arg="snaptrade">Disconnect</button>' : ''}`,
-    `<ol><li>Create a free personal account at <b>dashboard.snaptrade.com</b> and generate your personal API keys (client ID + consumer key).</li><li>Paste them here and Save &amp; test.</li><li>Press <b>Link a broker</b> — it opens SnapTrade's secure page in your browser. Connect <b>Hargreaves Lansdown</b> and <b>Robinhood</b> (also works for Vanguard UK, AJ Bell, IBKR…). Choose read-only if asked.</li><li>Back here, press the sync dot. The matching manual balances are then ignored automatically.</li></ol>Nutmeg isn't supported by any free service, so keep its two balances in Settings → Accounts.`);
+    `<ol><li>Create a free personal account at <b>dashboard.snaptrade.com</b> and generate your personal API keys (client ID + consumer key).</li><li>Paste them here and Save &amp; test.</li><li>Press <b>Link a broker</b> — it opens SnapTrade's secure page in your browser. Connect <b>Hargreaves Lansdown</b>, <b>Robinhood</b> and <b>Coinbase</b> one at a time (press Link a broker again for each). Choose read-only if asked.</li><li>Back here, press the sync dot. Balances, holdings and full transaction history come in; the matching manual balances are then ignored automatically. The first history download takes a minute or two.</li></ol>Holdings refresh once a day on SnapTrade's free plan. Nutmeg isn't supported by any free service: keep its balances in Settings → Accounts and import its statements from each Nutmeg account page.`);
 }
 function newsCard() {
   const feeds = D.settings.newsFeeds || [];
@@ -1085,6 +1224,12 @@ const ACT = {
   toggleHabit: (h) => { const log = { ...(D.local.habitLog || {}) }; const d = { ...(log[dayKey()] || {}) }; d[h] = !d[h]; log[dayKey()] = d; saveLocal({ habitLog: log }); render(); },
   openMail: (id) => { const m = (D.cache.mail || []).find((x) => x.id === id); if (m) window.yash.openExternal(m.link); },
   sp: (a) => spotify(a),
+  hsort: (k) => { const st = hsortState(); const hsort = st.k === k ? { k, dir: -st.dir } : { k, dir: k === 'name' ? 1 : -1 }; saveLocal({ prefs: { ...(D.local.prefs || {}), hsort } }); render(); },
+  hdir: () => { const st = hsortState(); saveLocal({ prefs: { ...(D.local.prefs || {}), hsort: { ...st, dir: -st.dir } } }); render(); },
+  hshow: (k) => { UI.hshow = k; render(); },
+  hclear: () => { UI.hshow = 'all'; UI.hq = ''; UI.theme = null; render(); },
+  importStmt: (id) => { const f = document.createElement('input'); f.type = 'file'; f.accept = '.csv,text/csv'; f.onchange = () => { if (f.files[0]) importStatement(id, f.files[0]); }; f.click(); },
+  removeImport: (id) => { const imports = { ...(D.local.imports || {}) }; delete imports[id]; saveLocal({ imports }); toast('Statement data removed'); render(); },
   spLists: async () => {
     if (UI.spLists) { UI.spLists = null; render(); return; }
     const r = await window.yash.spotifyPlaylists();
@@ -1161,12 +1306,21 @@ document.addEventListener('click', (e) => {
   if (fn) fn(el.dataset.arg, el, e);
 });
 document.addEventListener('change', (e) => {
+  if (e.target.id === 'hsortSel') { const k = e.target.value; const hsort = { k, dir: k === 'name' ? 1 : -1 }; saveLocal({ prefs: { ...(D.local.prefs || {}), hsort } }); e.target.blur(); render(); return; }
   const k = e.target.dataset && e.target.dataset.themekey;
   if (!k) return;
   const themeOverrides = { ...(D.local.themeOverrides || {}), [k]: e.target.value };
   saveLocal({ themeOverrides }); e.target.blur(); render();
 });
 document.addEventListener('input', (e) => {
+  if (e.target.id === 'hq') {
+    UI.hq = e.target.value;
+    const box = $('#htable'); if (!box) return;
+    const all = D.cache.positions || []; const inv = accounts().filter(isInv);
+    const sel = UI.hacct && inv.some((a) => a.id === UI.hacct) ? UI.hacct : 'all';
+    box.innerHTML = holdingsTable(sel === 'all' ? all : all.filter((p) => p.acct === sel), sel === 'all' && inv.length > 1);
+    return;
+  }
   if (e.target.id === 'palq') { UI.q = e.target.value; UI.sel = 0; $('#pallist').innerHTML = palList(); }
   if (e.target.id === 'journal') { clearTimeout(UI.jt); const v = e.target.value; UI.jt = setTimeout(() => { const journal = { ...(D.local.journal || {}), [dayKey()]: v }; saveLocal({ journal }); }, 500); }
 });
