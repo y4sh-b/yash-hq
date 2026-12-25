@@ -59,29 +59,60 @@ function accountModel(acct, prices, fxFor, quotes) {
   const keyOf = (x) => x.isin || x.ticker;
   for (const p of acct.positions || []) {
     const k = keyOf(p);
-    byKey[k] = { key: k, ticker: p.ticker, isin: p.isin, ysym: p.ysym, ccy: p.ccy, qtyNow: Number(p.qty) || 0, valueNow: Number(p.value) || 0, fills: [] };
+    byKey[k] = { key: k, ticker: p.ticker, isin: p.isin, name: p.name, ysym: p.ysym, ccy: p.ccy, qtyNow: Number(p.qty) || 0, valueNow: Number(p.value) || 0, fills: [] };
   }
   for (const f of fills) {
     const k = keyOf(f);
-    if (!byKey[k]) byKey[k] = { key: k, ticker: f.ticker, isin: f.isin, ysym: f.ysym, ccy: f.ccy, qtyNow: 0, valueNow: 0, fills: [] };
+    if (!byKey[k]) byKey[k] = { key: k, ticker: f.ticker, isin: f.isin, name: f.name || f.ticker, ysym: f.ysym, ccy: f.ccy, qtyNow: 0, valueNow: 0, fills: [] };
     byKey[k].fills.push(f);
   }
+  const incomplete = [];
+  for (const h of Object.values(byKey)) if (normaliseFills(h)) incomplete.push(h.ticker);
   const inst = Object.values(byKey).map((h) => {
-    const last = h.fills[h.fills.length - 1];
+    const last = [...h.fills].reverse().find((f) => f.net > 0 && f.qty > 0);
     const series = h.ysym ? prices[h.ysym] : null;
     const cur = series && series.currency ? String(series.currency) : '';
     const fx = /^GB[Pp]$|^GBX$/i.test(cur) || !cur ? null : fxFor(cur.toUpperCase());
     const q = h.ysym && quotes ? quotes[h.ysym] : null;
     const live = q && Date.now() - q.at < 2 * 3600000 ? q.price : null;
     const model = makeInstrument(h.key, { qtyNow: h.qtyNow, valueNow: h.valueNow, refGbp: last ? Math.abs(last.net) / Math.max(1e-9, last.qty) : 0, refAt: last ? last.at : null }, series, fx, live);
+    // Shares moved in or out with no cash (e.g. an ISA transfer): value them at that day's price.
+    for (const f of h.fills) if (f.transfer) f.net = f.qty * model.gbpAt(f.at);
     return { ...h, model };
   });
   const qtyAt = (h, t) => { let q = h.qtyNow; for (const f of h.fills) if (f.at > t) q -= (f.side === 'BUY' ? 1 : -1) * f.qty; return q > 1e-9 ? q : 0; };
   const valueAt = (t) => inst.reduce((s, h) => { const q = qtyAt(h, t); return q ? s + q * h.model.gbpAt(t) : s; }, 0);
   const valueNow = inst.reduce((s, h) => s + h.valueNow, 0);
-  const flows = fills.map((f) => ({ at: f.at, amt: (f.side === 'BUY' ? 1 : -1) * Math.abs(f.net) }));
-  const divs = (acct.dividends || []).map((d) => ({ at: d.at, amt: Number(d.amount) || 0 }));
-  return { inst, valueAt, valueNow, flows, divs, unpriced: inst.filter((h) => !h.model.priced && (h.qtyNow > 0 || h.fills.length)).map((h) => h.ticker) };
+  const allFills = inst.flatMap((h) => h.fills);
+  const flows = allFills.map((f) => ({ at: f.at, amt: (f.side === 'BUY' ? 1 : -1) * Math.abs(f.net) }));
+  // Income: dividends (per holding) and interest on cash (account only).
+  const divs = [...(acct.dividends || []), ...(acct.interest || [])].map((d) => ({ at: d.at, amt: Number(d.amount != null ? d.amount : d.amt) || 0, ticker: d.ticker || '' }));
+  const transfers = allFills.filter((f) => f.transfer).map((f) => ({ at: f.at, amt: (f.side === 'BUY' ? 1 : -1) * f.net }));
+  return { inst, qtyAt, valueAt, valueNow, flows, divs, transfers, incomplete, unpriced: inst.filter((h) => !h.model.priced && (h.qtyNow > 0 || h.fills.length)).map((h) => h.ticker) };
+}
+
+// Prepare one holding's trades: drop stock splits (price history is already split-adjusted) and restate
+// earlier quantities in today's share units; mark share transfers. Returns true if the history looks incomplete.
+function normaliseFills(h) {
+  h.fills = h.fills.map((f) => ({ ...f })).sort((a, b) => a.at - b.at);
+  let q = h.qtyNow, factor = 1, broken = false;
+  const keep = [];
+  for (let i = h.fills.length - 1; i >= 0; i--) {
+    const f = h.fills[i];
+    const signed = (f.side === 'BUY' ? 1 : -1) * f.qty;
+    if (f.kind === 'STOCK_SPLIT') {
+      const after = q / factor, before = after - signed;
+      if (before > 1e-9 && after > 1e-9) factor *= after / before;
+      continue;
+    }
+    f.qty = f.qty * factor;
+    if (f.kind === 'FOP' && !(f.net > 0)) f.transfer = true;
+    q -= (f.side === 'BUY' ? 1 : -1) * f.qty;
+    if (q < -1e-6 * Math.max(1, h.qtyNow)) broken = true;
+    keep.push(f);
+  }
+  h.fills = keep.reverse();
+  return broken;
 }
 
 function periodResult(models, t, now) {
@@ -94,7 +125,25 @@ function periodResult(models, t, now) {
   }
   const gain = vEnd - vStart - cf + dv;
   const base = vStart + wcf;
-  return { abs: gain, pct: base > 1 ? gain / base * 100 : null, start: vStart, end: vEnd, invested: cf, dividends: dv };
+  return { abs: gain, pct: dietzPct(gain, base, vStart, vEnd, cf), start: vStart, end: vEnd, invested: cf, dividends: dv };
+}
+
+// Return % is only meaningful when enough money was invested over the period.
+function dietzPct(gain, base, vStart, vEnd, cf) {
+  const scale = Math.max(vStart, vEnd, Math.abs(cf));
+  return base > Math.max(1, 0.02 * scale) ? gain / base * 100 : null;
+}
+
+// One holding's gain over a period (money-weighted, including trades and its dividends).
+function holdingPeriod(m, h, t, now) {
+  const span = Math.max(1, now - t);
+  const vStart = m.qtyAt(h, t) * h.model.gbpAt(t);
+  let cf = 0, wcf = 0, dv = 0;
+  for (const f of h.fills) if (f.at > t && f.at <= now) { const a = (f.side === 'BUY' ? 1 : -1) * Math.abs(f.net); cf += a; wcf += a * ((now - f.at) / span); }
+  for (const d of m.divs) if (d.ticker && d.ticker === h.ticker && d.at > t && d.at <= now) dv += d.amt;
+  if (!vStart && !h.valueNow && !cf) return null;
+  const gain = h.valueNow - vStart - cf + dv;
+  return { abs: gain, pct: dietzPct(gain, vStart + wcf, vStart, h.valueNow, cf), start: vStart, end: h.valueNow, invested: cf, dividends: dv };
 }
 
 function spxChange(spx, t, now) {
@@ -135,7 +184,15 @@ function holdingReturns(h, starts, now) {
   return out;
 }
 
-function compute({ accounts, prices, fxFor, spx, quotes, now = Date.now() }) {
+// A benchmark's return in pounds between t and now (USD indices are converted at each date's rate).
+function benchChange(b, t, now) {
+  if (!b || !b.bars || b.bars.length < 2 || b.bars[0].t > t + 4 * DAY) return null;
+  const p = closeAt(b.bars, now) / closeAt(b.bars, t);
+  const f = b.fx && b.fx.length ? closeAt(b.fx, t) / closeAt(b.fx, now) : 1;
+  return (p * f - 1) * 100;
+}
+
+function compute({ accounts, prices, fxFor, spx, quotes, benchmarks = {}, now = Date.now() }) {
   const starts = periodStarts(now);
   const models = accounts.map((a) => ({ id: a.id, m: accountModel(a, prices, fxFor, quotes), a }));
   const groups = { all: {} };
@@ -145,10 +202,12 @@ function compute({ accounts, prices, fxFor, spx, quotes, now = Date.now() }) {
   let nd = 0, base = 0, haveDeposits = false, firstDeposit = Infinity;
   for (const x of models) {
     const a = x.a; const deps = a.deposits || [];
-    const net = deps.reduce((s, d) => s + d.amt, 0);
+    // Shares transferred in count as money paid in, just like a deposit.
+    const net = deps.reduce((s, d) => s + d.amt, 0) + x.m.transfers.reduce((s, d) => s + d.amt, 0);
+    if (deps.length || x.m.transfers.length) { firstDeposit = Math.min(firstDeposit, ...x.m.transfers.map((d) => d.at)); }
     if (deps.length) { firstDeposit = Math.min(firstDeposit, ...deps.map((d) => d.at)); }
     // Use deposits when the record looks complete; otherwise (e.g. shares transferred in with no cash record) use profit on cost.
-    const useDeps = deps.length && net > 0 && (a.totalValue || 0) / net < 10;
+    const useDeps = (deps.length || x.m.transfers.length) && net > 0 && (a.totalValue || 0) / net < 10;
     const g = useDeps ? (a.totalValue || 0) - net : (a.unrealised || 0) + (a.realised || 0);
     groups[x.id].all = { abs: g, pct: useDeps ? g / net * 100 : (a.cost ? g / a.cost * 100 : null), deposits: useDeps ? net : null };
     if (groups[x.id].all.deposits != null) { haveDeposits = true; nd += net; base += net; } else base += a.cost || 0;
@@ -162,7 +221,22 @@ function compute({ accounts, prices, fxFor, spx, quotes, now = Date.now() }) {
   const holdings = {};
   for (const x of models) for (const h of x.m.inst) holdings[x.id + '|' + h.ticker] = holdingReturns(h, starts, now);
   const unpriced = Array.from(new Set(models.flatMap((x) => x.m.unpriced)));
-  return { at: now, starts, groups, spx: spxOut, spxSince: since, holdings, series: twrSeries(models.map((x) => x.m), spx, now), unpriced, method: 'trades' };
+  // Each holding's own gain per period (money-weighted), including ones sold during the period.
+  const contrib = {};
+  for (const x of models) for (const h of x.m.inst) {
+    const per = {};
+    for (const k of Object.keys(starts)) per[k] = holdingPeriod(x.m, h, starts[k], now);
+    if (Object.values(per).some(Boolean)) contrib[x.id + '|' + h.ticker] = { acct: x.id, ticker: h.ticker, isin: h.isin, ysym: h.ysym, name: h.name || h.ticker, value: h.valueNow, held: h.qtyNow > 0, priced: h.model.priced, per };
+  }
+  const bench = {};
+  for (const [sym, b] of Object.entries(benchmarks)) {
+    bench[sym] = { name: b.name || sym };
+    for (const k of Object.keys(starts)) bench[sym][k] = benchChange(b, starts[k], now);
+    bench[sym].all = since ? benchChange(b, since, now) : null;
+  }
+  const checks = {};
+  for (const x of models) checks[x.id] = { fills: x.m.flows.length, deposits: (x.a.deposits || []).length, transfers: x.m.transfers.length, incomplete: x.m.incomplete, unpriced: x.m.unpriced };
+  return { at: now, starts, groups, spx: spxOut, spxSince: since, holdings, contrib, bench, checks, series: twrSeries(models.map((x) => x.m), spx, now), unpriced, method: 'trades' };
 }
 
 module.exports = { compute, closeAt, periodStarts };

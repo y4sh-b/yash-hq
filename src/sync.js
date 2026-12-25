@@ -195,6 +195,8 @@ function recordNetWorth() {
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // The market monitor on the Command Centre.
+// Benchmarks for the Compare page (returns measured in pounds).
+const BENCHMARKS = { '^GSPC': 'S&P 500', 'VWRL.L': 'FTSE All-World', '^FTSE': 'FTSE 100', '^IXIC': 'Nasdaq Composite', 'GC=F': 'Gold' };
 const MONITOR = ['^FTSE', '^FTMC', '^GSPC', '^IXIC', '^DJI', '^GDAXI', '^N225', 'GC=F', 'BZ=F', 'BTC-USD', 'GBPUSD=X', 'GBPEUR=X', '^TNX', '^VIX'];
 
 // Every symbol we need: holdings (including ones sold in the last year), S&P 500 and currency rates.
@@ -227,7 +229,7 @@ async function syncQuotes() {
 async function syncHistory(force = false) {
   const { hold, fx } = neededSymbols();
   const prices = { ...(store.cache().prices || {}) };
-  const want = Array.from(new Set([...hold, ...fx, '^GSPC']));
+  const want = Array.from(new Set([...hold, ...fx, ...Object.keys(BENCHMARKS)]));
   const failed = [];
   for (const s of want) {
     const have = prices[s];
@@ -299,7 +301,7 @@ function snapHistory(a, c) {
       fills.push({ id: x.id, ticker: x.ticker, isin: '', ysym, side: out ? 'SELL' : 'BUY', qty: Math.abs(x.units), net: v, at: x.at });
       deposits.push({ ref: x.id, amt: out ? -v : v, at: x.at });
     } else if (t === 'DIVIDEND' || t === 'INTEREST' || t === 'STOCK_DIVIDEND') {
-      if (x.amount) dividends.push({ ref: x.id, amount: (x.amount > 0 ? 1 : -1) * gbpAmt(x.amount), at: x.at });
+      if (x.amount) dividends.push({ ref: x.id, ticker: t === 'INTEREST' ? '' : x.ticker, amount: (x.amount > 0 ? 1 : -1) * gbpAmt(x.amount), at: x.at });
     } else if (t === 'CONTRIBUTION' || t === 'DEPOSIT') {
       deposits.push({ ref: x.id, amt: gbpAmt(x.amount), at: x.at });
     } else if (t === 'WITHDRAWAL') {
@@ -322,12 +324,18 @@ function computePerf() {
     return {
       id: a.id, totalValue: a.totalValue || a.bal, unrealised: a.pl, realised: a.realized, cost: a.cost,
       positions: (c.positions || []).filter((p) => p.acct === a.id).map((p) => ({ ...p, ysym: p.ysym || ysymFor(p) })),
-      fills: (h.fills || []).map((f) => ({ ...f, ysym: f.ysym || ysymFor(f) })), dividends: h.dividends || [], deposits: h.deposits || []
+      fills: (h.fills || []).map((f) => ({ ...f, ysym: f.ysym || ysymFor(f) })), dividends: h.dividends || [], interest: h.interest || [], deposits: h.deposits || []
     };
   });
   if (!accounts.length) { store.setCache({ perf: null }); return; }
   const fxFor = (ccy) => { const k = `GBP${ccy}=X`; return prices[k] ? prices[k].bars : null; };
-  const r = perf.compute({ accounts, prices, fxFor, spx, quotes: c.quotes || {} });
+  const benchmarks = {};
+  for (const [sym, name] of Object.entries(BENCHMARKS)) {
+    const b = prices[sym]; if (!b || !b.bars) continue;
+    const cur = String(b.currency || '');
+    benchmarks[sym] = { name, bars: b.bars, fx: /^GB[Pp]$|^GBX$/i.test(cur) || !cur ? null : fxFor(cur.toUpperCase()) };
+  }
+  const r = perf.compute({ accounts, prices, fxFor, spx, quotes: c.quotes || {}, benchmarks });
   r.historyReady = accounts.every((a) => (hist[a.id] && hist[a.id].at) || ((c.snaphist || {})[a.id] && c.snaphist[a.id].at));
   if (store.settings().investingSince) { const t = new Date(store.settings().investingSince).getTime(); const p0 = perf.closeAt(spx, t); if (p0) { r.spx.all = (spx[spx.length - 1].c / p0 - 1) * 100; r.spxSince = t; } }
   store.setCache({ perf: r });
@@ -480,7 +488,7 @@ function start(onUpdate) {
 }
 
 module.exports = {
-  MONITOR, replacedByLive, logoFor, ebLinks,
+  MONITOR, BENCHMARKS, replacedByLive, logoFor, ebLinks,
   start, tick, syncTrades, syncProfiles, syncCalendars, syncFinance, syncQuotes, syncNews, syncHistory, computePerf, getSeries, makeBriefing, recordNetWorth, netWorth,
   googleCreds, spotifyCreds, running: () => running.size > 0, stop: () => clearInterval(timer)
 };

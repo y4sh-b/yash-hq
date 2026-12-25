@@ -9,7 +9,7 @@ const pct = (n) => (n >= 0 ? '+' : '−') + Math.abs(n).toFixed(1) + '%';
 const hm = (ms) => new Date(ms).toTimeString().slice(0, 5);
 const dayStart = (off = 0) => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), d.getDate() + off).getTime(); };
 const dayKey = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-const ago = (ms) => { if (!ms) return 'never'; const m = Math.round((Date.now() - ms) / 60000); return m < 1 ? 'just now' : m < 60 ? m + ' min ago' : Math.round(m / 60) + ' h ago'; };
+const ago = (ms) => { if (!ms) return 'never'; const m = Math.round((Date.now() - ms) / 60000); if (m < 1) return 'just now'; if (m < 60) return m + ' min ago'; if (m < 48 * 60) return Math.round(m / 60) + ' h ago'; const d = Math.round(m / 1440); return d < 60 ? d + ' days ago' : Math.round(d / 30) + ' months ago'; };
 const hexA = (hex, a) => { const n = parseInt(String(hex || '#80E4FF').slice(1), 16); return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${a})`; };
 const uid = () => Math.random().toString(36).slice(2, 10);
 const SRC = { google: ['Google', '#A78BFA'], icloud: ['iCloud', '#80E4FF'], outlook: ['Outlook', '#7AA2F7'], ics: ['Calendar link', '#D4B47B'], local: ['Local', '#6EE7B7'] };
@@ -30,7 +30,7 @@ const UI = {
 // ---------------------------------------------------------------- derived data
 function accounts() {
   const live = (D.cache.accounts || []).map((a) => ({ ...a, live: true }));
-  const manual = (D.local.manual || []).filter((a) => (Number(a.bal) || Number(a.notional)) && !replacedByLive(a, live)).map((a) => ({ ...a, live: false }));
+  const manual = (D.local.manual || []).filter((a) => (Number(a.bal) || Number(a.notional)) && !replacedByLive(a, live)).map((a) => ({ ...a, live: false, entered: Number(a.bal) || 0, bal: accrued(a) }));
   return [...live, ...manual];
 }
 // A manual balance is ignored once the same provider is connected live (open banking or SnapTrade).
@@ -39,6 +39,26 @@ function replacedByLive(m, live) {
   if (!n || m.id === 't212cfd') return false;
   return live.some((a) => /^(eb|snap):/.test(String(a.id)) && String(a.name || '').toLowerCase().includes(n) && (m.cat !== 'Liability' || a.cat === 'Liability'));
 }
+// A cash account with an interest rate grows between your updates (daily compounding of the AER).
+function accrued(a) {
+  const bal = Number(a.bal) || 0, rate = Number(a.rate) || 0;
+  if (!rate || !a.updated || bal <= 0) return bal;
+  const days = Math.max(0, (Date.now() - a.updated) / 864e5);
+  return Math.round(bal * Math.pow(1 + rate / 100, days / 365) * 100) / 100;
+}
+const BANK_RE = /hsbc|chase|amex|american express|barclays|lloyds|natwest|santander|monzo|nationwide|halifax|first direct|tsb|virgin money|revolut|metro bank|co-?op|kroger|marcus|chip|zopa|atom|tesco bank/i;
+const BROKER_RE = /hargreaves|\bhl\b|robinhood|coinbase|vanguard|aj bell|interactive brokers|kraken|etoro|freetrade|fidelity|ii\b|interactive investor/i;
+// How a manual account can be connected, if at all.
+function connectRoute(m) {
+  const n = `${m.name} ${m.type}`;
+  if (replacedByLive(m, D.cache.accounts || [])) return { live: true, how: 'Connected', note: 'Updating automatically' };
+  if (/trading ?212/i.test(m.name)) return { how: 'No API', note: /cfd/i.test(n) ? 'Trading 212 has no API for CFD accounts' : /sipp|pension/i.test(n) ? 'Trading 212 has no API for SIPPs yet' : /cash/i.test(n) ? 'Trading 212 has no API for the Cash ISA' : 'Connect it under Trading 212 above', manual: true };
+  if (/nutmeg/i.test(m.name)) return { how: 'No API', note: 'Nutmeg only shares data with partner apps — update the value and import statements', manual: true, nutmeg: true };
+  if (BANK_RE.test(m.name)) return { how: 'Open banking', conn: 'enablebanking', note: 'Can update automatically' };
+  if (BROKER_RE.test(m.name)) return { how: 'SnapTrade', conn: 'snaptrade', note: 'Can update automatically' };
+  return { how: 'Manual', note: 'No automatic connection known', manual: true };
+}
+function staleManual() { return (D.local.manual || []).filter((m) => (Number(m.bal) || Number(m.notional)) && !replacedByLive(m, D.cache.accounts || []) && (!m.updated || Date.now() - m.updated > 30 * 864e5)); }
 const isInv = (a) => !!(a && (a.t212 || a.snap));
 const acctShort = (a) => a.t212 ? a.type : `${a.name} · ${a.type}`;
 function totals() {
@@ -186,6 +206,8 @@ function insight() {
   const t = totals();
   const today = withClashes(dayEvents(0));
   const clash = today.filter((e) => e.clash);
+  const stale = staleManual();
+  if (stale.length) return `${stale.length} balance${stale.length > 1 ? 's' : ''} (${stale.slice(0, 3).map((m) => esc(m.name + ' ' + m.type)).join(', ')}${stale.length > 3 ? '…' : ''}) ${stale.length > 1 ? 'haven\'t' : 'hasn\'t'} been updated for over a month. <button class="linkbtn" data-act="openUpdate">Update now →</button>`;
   const exp = t.acc.find((a) => a.expires && new Date(a.expires).getTime() - Date.now() < 10 * 864e5);
   if (exp) return `Your open-banking access to ${esc(exp.name)} ${new Date(exp.expires).getTime() < Date.now() ? 'has expired' : 'ends ' + new Date(exp.expires).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })} — reconnect it in Settings → Connections → Banks &amp; cards to keep its balance live.`;
   if (clash.length >= 2) return `${esc(clash[0].title)} overlaps ${esc(clash[1].title)} today — worth moving one.`;
@@ -275,7 +297,6 @@ function session(m, ts = Date.now()) {
   const why = !today ? (m.hol && HOLIDAYS[m.hol].includes(z.key) ? 'Holiday' : 'Weekend') : 'Closed';
   return { state: 'closed', label: why === 'Closed' ? 'Closed' : `Closed · ${why}`, local: z.hm, sub: wait != null ? `Opens in ${dur(wait)}` : '' };
 }
-function lseOpen() { return session(MARKETS[0]).state === 'open'; }
 function sessionsStrip() {
   const Q = D.cache.quotes || {};
   return `<div class="sessions" id="sessions">${MARKETS.map((m) => { const s = session(m); const q = Q[m.idx]; return `<div class="sess ${s.state}"><div class="row between"><span class="sname">${esc(m.name)}</span><span class="mono smuted">${s.local}</span></div><div class="row between"><span class="sstate"><i></i>${s.label}</span>${q ? `<span class="mono ${q.changePct >= 0 ? 'pos' : 'neg'}" style="font-size:12px">${pct(q.changePct)}</span>` : ''}</div><span class="mono smuted">${s.sub}</span></div>`; }).join('')}</div>`;
@@ -714,10 +735,20 @@ function gainsStrip(group) {
     return `<div class="perfcell"><span class="lbl">${l}</span>${c ? `<span class="mono ${cls}" style="font-size:20px">${sgn(c.abs)}</span><span class="row g8"><span class="pill ${cls}">${c.pct == null ? '—' : pct(c.pct)}</span>${sp != null ? `<span class="muted mono" style="font-size:11px">S&amp;P ${pct(sp)}</span>` : ''}</span>` : '<span class="mono muted" style="font-size:20px">—</span>'}</div>`;
   }).join('')}</div>`;
 }
+// The figures behind each gain, so you can check them against your broker.
+function workings(group) {
+  const g = ((D.cache.perf || {}).groups || {})[group];
+  if (!g) return '';
+  const row = (k, l) => { const c = g[k]; if (!c || c.start == null) return ''; return `<tr><td>${l}</td><td class="mono r">${gbp(c.start, 2)}</td><td class="mono r">${c.invested >= 0 ? '' : '−'}${gbp(Math.abs(c.invested), 2)}</td><td class="mono r">${gbp(c.dividends, 2)}</td><td class="mono r">${gbp(c.end, 2)}</td><td class="mono r ${c.abs >= 0 ? 'pos' : 'neg'}">${sgn(c.abs, 2)}</td></tr>`; };
+  const all = g.all;
+  return `<details class="help"><summary style="cursor:pointer">Show the workings</summary><table class="t" style="margin-top:8px"><thead><tr><th scope="col">Period</th><th scope="col" class="r">Holdings at start</th><th scope="col" class="r">Bought − sold</th><th scope="col" class="r">Dividends &amp; interest</th><th scope="col" class="r">Holdings now</th><th scope="col" class="r">Gain</th></tr></thead><tbody>${GKEYS.filter(([k]) => k !== 'all').map(([k, l]) => row(k, l)).join('')}</tbody></table>
+    <p style="margin:8px 0 0">Gain = holdings now − holdings at start − (bought − sold) + dividends &amp; interest. Cash waiting to be invested isn't counted, so a deposit sitting as cash is never a gain.${all && all.deposits != null ? ` All time: account value − ${gbp(all.deposits, 2)} paid in (deposits − withdrawals, plus any shares transferred in) = <b>${sgn(all.abs, 2)}</b>.` : ''}</p></details>`;
+}
 function gainsNote() {
   const perf = D.cache.perf || {};
   if (perf.method !== 'trades') return '';
-  return `<span class="help">Gains = change in value minus money you put in, plus dividends — so deposits and withdrawals never count as profit. Returns are money-weighted (Modified Dietz). All time = account value minus net deposits.${perf.historyReady === false ? ' <b>Still downloading your trade history from Trading 212</b> — figures firm up within a few minutes.' : ''}${perf.unpriced && perf.unpriced.length ? ` No price history for ${esc(perf.unpriced.join(', '))}, so they're held flat.` : ''}</span>`;
+  const bad = Object.entries(perf.checks || {}).filter(([, c]) => c.incomplete && c.incomplete.length);
+  return `<span class="help">Gains = change in value minus money you put in, plus dividends — so deposits and withdrawals never count as profit. Returns are money-weighted (Modified Dietz). All time = account value minus net deposits.${perf.historyReady === false ? ' <b>Still downloading your trade history from Trading 212</b> — figures firm up within a few minutes.' : ''}${bad.length ? ` <b>Some trades look missing</b> for ${esc(bad.map(([id, c]) => `${(accounts().find((a) => a.id === id) || { type: id }).type}: ${c.incomplete.join(', ')}`).join('; '))} — press the sync dot; if it stays, check those holdings against your broker.` : ''}${perf.unpriced && perf.unpriced.length ? ` No price history for ${esc(perf.unpriced.join(', '))}, so they're held flat.` : ''}</span>`;
 }
 function miniChart(series) {
   if (series.length < 2) return `<div class="empty" style="padding:30px 0">A chart appears once there are two days of history.</div>`;
@@ -737,19 +768,89 @@ function acctRow(a) {
     <span class="mono ${a.bal < 0 ? 'neg' : ''}" style="font-size:15px;text-align:right">${gbp(a.bal, 2)}</span>${cell(1)}${cell(7)}${cell(30)}${cell(365)}<span class="muted" style="text-align:right">›</span></button>`;
 }
 
+function investedBrokers() { const b = Array.from(new Set(accounts().filter(isInv).map((a) => a.t212 ? 'Trading 212' : a.name))); return b.length > 2 ? b.length + ' brokers' : b.join(' + ') || 'investments'; }
+
+// ---------------------------------------------------------------- Compare: are my holdings performing?
+const CPERIODS = [['d1', 'Today'], ['w1', '1 week'], ['m1', '1 month'], ['ytd', 'YTD'], ['y1', '1 year'], ['all', 'All time']];
+function compareHtml() {
+  const perf = D.cache.perf;
+  if (!perf || !perf.contrib) return `<section class="card col g12"><span class="lbl">Compare</span><p class="empty" style="margin:0">Comparisons appear once your investment accounts and price history have synced (a few minutes after connecting).</p></section>`;
+  const P = CPERIODS.some(([k]) => k === UI.cmpP) ? UI.cmpP : 'm1';
+  const benches = Object.entries(perf.bench || {});
+  const B = (perf.bench || {})[UI.cmpB] ? UI.cmpB : (benches[0] || ['^GSPC'])[0];
+  const bm = (perf.bench || {})[B] || { name: 'S&P 500' };
+  const bret = bm[P];
+  const pl = CPERIODS.find(([k]) => k === P)[1];
+  const posBy = {}; for (const p of D.cache.positions || []) posBy[p.acct + '|' + p.ticker] = p;
+  const totalVal = (D.cache.positions || []).reduce((t, p) => t + p.value, 0);
+  // Rows: each holding's gain in the period. All time uses each holding's total return on cost.
+  const rows = Object.entries(perf.contrib).map(([k, c]) => {
+    const pos = posBy[k];
+    let r = null;
+    if (P === 'all') r = pos && pos.cost ? { abs: pos.pl, pct: pos.pl / pos.cost * 100 } : null;
+    else r = c.per[P];
+    if (!r || (!r.abs && r.pct == null)) return null;
+    const acct = accounts().find((a) => a.id === c.acct);
+    const obj = pos || { name: c.name, ticker: c.ticker, isin: c.isin, ysym: c.ysym, acct: c.acct, value: 0 };
+    return { k, c, pos: obj, r, acct, vs: r.pct != null && bret != null ? r.pct - bret : null, theme: themeOf(obj) };
+  }).filter(Boolean);
+  rows.sort((a, b) => (b.r.abs || 0) - (a.r.abs || 0));
+  const g = (perf.groups.all || {})[P];
+  const vsAll = g && g.pct != null && bret != null ? g.pct - bret : null;
+  const judged = rows.filter((x) => x.vs != null && x.c.held);
+  const beating = judged.filter((x) => x.vs > 0).length;
+  const best = rows[0], worst = rows[rows.length - 1];
+  const maxAbs = Math.max(1, ...rows.map((x) => Math.abs(x.r.abs || 0)));
+  const maxVs = Math.max(1, ...rows.map((x) => Math.abs(x.vs || 0)));
+  const bar = (v, max, cls) => `<span class="dbar"><i class="${cls}" style="${v >= 0 ? 'left:50%' : `right:50%`};width:${Math.min(50, Math.abs(v) / max * 50).toFixed(1)}%"></i></span>`;
+  const card = (l, v, sub, cls = '') => `<div class="perfcell"><span class="lbl">${l}</span><span class="mono ${cls}" style="font-size:22px">${v}</span><span class="muted" style="font-size:12px">${sub}</span></div>`;
+  const pc = (v) => v == null ? '—' : pct(v);
+  const accts = accounts().filter(isInv).map((a) => ({ a, r: (perf.groups[a.id] || {})[P] })).filter((x) => x.r);
+  // Themes: add up holdings in each theme.
+  const th = {};
+  for (const x of rows) { const t = th[x.theme] || (th[x.theme] = { abs: 0, base: 0, n: 0 }); t.abs += x.r.abs || 0; t.base += P === 'all' ? (posBy[x.k] ? posBy[x.k].cost : 0) : (x.r.start || 0) + Math.max(0, x.r.invested || 0) / 2; t.n++; }
+  const themes = Object.entries(th).map(([name, t]) => ({ name, abs: t.abs, pct: t.base > 1 ? t.abs / t.base * 100 : null, n: t.n })).sort((a, b) => b.abs - a.abs);
+  return `<div class="row between wrap g12"><div class="seg" role="group" aria-label="Period">${CPERIODS.map(([k, l]) => `<button class="${P === k ? 'on' : ''}" data-act="cmpP" data-arg="${k}">${l}</button>`).join('')}</div>
+      <div class="row g8" style="align-items:center"><span class="lbl">Benchmark</span><div class="seg" role="group" aria-label="Benchmark">${benches.map(([sym, b]) => `<button class="${B === sym ? 'on' : ''}" data-act="cmpB" data-arg="${esc(sym)}">${esc(b.name)}</button>`).join('') || '<span class="muted">Loading…</span>'}</div></div></div>
+    <div class="perf six">
+      ${card('Your portfolio', g ? sgn(g.abs) : '—', g && g.pct != null ? pct(g.pct) + ' · ' + pl : pl, g ? (g.abs >= 0 ? 'pos' : 'neg') : '')}
+      ${card(esc(bm.name), pc(bret), 'Same dates, in pounds', bret == null ? '' : bret >= 0 ? 'pos' : 'neg')}
+      ${card('Difference', vsAll == null ? '—' : (vsAll >= 0 ? '+' : '−') + Math.abs(vsAll).toFixed(1) + ' pts', vsAll == null ? 'Not enough data' : vsAll >= 0 ? 'You\'re ahead' : 'You\'re behind', vsAll == null ? '' : vsAll >= 0 ? 'pos' : 'neg')}
+      ${card('Beating the benchmark', judged.length ? `${beating} of ${judged.length}` : '—', 'Holdings you still own')}
+      ${card('Best contributor', best ? sgn(best.r.abs) : '—', best ? esc(best.pos.name) : '', best && best.r.abs >= 0 ? 'pos' : 'neg')}
+      ${card('Biggest drag', worst ? sgn(worst.r.abs) : '—', worst ? esc(worst.pos.name) : '', worst && worst.r.abs >= 0 ? 'pos' : 'neg')}
+    </div>
+    <div class="grid2">
+      <section class="card col g12"><span class="lbl">Accounts vs ${esc(bm.name)} · ${pl}</span>${accts.length ? `<table class="t"><thead><tr><th scope="col">Account</th><th scope="col" class="r">Gain</th><th scope="col" class="r">Return</th><th scope="col" class="r">vs ${esc(bm.name)}</th></tr></thead><tbody>${accts.map(({ a, r }) => { const d = r.pct != null && bret != null ? r.pct - bret : null; return `<tr class="click" data-act="openAcct" data-arg="${esc(a.id)}"><td><span class="row g8">${logo(a, 22)}<span class="t">${esc(acctShort(a))}</span></span></td><td class="mono r ${r.abs >= 0 ? 'pos' : 'neg'}">${sgn(r.abs)}</td><td class="mono r">${pc(r.pct)}</td><td class="mono r ${d == null ? '' : d >= 0 ? 'pos' : 'neg'}">${d == null ? '—' : (d >= 0 ? '+' : '−') + Math.abs(d).toFixed(1) + ' pts'}</td></tr>`; }).join('')}</tbody></table>` : '<span class="empty">No investment accounts yet.</span>'}</section>
+      <section class="card col g12"><span class="lbl">Themes vs ${esc(bm.name)} · ${pl}</span>${themes.length ? `<table class="t"><thead><tr><th scope="col">Theme</th><th scope="col" class="r">Holdings</th><th scope="col" class="r">Gain</th><th scope="col" class="r">Return</th><th scope="col" class="r">vs</th></tr></thead><tbody>${themes.map((t) => { const d = t.pct != null && bret != null ? t.pct - bret : null; return `<tr><td><span class="row g8"><i class="cdot" style="background:${themeColour(t.name)}"></i>${esc(t.name)}</span></td><td class="mono r muted">${t.n}</td><td class="mono r ${t.abs >= 0 ? 'pos' : 'neg'}">${sgn(t.abs)}</td><td class="mono r">${pc(t.pct)}</td><td class="mono r ${d == null ? '' : d >= 0 ? 'pos' : 'neg'}">${d == null ? '—' : (d >= 0 ? '+' : '−') + Math.abs(d).toFixed(1)}</td></tr>`; }).join('')}</tbody></table>` : '<span class="empty">No data for this period.</span>'}</section>
+    </div>
+    <section class="card col g12" style="overflow-x:auto"><div class="row between wrap g8"><span class="lbl">Every holding vs ${esc(bm.name)} · ${pl} · biggest contributors first</span>${PARQET}</div>
+      ${rows.length ? `<table class="t" style="min-width:980px"><thead><tr><th scope="col" style="width:26%">Holding</th><th scope="col">Account</th><th scope="col" class="r">Weight</th><th scope="col" class="r">Return</th><th scope="col" style="width:16%">vs ${esc(bm.name)}</th><th scope="col" class="r" style="width:16%">Contribution</th><th scope="col">Verdict</th></tr></thead><tbody>
+      ${rows.map((x) => `<tr><td><div class="row g12">${holdingLogo(x.pos, 28)}<div class="col" style="min-width:0"><span class="t">${esc(x.pos.name)}</span><span class="mono muted" style="font-size:11px">${esc(x.pos.ysym || x.pos.ticker)}${x.c.held ? '' : ' · sold'}</span></div></div></td>
+        <td class="muted" style="font-size:13px">${esc(x.acct ? acctShort(x.acct) : '')}</td><td class="mono r">${totalVal && x.pos.value ? (x.pos.value / totalVal * 100).toFixed(1) + '%' : '—'}</td>
+        <td class="mono r ${x.r.pct == null ? '' : x.r.pct >= 0 ? 'pos' : 'neg'}">${pc(x.r.pct)}</td>
+        <td><div class="row g8" style="align-items:center">${x.vs == null ? '<span class="muted">—</span>' : bar(x.vs, maxVs, x.vs >= 0 ? 'p' : 'n') + `<span class="mono ${x.vs >= 0 ? 'pos' : 'neg'}" style="font-size:12px;min-width:62px;text-align:right">${x.vs >= 0 ? '+' : '−'}${Math.abs(x.vs).toFixed(1)} pts</span>`}</div></td>
+        <td><div class="row g8" style="align-items:center;justify-content:flex-end">${bar(x.r.abs || 0, maxAbs, (x.r.abs || 0) >= 0 ? 'p' : 'n')}<span class="mono ${(x.r.abs || 0) >= 0 ? 'pos' : 'neg'}" style="font-size:12px;min-width:76px;text-align:right">${sgn(x.r.abs || 0)}</span></div></td>
+        <td>${x.vs == null ? '<span class="muted" style="font-size:12px">—</span>' : x.vs >= 2 ? '<span class="pill pos">Beating</span>' : x.vs <= -2 ? '<span class="pill neg">Lagging</span>' : '<span class="pill flat">In line</span>'}</td></tr>`).join('')}
+      </tbody></table>` : '<span class="empty">No holdings with data for this period.</span>'}
+      <span class="help">Return is each holding's own money-weighted return over the period, in pounds, including buys, sells and dividends. Contribution is how many pounds it added to (or took from) your portfolio. ${esc(bm.name)} is measured over the same dates and converted to pounds, so currency moves count for both sides. "Beating" means at least 2 percentage points ahead. ${P === 'all' ? 'All time uses each holding’s total return on what you paid.' : ''}</span>
+    </section>`;
+}
+
 function moneyView() {
   const t = totals();
   if (UI.acct) return `<div class="col g16 fade">${pageHead('Net Worth', '')}${accountDetail(UI.acct)}</div>`;
-  const tabs = [['overview', 'Overview'], ['accounts', 'Accounts'], ['investments', 'Investments'], ['markets', 'Markets'], ['allowances', 'Allowances']];
+  const tabs = [['overview', 'Overview'], ['accounts', 'Accounts'], ['investments', 'Investments'], ['compare', 'Compare'], ['markets', 'Markets'], ['allowances', 'Allowances']];
   let body = '';
-  if (UI.wtab === 'overview') {
+  if (UI.wtab === 'compare') body = compareHtml();
+  else if (UI.wtab === 'overview') {
     const cats = Object.entries(t.byCat).sort((a, b) => b[1] - a[1]);
     let acc = 0; const stops = [];
     cats.forEach(([k, v]) => { const p0 = acc / t.assets * 100; acc += v; const p1 = acc / t.assets * 100; stops.push(`${CAT_COLOR[k] || '#8996A8'} ${p0.toFixed(2)}% ${Math.max(p0, p1 - 0.6).toFixed(2)}%, transparent ${Math.max(p0, p1 - 0.6).toFixed(2)}% ${p1.toFixed(2)}%`); });
     body = `
     <section class="col g16"><div class="row between wrap" style="align-items:flex-end;gap:20px"><div class="col g12"><span class="lbl">Net worth · ${t.acc.length} accounts</span><div class="nw" style="font-size:84px">${gbp(t.nw)}</div></div>
       <div class="row g16 wrap"><div class="col g4"><span class="lbl">Assets</span><span class="mono" style="font-size:18px">${gbp(t.assets)}</span></div><div class="col g4"><span class="lbl">Owed</span><span class="mono neg" style="font-size:18px">${gbp(t.liab)}</span></div><div class="col g4"><span class="lbl">Dividends · 12m</span><span class="mono pos" style="font-size:18px">${gbp(D.cache.dividends12m || 0, 2)}</span></div></div></div>
-      ${D.cache.perf ? `<div class="col g8"><span class="lbl">Investment gains · Trading 212</span>${gainsStrip('all')}${gainsNote()}</div>` : `<div class="col g8"><span class="lbl">Net worth change</span>${balanceStrip(netHistory())}</div>`}</section>
+      ${D.cache.perf ? `<div class="col g8"><span class="lbl">Investment gains · ${esc(investedBrokers())}</span>${gainsStrip('all')}${gainsNote()}${workings('all')}</div>` : `<div class="col g8"><span class="lbl">Net worth change</span>${balanceStrip(netHistory())}</div>`}</section>
     <div class="grid2">
       <section class="card col g12" style="min-height:360px"><div class="row between wrap g8"><span class="lbl">Net worth history</span><div class="seg">${['1M', '3M', '6M', '1Y', 'ALL'].map((k) => `<button class="${UI.range === k ? 'on' : ''}" data-act="range" data-arg="${k}">${k}</button>`).join('')}</div></div>${heroChart('wchart')}</section>
       <section class="card col g16"><span class="lbl">Allocation</span>${t.assets > 0 ? `<div class="row g16"><div style="width:150px;height:150px;border-radius:50%;background:conic-gradient(${stops.join(',')});display:grid;place-items:center;flex:0 0 auto"><div style="width:106px;height:106px;border-radius:50%;background:#0B0E14"></div></div><div class="col g8" style="flex:1">${cats.map(([k, v]) => `<div class="row g8" style="font-size:13px"><span style="width:8px;height:8px;border-radius:2px;background:${CAT_COLOR[k] || '#8996A8'}"></span><span style="flex:1;color:var(--soft)">${esc(k)}</span><span class="mono">${gbp(v)}</span><span class="mono muted" style="width:52px;text-align:right">${(v / t.assets * 100).toFixed(1)}%</span></div>`).join('')}</div></div>` : '<div class="empty">Add balances to see your allocation.</div>'}
@@ -787,7 +888,7 @@ function accountDetail(id) {
     <button class="linkbtn" data-act="closeAcct" style="align-self:flex-start">‹ Back to Net Worth</button>
     <section class="row between wrap g16" style="align-items:flex-end"><div class="row g16">${logo(a, 56)}<div class="col g4"><span style="font:500 26px var(--head)">${esc(a.name)}</span><span class="muted">${esc(a.type || '')} · ${a.live ? (st ? 'synced ' + ago(st.at) : 'live') : 'manual balance' + (a.updated ? ', updated ' + ago(a.updated) : '')}</span></div></div>
       <div class="mono ${a.bal < 0 ? 'neg' : ''}" style="font-size:52px;letter-spacing:-.03em">${gbp(a.bal, 2)}</div></section>
-    ${isInv(a) && D.cache.perf && D.cache.perf.groups && D.cache.perf.groups[a.id] ? gainsStrip(a.id) + gainsNote() : imp ? importGains(a, imp) : balanceStrip(s)}
+    ${isInv(a) && D.cache.perf && D.cache.perf.groups && D.cache.perf.groups[a.id] ? gainsStrip(a.id) + gainsNote() + workings(a.id) : imp ? importGains(a, imp) : balanceStrip(s)}
     ${isInv(a) && D.cache.perf ? `<section class="card col g12"><span class="lbl">Performance vs S&amp;P 500</span>${perfTable(a.id, [a])}</section>` : ''}
     <div class="grid2">
       <section class="card col g12"><span class="lbl">History</span>${miniChart(s)}</section>
@@ -933,6 +1034,7 @@ const connCard = (id, title, sub, fields, buttons, help) => `<section class="car
 function connectionsHtml() {
   const S = D.secrets;
   return `<div class="help">Keys and passwords are stored only on this PC${D.encrypted ? ', encrypted with Windows' : ''}. Every connection is read-only — YASH HQ can't move money, send mail or change calendars.</div>
+  ${overviewCard()}
   <div class="grid2">
   ${t212Card()}
   ${bankCard()}
@@ -962,17 +1064,31 @@ function connectionsHtml() {
   </div>`;
 }
 
+function overviewCard() {
+  const live = (D.cache.accounts || []).filter((a) => a.live && !a.stale);
+  const rows = [
+    ...live.filter((a) => a.t212 || /^(eb|snap):/.test(String(a.id)) || a.id === 'cdc' || String(a.id).startsWith('starling')).map((a) => ({ a, r: { live: true, how: a.t212 ? 'Trading 212 API' : String(a.id).startsWith('eb:') ? 'Open banking' : String(a.id).startsWith('snap:') ? 'SnapTrade' : 'API', note: 'Synced ' + ago(D.cache.lastSync || Date.now()) } })),
+    ...(D.local.manual || []).filter((m) => (Number(m.bal) || Number(m.notional)) && !replacedByLive(m, D.cache.accounts || [])).map((m) => ({ a: m, r: connectRoute(m) }))
+  ];
+  const nLive = rows.filter((x) => x.r.live).length, nCan = rows.filter((x) => x.r.conn).length, nMan = rows.filter((x) => x.r.manual).length;
+  return `<section class="card col g12"><div class="row between wrap g8"><div class="col g4"><span style="font:500 17px var(--head)">Your accounts</span><span class="muted" style="font-size:13px"><span class="pos">${nLive} automatic</span> · ${nCan ? `<span style="color:var(--amber)">${nCan} can be connected</span> · ` : ''}${nMan} by hand (no API exists)</span></div>${nMan ? '<button class="btn primary" data-act="openUpdate">Update manual balances</button>' : ''}</div>
+    <div class="ovlist">${rows.map(({ a, r }) => `<div class="ovrow">${logo(a, 26)}<div class="col" style="min-width:0;flex:1"><span class="t">${esc(a.name)} · ${esc(a.type || '')}</span><span class="muted" style="font-size:12px">${esc(r.note)}${r.manual && a.updated ? ' · updated ' + ago(a.updated) : r.manual ? ' · never updated' : ''}</span></div>
+      <span class="pill ${r.live ? 'pos' : r.conn ? '' : 'flat'}" style="${r.conn ? 'color:var(--amber)' : ''}">${esc(r.how)}</span>${r.conn ? `<button class="btn sm primary" data-act="goConn" data-arg="${r.conn}">Connect</button>` : r.manual ? `<button class="btn sm" data-act="openUpdate">Update</button>` : '<span style="width:76px"></span>'}</div>`).join('')}</div></section>`;
+}
 function bankCard() {
   const S = D.secrets;
   const st = D.cache.status || {};
   const linked = Object.keys(st).filter((k) => k.startsWith('eb:'));
-  const ready = D.settings.ebAppId && S.ebKey;
-  return `<section class="card conn" data-conn="enablebanking" style="grid-column:1 / -1"><div class="row between wrap g8"><div class="col g4"><span style="font:500 17px var(--head)">Banks &amp; cards · open banking</span><span class="muted" style="font-size:12px">HSBC, Chase, Amex, Barclays, Monzo and most UK banks · balances update automatically · via Enable Banking (free for your own accounts)</span></div></div>
-    <div class="grid2">${set('ebAppId', 'Enable Banking application ID', 'xxxxxxxx-xxxx-…')}<div class="field"><label for="s_ebKey">Private key (.pem)${S.ebKey ? ' <span class="pos">· saved ✓</span>' : ''}</label><textarea id="s_ebKey" data-secret="ebKey" placeholder="${S.ebKey ? '•••••••• (leave blank to keep)' : '-----BEGIN PRIVATE KEY-----'}" style="min-height:44px;font:12px var(--mono)"></textarea></div></div>
-    <div class="row g8 wrap"><button class="btn primary" data-act="saveConn" data-test="enablebanking">Save &amp; test</button>${ready ? (UI.banks ? `<label class="sr" for="bankPick">Bank</label><select id="bankPick" style="width:auto;min-width:220px"><option value="">Choose your bank…</option>${UI.banks.map((b) => `<option>${esc(b.name)}</option>`).join('')}</select><button class="btn primary" data-act="connectBank">Connect</button>` : '<button class="btn primary" data-act="loadBanks">Connect a bank</button>') : ''}${S.ebKey ? '<button class="btn danger" data-act="disconnect" data-arg="enablebanking">Remove keys</button>' : ''}</div>
-    ${linked.length ? `<div class="col g4">${linked.map((k) => `<div class="row between" style="font-size:13px"><span class="${st[k].ok ? 'pos' : 'neg'}">● ${esc(k.slice(3))}</span><span class="muted">${esc(st[k].info)}</span><button class="btn danger sm" data-act="removeBank" data-arg="${esc(k.slice(3))}">Remove</button></div>`).join('')}</div>` : ''}
+  const has = { key: !!S.ebKey, id: !!D.settings.ebAppId };
+  const step = (n, done, title, body) => `<div class="wstep ${done ? 'done' : ''}"><span class="wnum">${done ? '✓' : n}</span><div class="col g8" style="flex:1;min-width:0"><b>${title}</b>${body}</div></div>`;
+  return `<section class="card conn" data-conn="enablebanking" style="grid-column:1 / -1"><div class="col g4"><span style="font:500 17px var(--head)">Banks &amp; cards · open banking</span><span class="muted" style="font-size:12px">HSBC, Chase, Amex and almost every UK bank · balances update by themselves · read-only · free for your own accounts (via Enable Banking)</span></div>
+    ${step(1, has.key, 'Create your security key', `<span class="muted" style="font-size:13px">One click. The private part stays encrypted on this PC; a certificate file is saved to your Downloads folder for step 2.</span><div class="row g8 wrap"><button class="btn ${has.key ? '' : 'primary'}" data-act="makeBankKey">${has.key ? 'Create a new key' : 'Create key'}</button>${UI.certFile ? `<span class="muted" style="font-size:12px">Saved: ${esc(UI.certFile)}</span>` : ''}</div>`)}
+    ${step(2, has.id, 'Register YASH HQ with Enable Banking (once)', `<ol class="wlist"><li><a href="https://enablebanking.com/sign-up" data-ext="1">Create a free account</a>, then open <a href="https://enablebanking.com/cp/applications" data-ext="1">Control Panel → Applications</a> → <b>Add a new application</b>.</li><li>Environment <b>Production</b>, name <b>YASH HQ</b>, redirect URL <code>${esc(D.settings.ebRedirect)}</code> <button class="linkbtn" data-act="copyText" data-arg="${esc(D.settings.ebRedirect)}">Copy</button></li><li>Upload <b>YASH-HQ-bank-certificate.crt</b> from your Downloads folder and submit.</li><li>Choose <b>Activate by linking accounts</b> and link your HSBC, Chase and Amex there — this keeps it free.</li><li>Copy the <b>application ID</b> it shows and paste it below.</li></ol>
+      <div class="row g8 wrap" style="align-items:flex-end"><div style="flex:1;min-width:260px">${set('ebAppId', 'Application ID', 'xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx')}</div><button class="btn primary" data-act="saveConn" data-test="enablebanking">Save &amp; check</button></div>`)}
+    ${step(3, linked.length > 0, 'Connect each bank', has.key && has.id ? `<div class="row g8 wrap">${UI.banks ? `<label class="sr" for="bankPick">Bank</label><select id="bankPick" style="width:auto;min-width:240px"><option value="">Choose your bank…</option>${UI.banks.map((b) => `<option>${esc(b.name)}</option>`).join('')}</select><button class="btn primary" data-act="connectBank">Connect</button>` : '<button class="btn primary" data-act="loadBanks">Choose a bank</button>'}</div><span class="muted" style="font-size:12px">A window opens with your bank's own sign-in page. Access lasts about 90 days; you'll get a reminder to renew.</span>
+      ${linked.length ? `<div class="col g4">${linked.map((k) => `<div class="row between g8" style="font-size:13px"><span class="${st[k].ok ? 'pos' : 'neg'}">● ${esc(k.slice(3))}</span><span class="muted" style="flex:1;text-align:right">${esc(st[k].info)}</span><button class="btn danger sm" data-act="removeBank" data-arg="${esc(k.slice(3))}">Remove</button></div>`).join('')}</div>` : ''}` : '<span class="muted" style="font-size:13px">Finish steps 1 and 2 first.</span>')}
     ${statusLine(['enablebanking'])}
-    <details class="help"><summary style="cursor:pointer">How to set this up (10 minutes, once)</summary><ol><li>Sign up at <b>enablebanking.com</b> → Control Panel → <b>Applications</b> → Register a new application, environment <b>Production</b>.</li><li>Redirect URL: <b>${esc(D.settings.ebRedirect)}</b> — exactly this. Tick "generate private key in browser" and save the .pem file it downloads.</li><li>Choose <b>Activate by linking accounts</b> and link your own HSBC, Chase and Amex accounts there (this keeps it free — restricted to your own accounts).</li><li>Paste the application ID and open the .pem in Notepad and paste its contents here. Save &amp; test.</li><li>Pick each bank and press <b>Connect bank</b> — sign in to your bank in the window that opens. Access lasts about 90 days; YASH HQ reminds you to renew.</li></ol>Read-only: balances only. Your bank login happens on your bank's own page.</details></section>`;
+    <details class="help"><summary style="cursor:pointer">Advanced: use a private key you made yourself</summary><div class="field" style="margin-top:8px"><label for="s_ebKey">Private key (.pem)${S.ebKey ? ' <span class="pos">· saved ✓</span>' : ''}</label><textarea id="s_ebKey" data-secret="ebKey" placeholder="${S.ebKey ? '•••••••• (leave blank to keep)' : '-----BEGIN PRIVATE KEY-----'}" style="min-height:44px;font:12px var(--mono)"></textarea></div>${S.ebKey ? '<button class="btn danger sm" data-act="disconnect" data-arg="enablebanking" style="margin-top:8px">Remove keys and bank links</button>' : ''}</details></section>`;
 }
 function brokerCard() {
   const S = D.secrets;
@@ -1000,8 +1116,8 @@ function t212Card() {
 function accountsHtml() {
   const al = D.local.allowances || {};
   return `<div class="help">Banks and cards (HSBC, Chase, Amex) connect automatically under Connections → Banks &amp; cards, and Hargreaves Lansdown and Robinhood under Connections → Brokers. Once connected, the matching row below is ignored so nothing is counted twice. Keep typing balances here only for providers with no connection — Nutmeg ISA and Lifetime ISA, your Trading 212 CFD account and the Crypto.com App. Credit cards go in as negative numbers.</div>
-  <section class="card col g12"><table class="t"><thead><tr><th scope="col"></th><th scope="col">Account</th><th scope="col">Type</th><th scope="col">Logo website</th><th scope="col" class="r">Balance (£)</th><th scope="col" class="r">CFD notional (£)</th><th scope="col"></th></tr></thead><tbody>
-    ${(D.local.manual || []).map((a) => `<tr data-man="${esc(a.id)}"${replacedByLive(a, D.cache.accounts || []) ? ' style="opacity:.45" title="Connected live — this manual balance is ignored"' : ''}><td>${logo(a, 30)}</td><td><input type="text" data-mf="name" value="${esc(a.name)}"></td><td><input type="text" data-mf="type" value="${esc(a.type)}"></td><td><input type="text" data-mf="logo" value="${esc(a.logo || '')}" placeholder="e.g. hsbc.co.uk"></td><td class="r"><input type="number" step="0.01" data-mf="bal" value="${Number(a.bal) || 0}" style="text-align:right"></td><td class="r">${a.cat === 'Leveraged' ? `<input type="number" step="1" data-mf="notional" value="${Number(a.notional) || 0}" style="text-align:right">` : '<span class="muted">—</span>'}</td><td><button class="btn danger" data-act="delManual" data-arg="${esc(a.id)}" style="min-height:32px;font-size:11px;padding:0 10px">Remove</button></td></tr>`).join('')}
+  <section class="card col g12"><table class="t"><thead><tr><th scope="col"></th><th scope="col">Account</th><th scope="col">Type</th><th scope="col">Logo website</th><th scope="col" class="r">Balance (£)</th><th scope="col" class="r">Interest % / CFD notional</th><th scope="col"></th></tr></thead><tbody>
+    ${(D.local.manual || []).map((a) => `<tr data-man="${esc(a.id)}"${replacedByLive(a, D.cache.accounts || []) ? ' style="opacity:.45" title="Connected live — this manual balance is ignored"' : ''}><td>${logo(a, 30)}</td><td><input type="text" data-mf="name" value="${esc(a.name)}"></td><td><input type="text" data-mf="type" value="${esc(a.type)}"></td><td><input type="text" data-mf="logo" value="${esc(a.logo || '')}" placeholder="e.g. hsbc.co.uk"></td><td class="r"><input type="number" step="0.01" data-mf="bal" value="${Number(a.bal) || 0}" style="text-align:right"></td><td class="r">${a.cat === 'Leveraged' ? `<input type="number" step="1" data-mf="notional" value="${Number(a.notional) || 0}" style="text-align:right" aria-label="CFD notional">` : a.cat === 'Cash' ? `<input type="number" step="0.01" data-mf="rate" value="${Number(a.rate) || ''}" placeholder="AER %" style="text-align:right" aria-label="Interest rate">` : '<span class="muted">—</span>'}</td><td><button class="btn danger" data-act="delManual" data-arg="${esc(a.id)}" style="min-height:32px;font-size:11px;padding:0 10px">Remove</button></td></tr>`).join('')}
   </tbody></table>
   <div class="row g8 wrap"><button class="btn primary" data-act="saveManual">Save balances</button><select id="newCat" style="width:auto"><option>Cash</option><option>Investments</option><option>Pension</option><option>Crypto</option><option>Liability</option><option>Leveraged</option></select><button class="btn" data-act="addManual">Add account</button></div></section>
   <section class="card col g12"><span class="lbl">Contributions this tax year</span><div class="grid3">
@@ -1071,7 +1187,7 @@ function commands() {
     ['Spotify', 'Next track', () => { closePal(); spotify('next'); }],
     ['System', 'Refresh all connected accounts', () => { closePal(); syncNow(); }],
     ['System', 'Connections and settings', go('settings', { stab: 'connections' })],
-    ['System', 'Update manual balances', go('settings', { stab: 'accounts' })],
+    ['System', 'Update manual balances', () => openUpdate()],
     ['System', 'Check for updates', () => { closePal(); ACT.checkUpdates(); }],
     ['System', 'Toggle reduced motion', () => { closePal(); toggleSetting('reducedMotion'); }],
     ...AREA_LIST.filter(([k]) => k !== 'all').map(([k, l]) => ['Tasks', l, go('work', { wtab2: 'tasks', area: k })])
@@ -1132,6 +1248,27 @@ function askAI(q) {
   setTimeout(() => { UI.msgs.push({ who: 'bot', text: answer(q) }); UI.orb = 'responding'; renderOverlay(); setTimeout(() => { UI.orb = 'idle'; renderOverlay(); }, 1200); }, 300);
 }
 
+function openUpdate() { UI.upd = true; renderOverlay(); setTimeout(() => { const i = document.querySelector('#updform input'); if (i) i.focus(); }, 0); }
+function closeUpdate() { UI.upd = false; renderOverlay(); }
+async function saveUpdate() {
+  const manual = (D.local.manual || []).map((a) => {
+    const b = $(`#upd_${a.id}`), r = $(`#updr_${a.id}`);
+    if (!b) return a;
+    const nb = Number(b.value), nr = r ? Number(r.value) || 0 : a.rate;
+    const changed = b.value !== '' && Math.abs(nb - (Number(a.bal) || 0)) > 0.004;
+    return { ...a, bal: b.value === '' ? a.bal : nb, rate: nr, updated: changed || !a.updated ? Date.now() : a.updated, confirmed: Date.now() };
+  });
+  await saveLocal({ manual });
+  UI.upd = false; renderOverlay(); toast('Balances saved'); render();
+}
+function updateHtml() {
+  const list = (D.local.manual || []).filter((m) => !replacedByLive(m, D.cache.accounts || []));
+  return `<div class="scrim" data-act="updScrim"><div class="modal fade" role="dialog" aria-label="Update manual balances"><div class="row between" style="padding:18px 20px;border-bottom:1px solid var(--line)"><div class="col g4"><span style="font:500 18px var(--head)">Update manual balances</span><span class="muted" style="font-size:12px">For accounts with no API. Copy the current value from each app — it takes about a minute.</span></div><button class="btn iconbtn" data-act="closeUpdate" aria-label="Close">✕</button></div>
+    <div id="updform" class="col" style="padding:8px 20px;max-height:60vh;overflow:auto">${list.map((a) => { const r = connectRoute(a); const cash = a.cat === 'Cash'; return `<div class="updrow">${logo(a, 30)}<div class="col" style="flex:1;min-width:0"><b class="t">${esc(a.name)} · ${esc(a.type)}</b><span class="muted" style="font-size:12px">${a.updated ? 'Last updated ' + ago(a.updated) : 'Never updated'}${r.conn ? ' · tip: this one can connect automatically' : ''}${cash && a.rate ? ` · growing at ${Number(a.rate)}% a year` : ''}</span></div>
+      ${cash ? `<label class="col g4" style="width:96px"><span class="lbl" style="font-size:10px">Interest %</span><input type="number" step="0.01" id="updr_${esc(a.id)}" value="${Number(a.rate) || ''}" placeholder="AER"></label>` : ''}
+      <label class="col g4" style="width:150px"><span class="lbl" style="font-size:10px">${a.cat === 'Liability' ? 'Owed (negative)' : 'Balance £'}</span><input type="number" step="0.01" id="upd_${esc(a.id)}" value="${Number(a.bal) || 0}" style="text-align:right"></label></div>`; }).join('') || '<div class="empty" style="padding:18px 0">Every account is connected automatically.</div>'}</div>
+    <div class="row between g8" style="padding:14px 20px;border-top:1px solid var(--line)"><span class="muted" style="font-size:12px">Cash ISAs with an interest rate grow automatically between updates.</span><div class="row g8"><button class="btn" data-act="closeUpdate">Cancel</button><button class="btn primary" data-act="saveUpdate">Save balances</button></div></div></div></div>`;
+}
 function renderOverlay() {
   const o = $('#overlay');
   let h = '';
@@ -1144,6 +1281,7 @@ function renderOverlay() {
       <div class="row g8" style="padding:12px 16px 6px;border-top:1px solid #1B222E"><input id="aiq" type="text" placeholder="Ask about your money, diary, mail…" autocomplete="off"><button class="btn primary" data-act="sendAI">Send</button></div>
       <div class="help" style="padding:0 16px 14px">Claude briefing this month: $${(u.costUSD || 0).toFixed(4)} of $${Number(D.settings.aiMonthlyCapUSD || 0).toFixed(2)} cap</div></div>`;
   }
+  if (UI.upd) h += updateHtml();
   o.innerHTML = h;
   const m = $('#msgs'); if (m) m.scrollTop = m.scrollHeight;
 }
@@ -1180,6 +1318,7 @@ const ACT = {
   openPal, openAI,
   closeAI: () => { UI.ai = false; renderOverlay(); },
   scrim: (a, el, e) => { if (e.target === el) closePal(); },
+  updScrim: (a, el, e) => { if (e.target === el) closeUpdate(); },
   runCmd: (i) => { const c = filtered()[Number(i)]; if (c) c[2](); },
   sendAI: () => { const i = $('#aiq'); askAI(i.value); i.value = ''; i.focus(); },
   chip: (c) => askAI(c),
@@ -1224,6 +1363,8 @@ const ACT = {
   toggleHabit: (h) => { const log = { ...(D.local.habitLog || {}) }; const d = { ...(log[dayKey()] || {}) }; d[h] = !d[h]; log[dayKey()] = d; saveLocal({ habitLog: log }); render(); },
   openMail: (id) => { const m = (D.cache.mail || []).find((x) => x.id === id); if (m) window.yash.openExternal(m.link); },
   sp: (a) => spotify(a),
+  cmpP: (k) => { UI.cmpP = k; render(); },
+  cmpB: (k) => { UI.cmpB = k; render(); },
   hsort: (k) => { const st = hsortState(); const hsort = st.k === k ? { k, dir: -st.dir } : { k, dir: k === 'name' ? 1 : -1 }; saveLocal({ prefs: { ...(D.local.prefs || {}), hsort } }); render(); },
   hdir: () => { const st = hsortState(); saveLocal({ prefs: { ...(D.local.prefs || {}), hsort: { ...st, dir: -st.dir } } }); render(); },
   hshow: (k) => { UI.hshow = k; render(); },
@@ -1256,13 +1397,24 @@ const ACT = {
   makeBriefing: async () => { toast('Asking Claude for today’s briefing…'); UI.orb = 'processing'; renderOverlay(); const r = await window.yash.makeBriefing(); UI.orb = 'idle'; if (r.ok) { D.cache.briefing = r.data; UI.msgs.push({ who: 'bot', text: `Today's briefing\n\n${r.data.text}` }); const s = await window.yash.getState(); if (s.ok) D = s.data; toast('Briefing ready'); } else toast(r.error); render(); renderOverlay(); },
   saveManual: async () => {
     const rows = [...document.querySelectorAll('[data-man]')];
-    const manual = (D.local.manual || []).map((a) => { const row = rows.find((r) => r.dataset.man === a.id); if (!row) return a; const g = (f) => row.querySelector(`[data-mf="${f}"]`); return { ...a, name: g('name').value, type: g('type').value, logo: g('logo').value.trim(), bal: Number(g('bal').value) || 0, notional: g('notional') ? Number(g('notional').value) || 0 : a.notional, updated: Date.now() }; });
+    const manual = (D.local.manual || []).map((a) => { const row = rows.find((r) => r.dataset.man === a.id); if (!row) return a; const g = (f) => row.querySelector(`[data-mf="${f}"]`); return { ...a, name: g('name').value, type: g('type').value, logo: g('logo').value.trim(), bal: Number(g('bal').value) || 0, notional: g('notional') ? Number(g('notional').value) || 0 : a.notional, rate: g('rate') ? Number(g('rate').value) || 0 : a.rate, updated: Math.abs((Number(g('bal').value) || 0) - (Number(a.bal) || 0)) > 0.004 || !a.updated ? Date.now() : a.updated }; });
     await saveLocal({ manual }); toast('Balances saved'); render();
   },
   addManual: async () => { const cat = $('#newCat').value; const manual = [...(D.local.manual || []), { id: uid(), name: 'New account', type: cat, cat, bal: 0, logo: '' }]; await saveLocal({ manual }); render(); },
   delManual: async (id) => { await saveLocal({ manual: (D.local.manual || []).filter((a) => a.id !== id) }); render(); },
   saveAllow: async () => { const allowances = {}; document.querySelectorAll('[data-al]').forEach((i) => { allowances[i.dataset.al] = Number(i.value) || 0; }); await saveLocal({ allowances }); toast('Contributions saved'); render(); },
   openData: () => window.yash.openDataFolder(),
+  makeBankKey: async () => {
+    if (D.secrets.ebKey && !confirm('Create a new key? Your current Enable Banking application will stop working until you upload the new certificate to it.')) return;
+    const r = await window.yash.bankMakeKey();
+    if (!r.ok) { toast(r.error); return; }
+    UI.certFile = r.data; D.secrets.ebKey = true; toast('Key created · certificate saved to Downloads'); render();
+  },
+  copyText: async (t) => { try { await navigator.clipboard.writeText(t); toast('Copied'); } catch (e) { toast('Copy failed — select it and press Ctrl+C'); } },
+  goConn: (id) => { UI.view = 'settings'; UI.stab = 'connections'; render(); setTimeout(() => { const el = document.querySelector(`[data-conn="${id}"]`); if (el) { el.scrollIntoView({ behavior: 'smooth', block: 'start' }); el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 1600); } }, 60); },
+  openUpdate: () => openUpdate(),
+  closeUpdate: () => closeUpdate(),
+  saveUpdate: () => saveUpdate(),
   loadBanks: async () => { toast('Loading UK banks…'); const r = await window.yash.bankList(); if (!r.ok) { toast(r.error); return; } UI.banks = r.data; render(); },
   connectBank: async () => {
     const pick = $('#bankPick'); const name = pick && pick.value;
@@ -1338,6 +1490,8 @@ document.addEventListener('keydown', (e) => {
   const typing = /INPUT|TEXTAREA|SELECT/.test((e.target && e.target.tagName) || '') || (e.target && e.target.isContentEditable);
   if (!typing && !e.ctrlKey && !e.metaKey && !e.altKey && /^[1-5]$/.test(e.key) && !UI.pal && !UI.ai) { ACT.go(SECTIONS[Number(e.key) - 1][0]); return; }
   if (!typing && e.key === '/' && !UI.pal) { e.preventDefault(); openPal(); return; }
+  if (e.key === 'Escape' && UI.upd) { closeUpdate(); return; }
+  if (e.key === 'Enter' && UI.upd && e.target && e.target.closest && e.target.closest('#updform')) { saveUpdate(); return; }
   if (e.key === 'Escape') { if (UI.pal) closePal(); else if (UI.acct) { UI.acct = null; render(); } else if (UI.ai) { UI.ai = false; renderOverlay(); } return; }
   if (e.target.id === 'palq') {
     const f = filtered();

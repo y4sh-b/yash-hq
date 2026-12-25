@@ -183,6 +183,17 @@ function bankWindow(url, redirect) {
 const ebCfg = () => ({ appId: store.settings().ebAppId, pem: store.secret('ebKey') });
 const ebLinks = () => { try { return JSON.parse(store.secret('ebSessions') || '[]'); } catch (e) { return []; } };
 ipcMain.handle('bank:list', ok(() => eb.banks(ebCfg())));
+// Step 1 of bank setup: make the security key here and save the public certificate for upload.
+ipcMain.handle('bank:makeKey', ok(() => {
+  const { makeBankCertificate } = require('./src/lib/bankcert');
+  const fs = require('fs');
+  const r = makeBankCertificate();
+  const file = path.join(app.getPath('downloads'), 'YASH-HQ-bank-certificate.crt');
+  fs.writeFileSync(file, r.certificate);
+  store.setSecret('ebKey', r.privateKey);
+  shell.showItemInFolder(file);
+  return file;
+}));
 ipcMain.handle('bank:connect', ok(async (bankName) => {
   const redirect = store.settings().ebRedirect;
   const a = await eb.startAuth(ebCfg(), bankName, redirect);

@@ -1,7 +1,7 @@
 {
   "name": "yash-hq",
   "productName": "YASH HQ",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "description": "Yash's Command Centre",
   "main": "main.js",
   "author": "Yash",
@@ -21,6 +21,7 @@
     "@fontsource/noto-serif-devanagari": "^5.2.0",
     "@fontsource/space-grotesk": "^5.2.0",
     "electron-updater": "^6.8.11",
+    "node-forge": "^1.4.5",
     "node-ical": "^0.27.0",
     "tsdav": "^2.5.0"
   },

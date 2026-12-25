@@ -14,6 +14,7 @@ contextBridge.exposeInMainWorld('yash', {
   disconnect: (w) => call('disconnect', w),
   test: (w) => call('test', w),
   bankList: () => call('bank:list'),
+  bankMakeKey: () => call('bank:makeKey'),
   bankConnect: (name) => call('bank:connect', name),
   bankRemove: (name) => call('bank:remove', name),
   brokerConnect: () => call('broker:connect'),

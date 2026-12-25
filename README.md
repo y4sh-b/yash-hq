@@ -29,7 +29,7 @@ Suggested order (quickest wins first):
 | Connection | What you need | Time |
 |---|---|---|
 | **Trading 212** | One API key + secret **per account** (Stocks ISA and each Invest account): in the app, switch account → Settings → API (Beta). Read permissions only. Add more accounts with "Add account" | 3 min each |
-| **Banks & cards (HSBC, Chase, Amex…)** | A free Enable Banking application (enablebanking.com, "activate by linking accounts"), its ID and private key. Then **Connect a bank** and sign in on your bank's own page. Renew every ~90 days | 10 min once |
+| **Banks & cards (HSBC, Chase, Amex…)** | Settings → Connections → Banks & cards walks you through 3 steps: **Create key** (made on your PC; a certificate is saved to Downloads), register YASH HQ on enablebanking.com and upload that certificate, paste the application ID, then **Choose a bank** and sign in on your bank's own page. Renew every ~90 days | 10 min once |
 | **Brokers & Coinbase (Hargreaves Lansdown, Robinhood, Coinbase…)** | Free SnapTrade personal keys (dashboard.snaptrade.com), then **Link a broker** once per provider. Brings in balances, holdings and full transaction history, so they get the same gains, logos and themes as Trading 212 | 5 min |
 | **Starling** | Personal access token from developer.starlingbank.com (`account:read`, `balance:read`) | 5 min |
 | **iCloud Calendar** | App-specific password from account.apple.com | 3 min |
@@ -85,6 +85,10 @@ Also in Settings → Accounts: enter your ISA, Lifetime ISA and pension contribu
 
 ---
 
+## Accounts with no API
+
+Trading 212's API covers only the Invest and Stocks ISA accounts (not the Cash ISA, SIPP or CFD account), and Nutmeg only shares data with partner apps. **Settings → Connections → Your accounts** shows every account, how it's connected, and a **Connect** button for any that can be automated. For the rest, **Update manual balances** opens one panel to update them all in a minute; a reminder appears on the Command Centre when one is over a month old. Give a Cash ISA its interest rate and its balance grows automatically between updates.
+
 ## 7. Command Centre and Net Worth
 
 **Command Centre** is laid out like a trading terminal: live session status for London (LSE), New York (NYSE), Nasdaq, Frankfurt, Tokyo and crypto, with UK time, countdowns to open/close, pre-market, after-hours, holidays and half days; a markets monitor (FTSE 100/250, S&P 500, Nasdaq, Dow, DAX, Nikkei, US 10-year, VIX, gold, Brent, GBP/USD, GBP/EUR, Bitcoin); your portfolio gains vs the S&P 500; your biggest movers today; net worth; top news; and your day, priorities, habits, focus timer, Spotify (now playing, controls and playlists) and the day's verse. Press **1–5** to jump between sections, **/** or **Ctrl K** to search.
@@ -98,6 +102,10 @@ Also in Settings → Accounts: enter your ISA, Lifetime ISA and pension contribu
 - The S&P 500 is measured over exactly the same dates; the chart uses a time-weighted index so money in and out doesn't move your line.
 
 Brokers connected through SnapTrade (HL, Robinhood, Coinbase) use the same method from their transaction history, converted to pounds at each day's exchange rate. Banks and manual accounts show **balance change**, which is labelled as such.
+
+**Compare** (Net Worth → Compare) answers "are my holdings performing?": pick a period (today to all time) and a benchmark (S&P 500, FTSE All-World, FTSE 100, Nasdaq, gold — all measured in pounds over the same dates). You see your portfolio vs the benchmark, how many holdings are beating it, each account and theme against it, and every holding's return, gap to the benchmark and £ contribution, biggest first, including holdings you sold during the period.
+
+**Show the workings** under any gains figure lists, for each period, holdings at the start, money bought minus sold, dividends and interest, holdings now and the gain, so you can check it against your broker. Stock splits, shares transferred in (e.g. an ISA transfer) and interest on cash are handled; if trades look missing for a holding, YASH HQ says so.
 
 **Holdings table:** search by name, ticker, account or theme; sort by value, name, today, 1 week, 1 month, YTD, 1 year or total return (click a column heading, or use the Sort menu, and switch High → low / Low → high); show only holdings in profit, in loss, or moving more than 1% today. Your sort choice is remembered.
 

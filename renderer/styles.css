@@ -299,3 +299,23 @@ button.arow:hover{background:rgba(255,255,255,.03)}
 .sortbtn:hover{color:var(--ice)}.sortbtn.on{color:var(--text)}
 .sortbtn:focus-visible{outline:2px solid var(--ice);outline-offset:2px;border-radius:4px}
 .t tfoot td{border-top:1px solid var(--line);padding-top:10px}
+
+/* ---------- Compare page ---------- */
+.dbar{position:relative;flex:1;height:8px;min-width:60px;background:rgba(255,255,255,.04);border-radius:4px;overflow:hidden}
+.dbar::after{content:"";position:absolute;left:50%;top:-2px;bottom:-2px;width:1px;background:rgba(255,255,255,.18)}
+.dbar i{position:absolute;top:0;bottom:0;border-radius:3px}
+.dbar i.p{background:var(--pos)}.dbar i.n{background:var(--neg)}
+
+/* ---------- Setup wizard ---------- */
+.wstep{display:flex;gap:14px;padding:14px 0;border-top:1px solid var(--line)}
+.wnum{width:28px;height:28px;border-radius:50%;flex:0 0 auto;display:grid;place-items:center;font:600 13px var(--mono);background:rgba(128,228,255,.1);color:var(--ice);border:1px solid rgba(128,228,255,.3)}
+.wstep.done .wnum{background:rgba(110,231,183,.12);color:var(--pos);border-color:rgba(110,231,183,.35)}
+.wlist{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:6px;font-size:13px;color:var(--soft)}
+.wlist code{font:12px var(--mono);background:rgba(255,255,255,.05);padding:2px 6px;border-radius:6px;color:var(--text)}
+.ovlist{display:flex;flex-direction:column}
+.ovrow{display:flex;align-items:center;gap:12px;padding:10px 0;border-top:1px solid rgba(255,255,255,.04)}
+.ovrow .t{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.conn.flash{box-shadow:0 0 0 2px var(--ice);transition:box-shadow .3s}
+.modal{width:min(720px,92vw);background:#0B0E14;border:1px solid var(--line);border-radius:16px;box-shadow:0 30px 80px rgba(0,0,0,.6);display:flex;flex-direction:column;margin:8vh auto 0}
+.updrow{display:flex;align-items:center;gap:12px;padding:12px 0;border-bottom:1px solid rgba(255,255,255,.04)}
+.updrow input{min-height:38px}
