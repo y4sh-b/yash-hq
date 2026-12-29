@@ -131,7 +131,7 @@ async function accounts(cfg) {
   const disabled = {};
   for (const a of Array.isArray(auths) ? auths : (auths.results || [])) { brokerOf[a.id] = (a.brokerage && (a.brokerage.display_name || a.brokerage.name)) || a.name || ''; disabled[a.id] = !!a.disabled; }
   return (list.results || (Array.isArray(list) ? list : [])).filter((a) => a && a.id && !a.is_paper && (!a.kind || a.kind === 'investment')).map((a) => ({
-    id: 'snap:' + a.id, snapId: a.id, broker: brokerOf[a.connection_id] || a.institution_name || a.institution || '', name: a.display_name || a.name || 'Account', disabled: !!disabled[a.connection_id], syncStatus: a.sync_status || null, crypto: CRYPTO_BROKERS.test(brokerOf[a.connection_id] || a.institution_name || ''),
+    id: 'snap:' + a.id, snapId: a.id, broker: brokerOf[a.connection_id] || a.institution_name || a.institution || '', name: a.display_name || a.name || 'Account', disabled: !!disabled[a.connection_id], syncStatus: a.sync_status || null, crypto: CRYPTO_BROKERS.test(brokerOf[a.connection_id] || a.institution_name || '') || /crypto/i.test(`${a.display_name || ''} ${a.name || ''}`),
     bal: num(a.net_value), currency: (a.net_value && a.net_value.currency) || 'GBP', kind: a.kind || 'investment', status: a.sync_status || ''
   }));
 }

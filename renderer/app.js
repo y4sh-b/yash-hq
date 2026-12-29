@@ -64,7 +64,15 @@ const acctShort = (a) => a.t212 ? a.type : `${a.name} · ${a.type}`;
 function totals() {
   const acc = accounts();
   let nw = 0, assets = 0, liab = 0; const byCat = {};
-  for (const a of acc) { const b = Number(a.bal) || 0; nw += b; if (b < 0) liab += b; else { assets += b; byCat[a.cat || 'Other'] = (byCat[a.cat || 'Other'] || 0) + b; } }
+  for (const a of acc) {
+    const b = Number(a.bal) || 0; nw += b;
+    if (b < 0) { liab += b; continue; }
+    assets += b;
+    // Crypto held inside a brokerage account (e.g. Robinhood) counts as crypto, not shares.
+    const cv = a.cat !== 'Crypto' ? Math.min(b, Number(a.cryptoValue) || 0) : 0;
+    if (cv > 0) byCat.Crypto = (byCat.Crypto || 0) + cv;
+    byCat[a.cat || 'Other'] = (byCat[a.cat || 'Other'] || 0) + b - cv;
+  }
   return { nw, assets, liab, byCat, acc };
 }
 function netHistory() {
@@ -299,7 +307,7 @@ function session(m, ts = Date.now()) {
 }
 function sessionsStrip() {
   const Q = D.cache.quotes || {};
-  return `<div class="sessions" id="sessions">${MARKETS.map((m) => { const s = session(m); const q = Q[m.idx]; return `<div class="sess ${s.state}"><div class="row between"><span class="sname">${esc(m.name)}</span><span class="mono smuted">${s.local}</span></div><div class="row between"><span class="sstate"><i></i>${s.label}</span>${q ? `<span class="mono ${q.changePct >= 0 ? 'pos' : 'neg'}" style="font-size:12px">${pct(q.changePct)}</span>` : ''}</div><span class="mono smuted">${s.sub}</span></div>`; }).join('')}</div>`;
+  return `<div class="sessions" id="sessions">${MARKETS.map((m) => { const s = session(m); const q = Q[m.idx]; return `<div class="sess ${s.state}"><div class="row between"><span class="sname">${esc(m.name)}</span><span class="mono smuted nb">${s.local}</span></div><div class="row between"><span class="sstate"><i></i>${s.label}</span>${q ? `<span class="mono ${q.changePct >= 0 ? 'pos' : 'neg'}" style="font-size:12px">${pct(q.changePct)}</span>` : ''}</div><span class="mono smuted nb">${s.sub}</span></div>`; }).join('')}</div>`;
 }
 
 // ---------------------------------------------------------------- Command Centre (terminal layout)
@@ -341,13 +349,13 @@ function newsHtml() {
   const news = D.cache.news || [];
   const names = (D.cache.positions || []).map((p) => (p.name || '').split(/\s+/)[0]).filter((w) => w && w.length > 3);
   const mine = (n) => names.some((w) => new RegExp(`\\b${w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(n.title));
-  return panel('Top news', news.slice(0, 9).map((n) => `<a class="nrow" href="${esc(n.link)}" data-ext="1"><span class="mono smuted nt">${n.at ? hm(n.at) : ''}</span><span class="nsrc">${esc(String(n.source).split(/\s+/)[0])}</span><span class="ntt">${esc(n.title)}${mine(n) ? ' <b class="mine">HOLDING</b>' : ''}</span></a>`).join('') || '<div class="empty" style="padding:14px">Headlines arrive on the next sync.</div>', `<button class="tpr linkbtn" data-act="mtab" data-arg="markets">More →</button>`);
+  return panel('Top news', news.slice(0, 9).map((n) => `<a class="nrow" href="${esc(n.link)}" data-ext="1"><span class="mono smuted nt nb">${n.at ? hm(n.at) : ''}</span><span class="nsrc">${esc(String(n.source).split(/\s+/)[0])}</span><span class="ntt">${esc(n.title)}${mine(n) ? ' <b class="mine">HOLDING</b>' : ''}</span></a>`).join('') || '<div class="empty" style="padding:14px">Headlines arrive on the next sync.</div>', `<button class="tpr linkbtn" data-act="mtab" data-arg="markets">More →</button>`);
 }
 function dayHtml() {
   const nx = upcoming();
   const today = withClashes(dayEvents(0)).filter((e) => !e.allDay);
   const list = nx.slice(0, 5);
-  return panel('Today', list.length ? `<table class="tt"><tbody>${list.map((e) => `<tr class="click" data-act="openEvent" data-arg="${esc(e.id)}"><td class="mono" style="width:110px">${e.start >= dayStart(1) ? new Date(e.start).toLocaleDateString('en-GB', { weekday: 'short' }) + ' ' : ''}${hm(e.start)}</td><td><span class="row g8"><i class="cdot" style="background:${srcOf(e.src)[1]}"></i><span class="t">${esc(e.title)}</span>${today.find((x) => x.id === e.id && x.clash) ? '<b class="mine neg">CLASH</b>' : ''}</span></td></tr>`).join('')}</tbody></table>` : `<div class="empty" style="padding:14px">Nothing coming up. ${(D.cache.events || []).length ? '' : '<button class="linkbtn" data-act="settingsTab" data-arg="connections">Connect a calendar →</button>'}</div>`, `<button class="tpr linkbtn" data-act="wtab2" data-arg="calendar">Calendar →</button>`);
+  return panel('Today', list.length ? `<table class="tt"><tbody>${list.map((e) => `<tr class="click" data-act="openEvent" data-arg="${esc(e.id)}"><td class="mono nb" style="width:110px">${e.start >= dayStart(1) ? new Date(e.start).toLocaleDateString('en-GB', { weekday: 'short' }) + ' ' : ''}${hm(e.start)}</td><td><span class="row g8"><i class="cdot" style="background:${srcOf(e.src)[1]}"></i><span class="t">${esc(e.title)}</span>${today.find((x) => x.id === e.id && x.clash) ? '<b class="mine neg">CLASH</b>' : ''}</span></td></tr>`).join('')}</tbody></table>` : `<div class="empty" style="padding:14px">Nothing coming up. ${(D.cache.events || []).length ? '' : '<button class="linkbtn" data-act="settingsTab" data-arg="connections">Connect a calendar →</button>'}</div>`, `<button class="tpr linkbtn" data-act="wtab2" data-arg="calendar">Calendar →</button>`);
 }
 function prioritiesHtml() {
   const tasks = (D.local.tasks || []).filter((x) => x.key && (!x.done || x.doneDay === dayKey())).slice(0, 6);
@@ -357,7 +365,7 @@ function habitsHtml() {
   const habits = D.local.habits || []; const log = (D.local.habitLog || {})[dayKey()] || {};
   const rem = focusRemaining();
   return panel('Habits & focus', `<div class="row wrap g8" style="padding:12px">${habits.map((h) => { const st = streak(h); return `<button class="habit ${log[h] ? 'on' : ''}" data-act="toggleHabit" data-arg="${esc(h)}">${log[h] ? '✓ ' : ''}${esc(h)}${st ? `<span class="mono streak">${st}d</span>` : ''}</button>`; }).join('') || '<span class="empty">Add habits in Dharma.</span>'}</div>
-    <div class="focusrow"><span class="mono" id="focusTime" style="font-size:22px">${mmss(rem)}</span><span class="smuted" style="flex:1">${UI.focusEnd ? 'Deep work in progress' : focusToday() + ' focus session' + (focusToday() === 1 ? '' : 's') + ' today'}</span><button class="btn sm ${UI.focusEnd ? '' : 'primary'}" data-act="focusToggle">${UI.focusEnd ? 'Pause' : rem < FOCUS_MIN * 60 ? 'Resume' : 'Start 25 min'}</button>${rem < FOCUS_MIN * 60 ? '<button class="btn sm" data-act="focusReset">Reset</button>' : ''}</div>`, `<span class="tpr">Day score ${dayScore()}</span>`);
+    <div class="focusrow"><span class="mono nb" id="focusTime" style="font-size:22px">${mmss(rem)}</span><span class="smuted" style="flex:1">${UI.focusEnd ? 'Deep work in progress' : focusToday() + ' focus session' + (focusToday() === 1 ? '' : 's') + ' today'}</span><button class="btn sm ${UI.focusEnd ? '' : 'primary'}" data-act="focusToggle">${UI.focusEnd ? 'Pause' : rem < FOCUS_MIN * 60 ? 'Resume' : 'Start 25 min'}</button>${rem < FOCUS_MIN * 60 ? '<button class="btn sm" data-act="focusReset">Reset</button>' : ''}</div>`, `<span class="tpr">Day score ${dayScore()}</span>`);
 }
 function verseHtml() {
   const v = verse();
@@ -440,23 +448,120 @@ function verseStrip() {
   const v = verse();
   return `<button class="versestrip" data-act="go" data-arg="dharma"><span class="vref">Gītā ${esc(v.ref)}</span><span class="vtext">${esc(v.en)}</span><span class="smuted">${esc(v.reflect)}</span></button>`;
 }
+// ---------- Allocation & income widgets ----------
+function allocation() {
+  const t = totals();
+  const pos = D.cache.positions || [];
+  const cls = {}, cur = {}, reg = {};
+  const add = (o, k, v) => { o[k] = (o[k] || 0) + v; };
+  for (const p of pos) {
+    const th = themeOf(p);
+    const k = p.kind === 'crypto' || th === 'Crypto' ? 'Crypto' : th === 'Commodities' ? 'Commodities' : th === 'Real estate' ? 'Property' : /ETF|fund/i.test(th) ? 'Funds & ETFs' : 'Shares';
+    add(cls, k, p.value);
+    const y = String(p.ysym || '');
+    const r = /-(USD|GBP|EUR)$/.test(y) ? 'Crypto' : /\.L$/.test(y) || /l_EQ$/.test(p.ticker || '') ? 'UK' : /\.(DE|PA|AS|MI|MC|SW|BR|ST|CO|HE|OL|LS)$/.test(y) || /[dpaemsc]_EQ$/.test(p.ticker || '') ? 'Europe' : /\.(TO|V)$/.test(y) ? 'Canada' : /\.(T|HK|SS|SZ|AX|NS|KS)$/.test(y) ? 'Asia-Pacific' : 'US';
+    add(reg, r, p.value);
+    add(cur, String(p.ccy || 'GBP').toUpperCase().replace('GBX', 'GBP'), p.value);
+  }
+  for (const a of t.acc) if (!a.t212 && !a.snap && a.bal > 0) { if (a.cat === 'Cash') add(cls, 'Cash', a.bal); else if (a.cat === 'Crypto') add(cls, 'Crypto', a.bal); else if (a.cat === 'Investments') add(cls, 'Funds & ETFs', a.bal); }
+  for (const a of t.acc) if ((a.t212 || a.snap) && a.cash > 0) add(cls, 'Cash', a.cash);
+  const sorted = (o) => { const tot = Object.values(o).reduce((s2, v) => s2 + v, 0); return Object.entries(o).map(([k, v]) => ({ k, v, w: tot ? v / tot * 100 : 0 })).sort((a, b) => b.v - a.v); };
+  const hold = pos.slice().sort((a, b) => b.value - a.value);
+  const invTot = pos.reduce((s2, p) => s2 + p.value, 0);
+  return { cls: sorted(cls), reg: sorted(reg), cur: sorted(cur), top1: hold[0] && invTot ? { name: hold[0].name, w: hold[0].value / invTot * 100 } : null, top5: invTot ? hold.slice(0, 5).reduce((s2, p) => s2 + p.value, 0) / invTot * 100 : 0, n: pos.length };
+}
+const ALLOC_COL = { Shares: '#7DD3FC', 'Funds & ETFs': '#A78BFA', Crypto: '#F59E0B', Cash: '#4ADE80', Commodities: '#FACC15', Property: '#F472B6', UK: '#7DD3FC', US: '#A78BFA', Europe: '#4ADE80', 'Asia-Pacific': '#F472B6', Canada: '#FB923C', GBP: '#7DD3FC', USD: '#A78BFA', EUR: '#4ADE80' };
+function stackBar(list) { return `<div class="stack">${list.map((x) => `<i style="width:${x.w.toFixed(2)}%;background:${ALLOC_COL[x.k] || '#6B7280'}" title="${esc(x.k)} ${x.w.toFixed(1)}%"></i>`).join('')}</div><div class="stacklg">${list.slice(0, 6).map((x) => `<span><i style="background:${ALLOC_COL[x.k] || '#6B7280'}"></i>${esc(x.k)} <b class="mono">${x.w.toFixed(0)}%</b></span>`).join('')}</div>`; }
+function allocationHtml() {
+  const a = allocation();
+  if (!a.cls.length) return panel('Allocation', '<div class="empty" style="padding:14px">Appears once your accounts have synced.</div>');
+  const warn = a.top1 && a.top1.w > 20 ? `<div class="awarn">${esc(a.top1.name)} is ${a.top1.w.toFixed(0)}% of your investments — a big single bet.</div>` : '';
+  return panel('Allocation', `<div class="col g12" style="padding:12px 14px"><div class="col g6"><span class="smuted">Asset class</span>${stackBar(a.cls)}</div><div class="col g6"><span class="smuted">Region</span>${stackBar(a.reg)}</div><div class="col g6"><span class="smuted">Currency exposure</span>${stackBar(a.cur)}</div><div class="row between smuted"><span>Largest holding ${a.top1 ? a.top1.w.toFixed(1) + '%' : '—'}</span><span>Top 5 holdings ${a.top5.toFixed(0)}%</span></div>${warn}</div>`, `<button class="tpr linkbtn" data-act="mtab" data-arg="investments">Holdings →</button>`);
+}
+function incomeHtml() {
+  const it = D.cache.incomeTax;
+  if (!it) return panel('Income', '<div class="empty" style="padding:14px">Dividends appear once your trade history has synced.</div>');
+  const months = []; const d = new Date();
+  for (let k = 11; k >= 0; k--) { const a = new Date(d.getFullYear(), d.getMonth() - k, 1).getTime(), b = new Date(d.getFullYear(), d.getMonth() - k + 1, 1).getTime(); months.push({ a, v: it.dividends.filter((x) => x.at >= a && x.at < b).reduce((s2, x) => s2 + x.gbp, 0) }); }
+  const mx = Math.max(1, ...months.map((m) => m.v));
+  const recent = it.dividends.slice(0, 3);
+  return panel('Dividend income', `<div class="col g10" style="padding:12px 14px"><div class="row between"><div class="col"><span class="mono" style="font-size:26px">${gbp(it.totals.dividends12m, 2)}</span><span class="smuted">last 12 months · about ${gbp(it.totals.dividends12m / 12, 2)} a month</span></div></div>
+    <div class="bars">${months.map((m) => `<i style="height:${Math.max(3, m.v / mx * 100).toFixed(0)}%" title="${new Date(m.a).toLocaleDateString('en-GB', { month: 'short' })}: ${gbp(m.v, 2)}"></i>`).join('')}</div>
+    ${recent.map((x) => `<div class="row between" style="font-size:12.5px"><span class="t" style="color:var(--soft)">${esc(x.name)}</span><span class="mono pos">+${gbp(x.gbp, 2).replace('£', '£')}</span></div>`).join('')}</div>`, `<button class="tpr linkbtn" data-act="mtab" data-arg="allowances">Income &amp; tax →</button>`);
+}
+
+// ---------- Customisable Command Centre ----------
+const WIDGETS = {
+  sessions: { name: 'Market sessions', html: () => sessionsStrip(), span: 12, bare: true },
+  insight: { name: 'Insight', html: () => { const ins = insight(); return ins ? `<div class="insight"><span class="lbl" style="color:var(--amber)">Insight</span><span>${ins}</span></div>` : ''; }, span: 12, bare: true },
+  markets: { name: 'Markets', html: () => monitorHtml(), span: 4 },
+  portfolio: { name: 'Portfolio vs S&P 500', html: () => portfolioHtml(), span: 4 },
+  networth: { name: 'Net worth', html: () => wealthHtml(), span: 4 },
+  yourMovers: { name: 'Your movers today', html: () => moversHtml(), span: 4 },
+  goals: { name: 'Goals', html: () => goalsHtml(true), span: 4 },
+  recent: { name: 'Recent trades', html: () => recentHtml(), span: 4 },
+  marketMovers: { name: 'Market movers', html: () => marketMoversHtml(), span: 4 },
+  news: { name: 'Top news', html: () => newsHtml(), span: 4 },
+  allocation: { name: 'Allocation', html: () => allocationHtml(), span: 4 },
+  income: { name: 'Dividend income', html: () => incomeHtml(), span: 4 },
+  today: { name: 'Today', html: () => dayHtml(), span: 3 },
+  priorities: { name: 'Priorities', html: () => prioritiesHtml(), span: 3 },
+  habits: { name: 'Habits & focus', html: () => habitsHtml(), span: 3 },
+  spotify: { name: 'Now playing', html: () => spotifyHtml(), span: 3 },
+  verse: { name: 'Daily verse', html: () => verseStrip(), span: 12, bare: true }
+};
+const DEFAULT_LAYOUT = ['sessions', 'insight', 'markets', 'portfolio', 'networth', 'yourMovers', 'goals', 'recent', 'marketMovers', 'news', 'allocation', 'income', 'today', 'priorities', 'habits', 'spotify', 'verse'].map((id) => ({ id, span: WIDGETS[id].span, hidden: false }));
+function homeLayout() {
+  const saved = ((D.local.prefs || {}).home || []).filter((w) => WIDGETS[w.id]);
+  const known = new Set(saved.map((w) => w.id));
+  return [...saved, ...DEFAULT_LAYOUT.filter((w) => !known.has(w.id))]; // new widgets appear for existing users
+}
+function saveLayout(l) { saveLocal({ prefs: { ...(D.local.prefs || {}), home: l.map(({ id, span, hidden }) => ({ id, span, hidden: !!hidden })) } }); }
+const SIZES = [[3, 'S'], [4, 'M'], [6, 'L'], [8, 'XL'], [12, 'Full']];
 function homeView() {
   const d = new Date();
-  const ins = insight();
+  const L = homeLayout();
+  const edit = !!UI.editHome;
+  const hidden = L.filter((w) => w.hidden);
+  const cells = L.filter((w) => !w.hidden || edit).map((w) => {
+    let inner = '';
+    try { inner = WIDGETS[w.id].html(); } catch (e) { inner = panel(WIDGETS[w.id].name, `<div class="empty" style="padding:14px">Couldn't show this: ${esc(e.message)}</div>`); }
+    if (!inner && !edit) return '';
+    if (!inner) inner = `<div class="wempty">${esc(WIDGETS[w.id].name)} · nothing to show right now</div>`;
+    return `<div class="w ${edit ? 'editing' : ''} ${w.hidden ? 'whidden' : ''}" style="grid-column:span ${w.span}" data-w="${w.id}" ${edit ? 'draggable="true"' : ''}>${edit ? `<div class="wbar"><span class="wgrip" title="Drag to move">⠿</span><b>${esc(WIDGETS[w.id].name)}</b><span class="wsizes">${SIZES.map(([n, l]) => `<button class="${w.span === n ? 'on' : ''}" data-act="wSize" data-arg="${w.id}:${n}" title="Width ${l}">${l}</button>`).join('')}</span><button class="wbtn" data-act="wMove" data-arg="${w.id}:-1" title="Move earlier" aria-label="Move ${esc(WIDGETS[w.id].name)} earlier">↑</button><button class="wbtn" data-act="wMove" data-arg="${w.id}:1" title="Move later" aria-label="Move ${esc(WIDGETS[w.id].name)} later">↓</button><button class="wbtn" data-act="wHide" data-arg="${w.id}" title="${w.hidden ? 'Show' : 'Hide'}">${w.hidden ? 'Show' : 'Hide'}</button></div>` : ''}${inner}</div>`;
+  }).join('');
   return `<div class="term fade">
     <div class="termhead"><div class="col g4"><span class="lbl">${d.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</span><h1>${greeting()}, ${esc(D.settings.name || 'Yash')}.</h1><p>${headline()} <button class="linkbtn" data-act="openAI">Briefing →</button></p></div>
-      <div class="row g16" style="align-items:center"><div class="col" style="align-items:flex-end"><span class="mono clockbig" id="bigclock">${hm(Date.now())}</span><span class="smuted">London</span></div></div></div>
-    ${sessionsStrip()}
-    ${ins ? `<div class="insight"><span class="lbl" style="color:var(--amber)">Insight</span><span>${ins}</span></div>` : ''}
-    <div class="tgrid">
-      <div class="tcol">${monitorHtml()}</div>
-      <div class="tcol">${portfolioHtml()}${moversHtml()}</div>
-      <div class="tcol">${wealthHtml()}${goalsHtml(true)}</div>
-    </div>
-    <div class="tgrid">${recentHtml()}${marketMoversHtml()}${newsHtml()}</div>
-    <div class="tgrid four">${dayHtml()}${prioritiesHtml()}${habitsHtml()}${spotifyHtml()}</div>
-    ${verseStrip()}
+      <div class="row g16" style="align-items:center"><button class="btn sm ${edit ? 'primary' : ''}" data-act="editHome">${edit ? 'Done' : 'Customise'}</button><div class="col" style="align-items:flex-end"><span class="mono clockbig nb" id="bigclock">${hm(Date.now())}</span><span class="smuted">London</span></div></div></div>
+    ${edit ? `<div class="editbar"><span>Drag widgets to reorder, pick a width, hide what you don't need.${hidden.length ? ` Hidden: ${hidden.map((w) => esc(WIDGETS[w.id].name)).join(', ')}.` : ''}</span><button class="btn sm" data-act="resetLayout">Reset layout</button></div>` : ''}
+    <div class="wgrid ${edit ? 'editing' : ''}" id="wgrid">${cells}</div>
   </div>`;
+}
+// Pack widgets tightly (masonry): each widget spans as many 8px rows as its height needs.
+function packGrid() {
+  const g = $('#wgrid'); if (!g) return;
+  const rowH = 8, gap = 12;
+  g.querySelectorAll('.w').forEach((el) => { const h = el.firstElementChild ? el.scrollHeight : 0; el.style.gridRowEnd = `span ${Math.max(1, Math.ceil((h + gap) / (rowH + gap)))}`; });
+}
+let packObs = null;
+function wireGrid() {
+  const g = $('#wgrid'); if (!g) return;
+  packGrid();
+  if (packObs) packObs.disconnect();
+  packObs = new ResizeObserver(() => packGrid());
+  g.querySelectorAll('.w').forEach((el) => packObs.observe(el));
+  if (!UI.editHome) return;
+  let drag = null;
+  g.addEventListener('dragstart', (e) => { const w = e.target.closest('.w'); if (!w) return; drag = w.dataset.w; w.classList.add('dragging'); e.dataTransfer.effectAllowed = 'move'; });
+  g.addEventListener('dragend', (e) => { const w = e.target.closest('.w'); if (w) w.classList.remove('dragging'); g.querySelectorAll('.dropbefore,.dropafter').forEach((x) => x.classList.remove('dropbefore', 'dropafter')); });
+  g.addEventListener('dragover', (e) => { const w = e.target.closest('.w'); if (!w || !drag || w.dataset.w === drag) return; e.preventDefault(); const r = w.getBoundingClientRect(); const after = e.clientX > r.left + r.width / 2 || e.clientY > r.top + r.height * 0.75; g.querySelectorAll('.dropbefore,.dropafter').forEach((x) => x.classList.remove('dropbefore', 'dropafter')); w.classList.add(after ? 'dropafter' : 'dropbefore'); });
+  g.addEventListener('drop', (e) => {
+    const w = e.target.closest('.w'); if (!w || !drag) return; e.preventDefault();
+    const after = w.classList.contains('dropafter');
+    const L = homeLayout(); const from = L.findIndex((x) => x.id === drag); const item = L.splice(from, 1)[0];
+    let to = L.findIndex((x) => x.id === w.dataset.w); if (after) to++;
+    L.splice(to, 0, item); drag = null; saveLayout(L); render();
+  });
 }
 
 // ---------------------------------------------------------------- Work
@@ -555,7 +660,7 @@ function autoTheme(p) {
   const name = `${p.name || ''} ${prof.name || ''}`;
   const ind = `${prof.industry || ''}`, sec = `${prof.sector || ''}`, type = String(prof.quoteType || '').toUpperCase();
   const fund = type === 'ETF' || type === 'MUTUALFUND' || /\b(ETF|UCITS|ETC|ETP|Fund|Trust|OEIC|iShares|Vanguard|SPDR|Invesco|Xtrackers|Amundi|WisdomTree|Global X|L&G|Legal & General|HANetf|VanEck|Fundsmith|Fidelity|BlackRock|Baillie Gifford|Jupiter|Liontrust|Royal London|HSBC FTSE|Artemis|Ninety One|Rathbone)\b|\b(Acc|Inc)\b\s*$/i.test(name);
-  if (/bitcoin|ethereum|crypto|blockchain|solana/i.test(name) || type === 'CRYPTOCURRENCY') return 'Crypto';
+  if (p.kind === 'crypto' || /-(USD|GBP|EUR|USDT)$/.test(String(p.ysym || '')) || /bitcoin|ethereum|crypto|blockchain|solana|dogecoin|ripple|cardano|litecoin|hyperliquid/i.test(name) || type === 'CRYPTOCURRENCY') return 'Crypto';
   if (knownTheme) return knownTheme;
   if (/defen[cs]e|aerospace|military|armament/i.test(name + ' ' + ind)) return 'Defence';
   if (/robot|automation/i.test(name)) return 'Robotics & automation';
@@ -1017,7 +1122,7 @@ function compareHtml() {
 function moneyView() {
   const t = totals();
   if (UI.acct) return `<div class="col g16 fade">${pageHead('Net Worth', '')}${accountDetail(UI.acct)}</div>`;
-  const tabs = [['overview', 'Overview'], ['accounts', 'Accounts'], ['investments', 'Investments'], ['compare', 'Compare'], ['progress', 'Progress'], ['markets', 'Markets'], ['allowances', 'Allowances']];
+  const tabs = [['overview', 'Overview'], ['accounts', 'Accounts'], ['investments', 'Investments'], ['compare', 'Compare'], ['progress', 'Progress'], ['markets', 'Markets'], ['allowances', 'Income & tax']];
   let body = '';
   if (UI.wtab === 'compare') body = compareHtml();
   else if (UI.wtab === 'progress') body = progressHtml();
@@ -1047,7 +1152,7 @@ function moneyView() {
     const al = D.local.allowances || {};
     const w = [['ISA allowance', al.isaUsed || 0, 20000, 'Across all your ISAs this tax year (Trading 212 ISA, HL ISA, Nutmeg ISA and Lifetime ISA).', 'linear-gradient(90deg,#80E4FF,#A78BFA)'], ['Lifetime ISA', al.lisaUsed || 0, 4000, `Counts toward the £20,000. 25% government bonus on this so far: ${gbp((al.lisaUsed || 0) * 0.25)}.`, 'linear-gradient(90deg,#F07BAA,#A78BFA)'], ['Pension contributions', al.sippUsed || 0, 3600, 'Gross. £3,600 is the limit with no earnings; higher with earnings — check your own position.', 'linear-gradient(90deg,#6EE7B7,#80E4FF)']];
     const isas = t.acc.filter((a) => /isa/i.test(a.type || ''));
-    body = `<div class="grid3">${w.map(([k, used, lim, note, g]) => `<section class="card col g12"><span class="lbl">${k}</span><span class="mono" style="font-size:28px">${gbp(used)} <span class="muted" style="font-size:14px">of ${gbp(lim)}</span></span><div style="height:8px;border-radius:8px;background:#161C26"><div style="height:8px;border-radius:8px;width:${Math.min(100, used / lim * 100)}%;background:${g}"></div></div><span class="help">${note}</span></section>`).join('')}</div>
+    body = `${incomeTaxHtml()}<div class="grid3">${w.map(([k, used, lim, note, g]) => `<section class="card col g12"><span class="lbl">${k}</span><span class="mono" style="font-size:28px">${gbp(used)} <span class="muted" style="font-size:14px">of ${gbp(lim)}</span></span><div style="height:8px;border-radius:8px;background:#161C26"><div style="height:8px;border-radius:8px;width:${Math.min(100, used / lim * 100)}%;background:${g}"></div></div><span class="help">${note}</span></section>`).join('')}</div>
       ${isas.length ? `<section class="card col"><span class="lbl" style="padding-bottom:8px">Your ISAs · ${gbp(isas.reduce((s, a) => s + Number(a.bal || 0), 0))} total</span>${isas.map((a) => `<button class="item" data-act="openAcct" data-arg="${esc(a.id)}"><span class="row g12">${logo(a, 28)}<span class="t" style="font-size:13px">${esc(a.name)} <span class="muted">· ${esc(a.type)}</span></span></span><span class="mono">${gbp(a.bal)}</span></button>`).join('')}</section>` : ''}
       <div class="help">Update contributions in <button class="linkbtn" data-act="settingsTab" data-arg="accounts" style="font-size:12px">Settings → Accounts</button>. Limits are the published HMRC figures when YASH HQ was built — check gov.uk if rules change. Not financial advice.</div>`;
   }
@@ -1192,9 +1297,63 @@ function mailView() {
 }
 
 // ---------------------------------------------------------------- settings
+// ---------- Appearance ----------
+const ACCENTS = { Ice: '#7DD3FC', Violet: '#A78BFA', Emerald: '#34D399', Amber: '#FBBF24', Rose: '#FB7185', Silver: '#E5E7EB' };
+const BACKS = { Black: ['#000000', '#0A0A0C'], Graphite: ['#0C0D10', '#141519'], Midnight: ['#050814', '#0B1020'] };
+function look() { return { accent: 'Ice', back: 'Black', density: 'comfortable', scale: 100, corners: 'rounded', privacy: false, ...((D.local.prefs || {}).look || {}) }; }
+function applyLook() {
+  const L = look(); const r = document.documentElement.style;
+  r.setProperty('--ice', ACCENTS[L.accent] || ACCENTS.Ice);
+  const b = BACKS[L.back] || BACKS.Black;
+  r.setProperty('--bgc', b[0]); r.setProperty('--card', b[1]);
+  r.setProperty('--radius', L.corners === 'square' ? '8px' : '16px');
+  document.body.classList.toggle('compact', L.density === 'compact');
+  document.body.classList.toggle('privacy', !!L.privacy);
+  document.body.classList.toggle('square', L.corners === 'square');
+  document.body.style.zoom = String((Number(L.scale) || 100) / 100);
+}
+function setLook(patch) { saveLocal({ prefs: { ...(D.local.prefs || {}), look: { ...look(), ...patch } } }); applyLook(); render(); }
+// ---------- Income & tax ----------
+const CGT_AEA = 3000, DIV_ALLOW = 500; // 2026/27 allowances (gov.uk)
+function incomeTaxHtml() {
+  const it = D.cache.incomeTax;
+  if (!it) return `<section class="card col g8"><span class="lbl">Income &amp; tax</span><span class="empty">Appears once your trade history has synced from Trading 212 and your SnapTrade brokers.</span></section>`;
+  const T = it.totals; const ty = new Date(it.taxYearStart);
+  const tyl = `${ty.getFullYear()}/${String(ty.getFullYear() + 1).slice(2)}`;
+  const bar = (used, lim, colour) => `<div class="gbar"><i style="width:${Math.min(100, Math.max(0, used / lim * 100)).toFixed(1)}%;background:${used > lim ? 'var(--neg)' : colour}"></i></div>`;
+  const taxable = it.accounts.filter((a) => a.taxable);
+  const byHolding = {}; for (const d of it.dividends) if (d.at >= Date.now() - 365 * 864e5) byHolding[d.name] = (byHolding[d.name] || 0) + d.gbp;
+  const top = Object.entries(byHolding).sort((a, b) => b[1] - a[1]).slice(0, 8);
+  return `<div class="grid3">
+      <section class="card col g12"><span class="lbl">Capital gains · ${tyl} tax year</span><span class="mono" style="font-size:28px">${sgn(T.realisedTY)} <span class="muted" style="font-size:14px">of ${gbp(CGT_AEA)} tax-free</span></span>${bar(T.realisedTY, CGT_AEA, 'var(--ice)')}
+        <span class="help">Realised gains from selling in accounts outside ISAs and pensions (${taxable.map((a) => esc(a.label)).join(', ') || 'none connected'}).${T.realisedKnown ? '' : ' <b>Some sales have no cost on record</b> (bought before the history we can see), so this is incomplete — check with your broker\'s tax report.'} ${T.realisedTY > CGT_AEA ? '<b class="neg">Above the allowance — you may need to report it to HMRC.</b>' : `${gbp(Math.max(0, CGT_AEA - T.realisedTY))} of the allowance left.`}</span></section>
+      <section class="card col g12"><span class="lbl">Dividends outside ISAs · ${tyl}</span><span class="mono" style="font-size:28px">${gbp(T.taxableDividendsTY, 2)} <span class="muted" style="font-size:14px">of ${gbp(DIV_ALLOW)} tax-free</span></span>${bar(T.taxableDividendsTY, DIV_ALLOW, 'var(--pos)')}
+        <span class="help">Dividends in ISAs and pensions are tax-free and don't count. ${T.taxableDividendsTY > DIV_ALLOW ? '<b class="neg">Above the dividend allowance.</b>' : gbp(Math.max(0, DIV_ALLOW - T.taxableDividendsTY), 2) + ' left.'}</span></section>
+      <section class="card col g12"><span class="lbl">Dividend income</span><span class="mono" style="font-size:28px">${gbp(T.dividends12m, 2)}</span><span class="muted" style="font-size:13px">last 12 months · ${gbp(T.dividendsTY, 2)} this tax year · about ${gbp(T.dividends12m / 12, 2)}/month</span>
+        ${top.length ? `<div class="col g4" style="margin-top:4px">${top.map(([n, v]) => `<div class="row between" style="font-size:12.5px"><span class="t" style="color:var(--soft)">${esc(n)}</span><span class="mono">${gbp(v, 2)}</span></div>`).join('')}</div>` : '<span class="empty">No dividends yet.</span>'}</section>
+    </div>
+    <section class="card col g12" style="overflow-x:auto"><span class="lbl">By account · ${tyl}</span><table class="t" style="min-width:720px"><thead><tr><th scope="col">Account</th><th scope="col">Tax</th><th scope="col" class="r">Sold this tax year</th><th scope="col" class="r">Realised gain</th><th scope="col" class="r">Dividends (tax year)</th><th scope="col" class="r">Dividends (12 months)</th></tr></thead><tbody>
+      ${it.accounts.map((a) => `<tr><td><span class="row g8">${logo(a, 22)}<span class="t">${esc(a.label)}</span></span></td><td>${a.taxable ? '<span class="pill">Taxable</span>' : '<span class="pill pos">Sheltered</span>'}</td><td class="mono r">${gbp(a.sales)}</td><td class="mono r ${a.realised >= 0 ? 'pos' : 'neg'}">${a.taxable ? sgn(a.realised) + (a.realisedKnown ? '' : ' *') : '<span class="smuted">n/a</span>'}</td><td class="mono r">${gbp(a.dividendsTY, 2)}</td><td class="mono r">${gbp(a.dividends, 2)}</td></tr>`).join('')}
+    </tbody></table><span class="help">Trading 212 gives the realised profit on each sale; for HL, Robinhood and Coinbase it's worked out from your purchase history using average cost (* = incomplete history). UK allowances for 2026/27: £3,000 capital gains, £500 dividends. This is a guide, not tax advice — use your broker's tax statements when you file.</span></section>`;
+}
+
+function appearanceHtml() {
+  const L = look();
+  const seg = (key, opts) => `<div class="seg">${opts.map(([v, l]) => `<button class="${String(L[key]) === String(v) ? 'on' : ''}" data-act="look" data-arg="${key}:${v}">${l}</button>`).join('')}</div>`;
+  return `<div class="grid2">
+    <section class="card col g16"><span class="lbl">Accent colour</span><div class="row g10 wrap">${Object.entries(ACCENTS).map(([k, c]) => `<button class="swatch ${L.accent === k ? 'on' : ''}" data-act="look" data-arg="accent:${k}" title="${k}" aria-label="${k} accent" style="--c:${c}"><i></i>${k}</button>`).join('')}</div>
+      <span class="lbl">Background</span>${seg('back', Object.keys(BACKS).map((k) => [k, k]))}
+      <span class="lbl">Corners</span>${seg('corners', [['rounded', 'Rounded'], ['square', 'Square']])}</section>
+    <section class="card col g16"><span class="lbl">Density</span>${seg('density', [['comfortable', 'Comfortable'], ['compact', 'Compact']])}
+      <span class="lbl">Text size</span>${seg('scale', [[90, '90%'], [100, '100%'], [110, '110%'], [120, '120%']])}
+      <span class="lbl">Privacy</span><label class="row g10" style="font-size:14px"><input type="checkbox" ${L.privacy ? 'checked' : ''} data-act="look" data-arg="privacy:${L.privacy ? '' : '1'}"> Blur amounts (press <b>H</b> anywhere to toggle) — handy when sharing your screen</label></section>
+    <section class="card col g12"><span class="lbl">Command Centre layout</span><p class="help" style="margin:0">On the Command Centre press <b>Customise</b> to drag widgets around, change their width (S to Full), hide ones you don't use, and bring back allocation or dividend income panels.</p><div class="row g8"><button class="btn primary" data-act="customiseNow">Customise the Command Centre</button><button class="btn" data-act="resetLayout">Reset layout</button></div></section>
+  </div>`;
+}
+
 function settingsView() {
-  const tabs = [['connections', 'Connections'], ['accounts', 'Accounts'], ['ai', 'Daily briefing'], ['general', 'General']];
-  const body = { connections: connectionsHtml, accounts: accountsHtml, ai: aiHtml, general: generalHtml }[UI.stab]();
+  const tabs = [['connections', 'Connections'], ['accounts', 'Accounts'], ['appearance', 'Appearance'], ['ai', 'Daily briefing'], ['general', 'General']];
+  const body = { connections: connectionsHtml, accounts: accountsHtml, appearance: appearanceHtml, ai: aiHtml, general: generalHtml }[UI.stab]();
   return `<div class="col g16 fade">${pageHead('Settings', 'Connections, accounts, the daily briefing and how the app behaves.')}${subTabs(UI.stab, 'settingsTab', tabs)}${body}</div>`;
 }
 function statusLine(keys) {
@@ -1367,6 +1526,10 @@ function commands() {
     ['System', 'Connections and settings', go('settings', { stab: 'connections' })],
     ['System', 'Update manual balances', () => openUpdate()],
     ['Money', 'Compare with benchmarks', go('money', { wtab: 'compare' })],
+    ['System', 'Customise the Command Centre', () => { closePal(); ACT.customiseNow(); }],
+    ['System', 'Appearance: colours, density, text size', go('settings', { stab: 'appearance' })],
+    ['System', 'Hide or show amounts (privacy)', () => { closePal(); setLook({ privacy: !look().privacy }); }],
+    ['Money', 'Income & tax (dividends, capital gains)', go('money', { wtab: 'allowances' })],
     ['Money', 'Progress & goals', go('money', { wtab: 'progress' })],
     ['Money', 'Refresh broker data (HL, Robinhood)', () => { closePal(); ACT.refreshBrokers(); }],
     ['System', 'Check for updates', () => { closePal(); ACT.checkUpdates(); }],
@@ -1545,6 +1708,13 @@ const ACT = {
   openMail: (id) => { const m = (D.cache.mail || []).find((x) => x.id === id); if (m) window.yash.openExternal(m.link); },
   sp: (a) => spotify(a),
   cmpP: (k) => { UI.cmpP = k; render(); },
+  look: (a) => { const i = a.indexOf(':'); const k = a.slice(0, i), v = a.slice(i + 1); setLook({ [k]: k === 'scale' ? Number(v) : k === 'privacy' ? !!v : v }); },
+  customiseNow: () => { UI.view = 'home'; UI.editHome = true; render(); },
+  editHome: () => { UI.editHome = !UI.editHome; render(); },
+  resetLayout: () => { if (!confirm('Put every widget back where it started?')) return; saveLocal({ prefs: { ...(D.local.prefs || {}), home: [] } }); render(); },
+  wSize: (a) => { const [id, n] = a.split(':'); const L = homeLayout(); const w = L.find((x) => x.id === id); if (w) { w.span = Number(n); saveLayout(L); render(); } },
+  wHide: (id) => { const L = homeLayout(); const w = L.find((x) => x.id === id); if (w) { w.hidden = !w.hidden; saveLayout(L); render(); } },
+  wMove: (a) => { const [id, d] = a.split(':'); const L = homeLayout(); const i = L.findIndex((x) => x.id === id); const j = Math.max(0, Math.min(L.length - 1, i + Number(d))); if (i >= 0 && i !== j) { const [it] = L.splice(i, 1); L.splice(j, 0, it); saveLayout(L); render(); } },
   mvR: (k) => { UI.mvR = k; render(); },
   cmpLine: (k) => { UI.cmpHide = UI.cmpHide || {}; UI.cmpHide[k] = !UI.cmpHide[k]; render(); },
   refreshBrokers: async () => { toast('Asking your brokers for fresh data…'); const r = await window.yash.brokerRefresh(); toast(r.ok ? r.data : r.error); },
@@ -1682,6 +1852,7 @@ document.addEventListener('keydown', (e) => {
   const typing = /INPUT|TEXTAREA|SELECT/.test((e.target && e.target.tagName) || '') || (e.target && e.target.isContentEditable);
   if (!typing && !e.ctrlKey && !e.metaKey && !e.altKey && /^[1-5]$/.test(e.key) && !UI.pal && !UI.ai) { ACT.go(SECTIONS[Number(e.key) - 1][0]); return; }
   if (!typing && e.key === '/' && !UI.pal) { e.preventDefault(); openPal(); return; }
+  if (!typing && (e.key === 'h' || e.key === 'H') && !e.ctrlKey && !e.metaKey && !UI.pal) { setLook({ privacy: !look().privacy }); toast(look().privacy ? 'Amounts hidden · press H to show' : 'Amounts shown'); return; }
   if (e.key === 'Escape' && UI.upd) { closeUpdate(); return; }
   if (e.key === 'Enter' && UI.upd && e.target && e.target.closest && e.target.closest('#updform')) { saveUpdate(); return; }
   if (e.key === 'Escape') { if (UI.pal) closePal(); else if (UI.acct) { UI.acct = null; render(); } else if (UI.ai) { UI.ai = false; renderOverlay(); } return; }
@@ -1728,6 +1899,8 @@ function focusTick() {
 function afterRender() {
   // count-up for the hero figure, once per app start
   const el = $('[data-count]');
+  if (UI.view === 'home') wireGrid();
+  applyLook();
   if (el && !UI.counted && !D.settings.reducedMotion && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
     UI.counted = true; const target = Number(el.dataset.count); const t0 = performance.now();
     const step = (t) => { const p = Math.min(1, (t - t0) / 1200); const v = target * (1 - Math.pow(1 - p, 3)); const n = $('[data-count]'); if (n) n.textContent = gbp(v); if (p < 1) requestAnimationFrame(step); };

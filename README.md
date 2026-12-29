@@ -120,3 +120,11 @@ Logos are each company's own website icon. Change or add one under Settings → 
 ## 8. How new versions are released
 
 When the version number in `package.json` changes on `main`, `.github/workflows/release.yml` builds the Windows installer on GitHub and publishes it as a Release (v1.2.0, v1.3.0…). Installed copies of YASH HQ pick it up automatically.
+
+## What's new in 1.9.0
+- **Customisable Command Centre** — press *Customise* to drag widgets around, set each one's width (S, M, L, XL, Full), hide what you don't use, or reset. Saved on your PC.
+- **Appearance** (Settings → Appearance) — accent colour, background, density, text size, square or rounded corners, and a privacy blur for amounts (press **H**).
+- **Robinhood crypto** now counts towards Crypto in net worth and holdings themes.
+- **Income & tax** tab — dividend income, this tax year's realised gains against the £3,000 capital gains allowance and dividends against the £500 dividend allowance (taxable accounts only), plus the ISA/LISA/pension bars.
+- **Allocation** and **Dividend income** widgets — asset class, region, currency exposure and concentration warnings.
+

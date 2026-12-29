@@ -85,7 +85,7 @@ async function trading212History({ key, secret, known = {}, sinceDays = 400, onP
     return out;
   }
   // v2 adds fill kinds (splits, share transfers) and interest; older caches are fetched again once.
-  if (known.v !== 2) known = {};
+  if (known.v !== 3) known = {}; // v3 adds realised profit per sale (for the tax view)
   const knownFill = new Set((known.fills || []).map((f) => f.id));
   const fills = await pageAll('/api/v0/equity/history/orders?limit=50', (it) => {
     const o = it.order || {}; const f = it.fill || {}; const w = f.walletImpact || {};
@@ -93,7 +93,7 @@ async function trading212History({ key, secret, known = {}, sinceDays = 400, onP
     const qty = Math.abs(rawQty);
     if (!f.id || !qty) return null;
     const ins = o.instrument || {};
-    return { id: f.id, ticker: o.ticker || ins.ticker || '', isin: ins.isin || '', name: ins.name || '', ccy: ins.currency || o.currency || '', side: o.side === 'SELL' || rawQty < 0 ? 'SELL' : 'BUY', qty, price: Number(f.price || 0), net: Math.abs(Number(w.netValue || 0)), kind: String(f.type || 'TRADE').toUpperCase(), at: new Date(f.filledAt || o.createdAt).getTime() };
+    return { id: f.id, ticker: o.ticker || ins.ticker || '', isin: ins.isin || '', name: ins.name || '', ccy: ins.currency || o.currency || '', side: o.side === 'SELL' || rawQty < 0 ? 'SELL' : 'BUY', qty, price: Number(f.price || 0), net: Math.abs(Number(w.netValue || 0)), kind: String(f.type || 'TRADE').toUpperCase(), realised: w.realisedProfitLoss != null ? Number(w.realisedProfitLoss) : null, at: new Date(f.filledAt || o.createdAt).getTime() };
   }, (f) => knownFill.has(f.id) || f.at < cutoff);
   await pause();
   const knownDiv = new Set((known.dividends || []).map((d) => d.ref));
@@ -111,7 +111,7 @@ async function trading212History({ key, secret, known = {}, sinceDays = 400, onP
   const allTx = merge(known.deposits, txs.filter((x) => x.type !== 'INTEREST'), 'ref');
   const interest = merge(known.interest, txs.filter((x) => x.type === 'INTEREST'), 'ref');
   return {
-    v: 2,
+    v: 3,
     fills: merge(known.fills, fills, 'id').filter((f) => f.at >= cutoff - 30 * 86400000),
     dividends: merge(known.dividends, dividends, 'ref').filter((d) => d.at >= cutoff - 30 * 86400000),
     interest: interest.filter((d) => d.at >= cutoff - 30 * 86400000),

@@ -130,7 +130,7 @@ async function syncFinance() {
         const posValue = mapped.reduce((t, p) => t + p.value, 0);
         const r = gbpPer(a.currency);
         const bal = a.bal ? (r ? a.bal / r : a.bal) : posValue;
-        accounts.push({ id: a.id, snap: a.snapId, name: a.broker || 'Broker', type: a.name, cat: a.crypto ? 'Crypto' : 'Investments', live: true, logo: logoFor(a.broker), bal, totalValue: bal, cost: mapped.reduce((t, p) => t + p.cost, 0), pl: mapped.reduce((t, p) => t + p.pl, 0), currency: 'GBP', note: a.currency && a.currency !== 'GBP' ? `Converted from ${a.currency}` : '' });
+        accounts.push({ id: a.id, snap: a.snapId, name: a.broker || 'Broker', type: a.name, cat: a.crypto ? 'Crypto' : 'Investments', live: true, logo: logoFor(a.broker), bal, totalValue: bal, cost: mapped.reduce((t, p) => t + p.cost, 0), pl: mapped.reduce((t, p) => t + p.pl, 0), currency: 'GBP', cryptoValue: mapped.filter((p) => p.kind === 'crypto').reduce((t, p) => t + p.value, 0), note: a.currency && a.currency !== 'GBP' ? `Converted from ${a.currency}` : '' });
       }
       const broken = list.filter((a) => a.disabled).map((a) => a.broker || a.name);
       const nPos = positions.filter((p) => String(p.acct).startsWith('snap:')).length;
@@ -216,6 +216,50 @@ async function syncMovers() {
     out[region] = rows;
   }
   store.setCache({ movers: out });
+}
+
+// UK tax year (6 April to 5 April) containing time t.
+function taxYearStart(t = Date.now()) { const d = new Date(t); const y = d.getMonth() > 3 || (d.getMonth() === 3 && d.getDate() >= 6) ? d.getFullYear() : d.getFullYear() - 1; return new Date(y, 3, 6).getTime(); }
+const SHELTERED = /isa|sipp|pension|lifetime|junior/i;
+// Dividends received and, for accounts outside ISAs and pensions, realised gains in this tax year.
+function buildIncomeTax() {
+  const c = store.cache();
+  const t0 = taxYearStart(), y0 = Date.now() - 365 * 86400000;
+  const nameOf = {}; for (const p of c.positions || []) nameOf[p.acct + '|' + p.ticker] = p.name;
+  const accts = {};
+  const label = (a) => (a.t212 ? `Trading 212 · ${a.type}` : `${a.name} · ${a.type}`);
+  for (const a of c.accounts || []) if (a.t212 || a.snap) accts[a.id] = { id: a.id, label: label(a), logo: a.logo, taxable: !SHELTERED.test(`${a.type} ${a.name}`), realised: 0, realisedKnown: true, sales: 0, dividends: 0, dividendsTY: 0 };
+  const divs = [];
+  for (const [id, h] of Object.entries(c.t212hist || {})) {
+    for (const d of h.dividends || []) { divs.push({ at: d.at, acct: id, ticker: d.ticker, name: nameOf[id + '|' + d.ticker] || d.ticker, gbp: Number(d.amount) || 0 }); }
+    const A = accts[id]; if (!A) continue;
+    for (const f of h.fills || []) if (f.side === 'SELL' && f.at >= t0 && (!f.kind || f.kind === 'TRADE')) { A.sales += f.net || 0; if (f.realised == null) A.realisedKnown = false; else A.realised += f.realised; }
+  }
+  for (const [id, h] of Object.entries(c.snaphist || {})) {
+    const A = accts[id];
+    const pool = {}; // average-cost pool per holding, built from the history we have
+    for (const x of h.acts || []) {
+      const r = gbpPer(x.ccy || 'USD', x.at); if (!r) continue;
+      const amt = Math.abs(x.amount || 0) / r;
+      if (x.type === 'DIVIDEND' && x.amount > 0) divs.push({ at: x.at, acct: id, ticker: x.ticker, name: x.name || nameOf[id + '|' + x.ticker] || x.ticker, gbp: amt });
+      if (!x.ticker || !x.units) continue;
+      const P = pool[x.ticker] = pool[x.ticker] || { q: 0, cost: 0 };
+      if (x.type === 'BUY' || x.type === 'REI') { P.q += Math.abs(x.units); P.cost += amt || Math.abs(x.units * x.price) / r; }
+      else if (x.type === 'SELL' && A) {
+        const q = Math.abs(x.units);
+        if (x.at >= t0) { A.sales += amt; if (P.q + 1e-9 >= q && P.q > 0) A.realised += amt - P.cost * q / P.q; else A.realisedKnown = false; }
+        if (P.q > 0) { const k = Math.min(1, q / P.q); P.cost -= P.cost * k; P.q = Math.max(0, P.q - q); }
+      }
+    }
+  }
+  divs.sort((a, b) => b.at - a.at);
+  for (const d of divs) { const A = accts[d.acct]; if (!A) continue; if (d.at >= y0) A.dividends += d.gbp; if (d.at >= t0) A.dividendsTY += d.gbp; }
+  const list = Object.values(accts);
+  const taxable = list.filter((a) => a.taxable);
+  store.setCache({ incomeTax: {
+    taxYearStart: t0, dividends: divs.filter((d) => d.at >= Date.now() - 400 * 86400000).slice(0, 300), accounts: list,
+    totals: { dividends12m: list.reduce((s, a) => s + a.dividends, 0), dividendsTY: list.reduce((s, a) => s + a.dividendsTY, 0), taxableDividendsTY: taxable.reduce((s, a) => s + a.dividendsTY, 0), realisedTY: taxable.reduce((s, a) => s + a.realised, 0), realisedKnown: taxable.every((a) => a.realisedKnown), salesTY: taxable.reduce((s, a) => s + a.sales, 0) }
+  } });
 }
 
 // Your latest trades across Trading 212 and SnapTrade brokers, newest first.
@@ -381,6 +425,7 @@ function computePerf() {
   if (store.settings().investingSince) { const t = new Date(store.settings().investingSince).getTime(); const p0 = perf.closeAt(spx, t); if (p0) { r.spx.all = (spx[spx.length - 1].c / p0 - 1) * 100; r.spxSince = t; } }
   store.setCache({ perf: r });
   try { buildRecent(); } catch (e) { /* recent trades are optional */ }
+  try { buildIncomeTax(); } catch (e) { /* the income & tax view is optional */ }
 }
 
 async function getSeries(symbol) {
@@ -531,7 +576,7 @@ function start(onUpdate) {
 }
 
 module.exports = {
-  MONITOR, BENCHMARKS, MOVERS, syncMovers, buildRecent, replacedByLive, logoFor, ebLinks,
+  MONITOR, BENCHMARKS, MOVERS, syncMovers, buildRecent, buildIncomeTax, taxYearStart, replacedByLive, logoFor, ebLinks,
   start, tick, syncTrades, syncProfiles, syncCalendars, syncFinance, syncQuotes, syncNews, syncHistory, computePerf, getSeries, makeBriefing, recordNetWorth, netWorth,
   googleCreds, spotifyCreds, running: () => running.size > 0, stop: () => clearInterval(timer)
 };
