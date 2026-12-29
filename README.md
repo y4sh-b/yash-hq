@@ -103,7 +103,11 @@ Trading 212's API covers only the Invest and Stocks ISA accounts (not the Cash I
 
 Brokers connected through SnapTrade (HL, Robinhood, Coinbase) use the same method from their transaction history, converted to pounds at each day's exchange rate. Banks and manual accounts show **balance change**, which is labelled as such.
 
-**Compare** (Net Worth → Compare) answers "are my holdings performing?": pick a period (today to all time) and a benchmark (S&P 500, FTSE All-World, FTSE 100, Nasdaq, gold — all measured in pounds over the same dates). You see your portfolio vs the benchmark, how many holdings are beating it, each account and theme against it, and every holding's return, gap to the benchmark and £ contribution, biggest first, including holdings you sold during the period.
+**Command Centre** also shows your **recent trades** across Trading 212, HL and Robinhood (with how the price has moved since each trade), **market movers** among the largest UK and US companies (marked HELD if you own them), and your **goals**.
+
+**Progress** (Net Worth → Progress) is for reflecting on how your wealth is growing: net worth over time, this month and this year, investment gains vs money you added, months you beat the S&P 500, best and worst months, and goals (house deposit, ISA, net-worth milestones) with the monthly amount needed and whether you're on track.
+
+**Compare** (Net Worth → Compare) answers "are my holdings performing?": pick a period (today to all time) and a benchmark; a side-by-side table shows you against every benchmark over every period, and a growth-of-£100 chart plots them together; (S&P 500, FTSE All-World, FTSE 100, Nasdaq, gold — all measured in pounds over the same dates). You see your portfolio vs the benchmark, how many holdings are beating it, each account and theme against it, and every holding's return, gap to the benchmark and £ contribution, biggest first, including holdings you sold during the period.
 
 **Show the workings** under any gains figure lists, for each period, holdings at the start, money bought minus sold, dividends and interest, holdings now and the gain, so you can check it against your broker. Stock splits, shares transferred in (e.g. an ISA transfer) and interest on cash are handled; if trades look missing for a holding, YASH HQ says so.
 

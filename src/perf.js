@@ -128,6 +128,19 @@ function periodResult(models, t, now) {
   return { abs: gain, pct: dietzPct(gain, base, vStart, vEnd, cf), start: vStart, end: vEnd, invested: cf, dividends: dv };
 }
 
+// Gain between any two dates (used for the month-by-month review).
+function windowResult(models, t0, t1, now) {
+  let vStart = 0, vEnd = 0, cf = 0, wcf = 0, dv = 0;
+  const span = Math.max(1, t1 - t0);
+  for (const m of models) {
+    vStart += m.valueAt(t0); vEnd += t1 >= now ? m.valueNow : m.valueAt(t1);
+    for (const f of m.flows) if (f.at > t0 && f.at <= t1) { cf += f.amt; wcf += f.amt * ((t1 - f.at) / span); }
+    for (const d of m.divs) if (d.at > t0 && d.at <= t1) dv += d.amt;
+  }
+  const gain = vEnd - vStart - cf + dv;
+  return { abs: gain, pct: dietzPct(gain, vStart + wcf, vStart, vEnd, cf), start: vStart, end: vEnd, invested: cf, dividends: dv };
+}
+
 // Return % is only meaningful when enough money was invested over the period.
 function dietzPct(gain, base, vStart, vEnd, cf) {
   const scale = Math.max(vStart, vEnd, Math.abs(cf));
@@ -234,9 +247,28 @@ function compute({ accounts, prices, fxFor, spx, quotes, benchmarks = {}, now = 
     for (const k of Object.keys(starts)) bench[sym][k] = benchChange(b, starts[k], now);
     bench[sym].all = since ? benchChange(b, since, now) : null;
   }
+  // Month by month for the last 12 months (plus this month so far).
+  const monthly = [];
+  const d0 = new Date(now);
+  for (let k = 12; k >= 0; k--) {
+    const a = new Date(d0.getFullYear(), d0.getMonth() - k, 1).getTime();
+    const b = k === 0 ? now : new Date(d0.getFullYear(), d0.getMonth() - k + 1, 1).getTime();
+    const r = windowResult(models.map((x) => x.m), a, b, now);
+    const bm = {}; for (const [sym, bb] of Object.entries(benchmarks)) bm[sym] = benchChange(bb, a, b);
+    monthly.push({ month: new Date(a).toISOString().slice(0, 7), from: a, to: b, ...r, bench: bm });
+  }
   const checks = {};
   for (const x of models) checks[x.id] = { fills: x.m.flows.length, deposits: (x.a.deposits || []).length, transfers: x.m.transfers.length, incomplete: x.m.incomplete, unpriced: x.m.unpriced };
-  return { at: now, starts, groups, spx: spxOut, spxSince: since, holdings, contrib, bench, checks, series: twrSeries(models.map((x) => x.m), spx, now), unpriced, method: 'trades' };
+  const series = twrSeries(models.map((x) => x.m), spx, now);
+  // Every benchmark on the same dates as your line, rebased to 100 at the start (in pounds).
+  const benchSeries = {};
+  if (series.length) for (const [sym, b] of Object.entries(benchmarks)) {
+    if (!b.bars || !b.bars.length) continue;
+    const t0 = series[0][0];
+    const base = closeAt(b.bars, t0) / (b.fx && b.fx.length ? closeAt(b.fx, t0) : 1);
+    benchSeries[sym] = series.map(([t]) => { const v = closeAt(b.bars, t) / (b.fx && b.fx.length ? closeAt(b.fx, t) : 1); return base ? Math.round(v / base * 10000) / 100 : null; });
+  }
+  return { at: now, starts, groups, spx: spxOut, spxSince: since, holdings, contrib, bench, benchSeries, monthly, checks, series, unpriced, method: 'trades' };
 }
 
 module.exports = { compute, closeAt, periodStarts };

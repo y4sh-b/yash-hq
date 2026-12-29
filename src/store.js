@@ -80,6 +80,7 @@ const DEFAULTS = {
     customThemes: [],
     imports: {},
     prefs: {},
+    goals: [],
     justUpdated: null,
     migrated: 0,
     aiUsage: { month: '', calls: 0, inTok: 0, outTok: 0, costUSD: 0 },

@@ -113,9 +113,15 @@ function buildTray() {
   tray.on('right-click', () => tray.setContextMenu(menu()));
 }
 
+function lightCache() {
+  const c = { ...store.cache() };
+  delete c.prices; delete c.t212hist; delete c.snaphist;
+  return c;
+}
 function snapshot() {
   return {
-    settings: store.settings(), cache: store.cache(), local: store.local(),
+    // The screen doesn't need raw price histories or trade logs; leaving them out keeps the app responsive.
+    settings: store.settings(), cache: lightCache(), local: store.local(),
     secrets: store.secretFlags(), encrypted: store.encrypted(), netWorth: sync.netWorth(),
     syncing: sync.running(), version: app.getVersion(), update: { ...update }
   };
@@ -143,7 +149,7 @@ ipcMain.handle('settings:set', ok((patch) => {
 }));
 ipcMain.handle('secret:set', ok((name, value) => { store.setSecret(name, value); push(); return true; }));
 ipcMain.handle('local:set', ok((patch) => {
-  const allowed = ['tasks', 'habits', 'habitLog', 'journal', 'manual', 'allowances', 'focusLog', 'themeOverrides', 'customThemes', 'imports', 'prefs'];
+  const allowed = ['tasks', 'habits', 'habitLog', 'journal', 'manual', 'allowances', 'focusLog', 'themeOverrides', 'customThemes', 'imports', 'prefs', 'goals'];
   const clean = {};
   for (const k of Object.keys(patch || {})) if (allowed.includes(k)) clean[k] = patch[k];
   store.setLocal(clean);
@@ -211,6 +217,11 @@ ipcMain.handle('bank:remove', ok((bankName) => {
   store.setCache({ accounts: (store.cache().accounts || []).filter((x) => !(String(x.id).startsWith('eb:') && x.name === bankName)) });
   push(); return true;
 }));
+ipcMain.handle('broker:refresh', ok(async () => {
+  const r = await snap.refresh({ clientId: store.settings().snapClientId, consumerKey: store.secret('snapKey') });
+  setTimeout(() => { sync.syncFinance().then(() => sync.syncTrades()).then(push).catch(() => {}); }, 20000);
+  return r.total ? `Asked ${r.ok} of ${r.total} broker connection(s) to refresh — new data arrives in a minute or two${r.errs.length ? ` (${r.errs[0]})` : ''}` : 'No brokers linked yet';
+}));
 ipcMain.handle('broker:connect', ok(async () => {
   const url = await snap.connectUrl({ clientId: store.settings().snapClientId, consumerKey: store.secret('snapKey') });
   if (!/^https:\/\//.test(url || '')) throw new Error('SnapTrade did not return a connection link');
@@ -242,7 +253,15 @@ ipcMain.handle('test', ok(async (which) => {
   if (which === 'outlook') { const r = await fetchIcsUrl(s.outlookIcsUrl, 'outlook', now, now + 14 * 86400000); return `Connected · ${r.length} events in the next 2 weeks`; }
   if (which === 'market') { const r = await yahoo.quote('^GSPC'); return `Working · S&P 500 ${r.price.toLocaleString('en-GB', { maximumFractionDigits: 0 })}`; }
   if (which === 'news') { const feeds = (s.newsFeeds || []).filter((f) => f.on); let n = 0; const bad = []; for (const f of feeds) { try { n += (await news.fetchFeed(f.url, f.name)).length; } catch (e) { bad.push(f.name); } } await sync.syncNews(); if (!n) throw new Error('No headlines came back' + (bad.length ? ' from ' + bad.join(', ') : '')); return `Working · ${n} headlines${bad.length ? ' · failed: ' + bad.join(', ') : ''}`; }
-  if (which === 'snaptrade') { const r = await snap.accounts({ clientId: s.snapClientId, consumerKey: store.secret('snapKey') }); await sync.syncFinance(); return r.length ? `Connected · ${r.length} account(s): ${r.map((a) => a.broker || a.name).join(', ')}` : 'Keys work · no brokers linked yet — press Link a broker'; }
+  if (which === 'snaptrade') {
+    const cfg = { clientId: s.snapClientId, consumerKey: store.secret('snapKey') };
+    const r = await snap.accounts(cfg);
+    if (!r.length) return 'Keys work · no brokers linked yet — press Link a broker';
+    const parts = [];
+    for (const a of r) { let h = '?'; try { h = (await snap.positions(cfg, a.snapId, a.crypto)).length; } catch (e) { h = 'error: ' + e.message; } parts.push(`${a.broker || 'Broker'} ${a.name}: ${h} holdings${a.disabled ? ' (connection broken — reconnect)' : ''}`); }
+    await sync.syncFinance(); sync.syncTrades().then(push).catch(() => {});
+    return `Connected · ${parts.join(' · ')}`;
+  }
   if (which === 'enablebanking') { const r = await eb.banks(ebCfg()); return `Keys work · ${r.length} UK banks available`; }
   if (which === 'spotify') { const r = await spotify.nowPlaying(sync.spotifyCreds()); return r.title ? `Connected · ${r.title}` : 'Connected · nothing playing'; }
   throw new Error('Nothing to test');

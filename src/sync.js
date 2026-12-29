@@ -16,7 +16,7 @@ const snap = require('./connectors/snaptrade');
 
 let emit = () => {};
 let timer = null;
-const last = { cal: 0, fin: 0, quotes: 0, hist: 0, news: 0, trades: 0 };
+const last = { cal: 0, fin: 0, quotes: 0, hist: 0, news: 0, trades: 0, movers: 0 };
 const running = new Set();
 
 const dayKey = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -132,7 +132,9 @@ async function syncFinance() {
         const bal = a.bal ? (r ? a.bal / r : a.bal) : posValue;
         accounts.push({ id: a.id, snap: a.snapId, name: a.broker || 'Broker', type: a.name, cat: a.crypto ? 'Crypto' : 'Investments', live: true, logo: logoFor(a.broker), bal, totalValue: bal, cost: mapped.reduce((t, p) => t + p.cost, 0), pl: mapped.reduce((t, p) => t + p.pl, 0), currency: 'GBP', note: a.currency && a.currency !== 'GBP' ? `Converted from ${a.currency}` : '' });
       }
-      setStatus('snaptrade', !posErr, posErr ? `Balances OK · holdings failed: ${posErr}` : `${list.length} account(s): ${Array.from(new Set(list.map((a) => a.broker).filter(Boolean))).join(', ') || 'none linked yet'}`);
+      const broken = list.filter((a) => a.disabled).map((a) => a.broker || a.name);
+      const nPos = positions.filter((p) => String(p.acct).startsWith('snap:')).length;
+      setStatus('snaptrade', !posErr && !broken.length, broken.length ? `${Array.from(new Set(broken)).join(', ')} connection stopped working — press Reconnect` : posErr ? `Balances OK · holdings failed: ${posErr}` : list.length ? `${list.length} account(s) · ${nPos} holdings: ${Array.from(new Set(list.map((a) => a.broker).filter(Boolean))).join(', ')}` : 'Keys work · no brokers linked yet');
     } catch (e) {
       setStatus('snaptrade', false, e.message);
       keep((x) => String(x.id).startsWith('snap:'));
@@ -197,6 +199,39 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 // The market monitor on the Command Centre.
 // Benchmarks for the Compare page (returns measured in pounds).
 const BENCHMARKS = { '^GSPC': 'S&P 500', 'VWRL.L': 'FTSE All-World', '^FTSE': 'FTSE 100', '^IXIC': 'Nasdaq Composite', 'GC=F': 'Gold' };
+// A fixed universe of large UK and US companies for the "market movers" panel.
+const MOVERS = {
+  uk: { 'AZN.L': 'AstraZeneca', 'SHEL.L': 'Shell', 'HSBA.L': 'HSBC', 'ULVR.L': 'Unilever', 'BP.L': 'BP', 'RR.L': 'Rolls-Royce', 'BA.L': 'BAE Systems', 'GSK.L': 'GSK', 'LSEG.L': 'LSEG', 'BARC.L': 'Barclays', 'LLOY.L': 'Lloyds', 'VOD.L': 'Vodafone', 'RIO.L': 'Rio Tinto', 'GLEN.L': 'Glencore', 'NG.L': 'National Grid', 'TSCO.L': 'Tesco', 'DGE.L': 'Diageo', 'REL.L': 'RELX', 'IAG.L': 'IAG', 'BT-A.L': 'BT Group', 'NWG.L': 'NatWest', 'III.L': '3i', 'PRU.L': 'Prudential', 'AAL.L': 'Anglo American' },
+  us: { AAPL: 'Apple', MSFT: 'Microsoft', NVDA: 'NVIDIA', AMZN: 'Amazon', GOOGL: 'Alphabet', META: 'Meta', TSLA: 'Tesla', AVGO: 'Broadcom', JPM: 'JPMorgan', NFLX: 'Netflix', AMD: 'AMD', PLTR: 'Palantir', COIN: 'Coinbase', LLY: 'Eli Lilly', V: 'Visa', 'BRK-B': 'Berkshire Hathaway', WMT: 'Walmart', XOM: 'ExxonMobil', ORCL: 'Oracle', UBER: 'Uber', HOOD: 'Robinhood', SHOP: 'Shopify', ARM: 'Arm', MSTR: 'Strategy' }
+};
+async function syncMovers() {
+  const out = { at: Date.now() };
+  for (const [region, list] of Object.entries(MOVERS)) {
+    const rows = [];
+    for (const [sym, name] of Object.entries(list)) {
+      try { const q = await yahoo.quote(sym); if (isFinite(q.changePct) && q.price) rows.push({ sym, name, price: q.price, changePct: q.changePct, currency: q.currency }); } catch (e) { /* skip one bad symbol */ }
+      await wait(150);
+    }
+    rows.sort((a, b) => b.changePct - a.changePct);
+    out[region] = rows;
+  }
+  store.setCache({ movers: out });
+}
+
+// Your latest trades across Trading 212 and SnapTrade brokers, newest first.
+function buildRecent() {
+  const c = store.cache();
+  const label = {}; for (const a of c.accounts || []) label[a.id] = { name: a.t212 ? `Trading 212 · ${a.type}` : `${a.name} · ${a.type}`, logo: a.logo };
+  const out = [];
+  for (const [acct, h] of Object.entries(c.t212hist || {})) for (const f of h.fills || []) if (!f.kind || f.kind === 'TRADE') out.push({ at: f.at, acct, ticker: f.ticker, isin: f.isin, name: f.name || f.ticker, ysym: ysymFor(f), side: f.side, qty: f.qty, price: f.price, gbp: f.net, ccy: f.ccy });
+  for (const [acct, h] of Object.entries(c.snaphist || {})) for (const x of h.acts || []) if ((x.type === 'BUY' || x.type === 'SELL') && x.ticker && x.units) {
+    const r = gbpPer(x.ccy || 'USD', x.at);
+    out.push({ at: x.at, acct, ticker: x.ticker, isin: '', name: x.name || x.ticker, ysym: x.ysymHint, side: x.type, qty: Math.abs(x.units), price: x.price, gbp: r && x.amount ? Math.abs(x.amount) / r : null, ccy: x.ccy });
+  }
+  out.sort((a, b) => b.at - a.at);
+  store.setCache({ recent: out.slice(0, 40).map((x) => ({ ...x, acctLabel: (label[x.acct] || {}).name || '', logo: (label[x.acct] || {}).logo || '' })) });
+}
+
 const MONITOR = ['^FTSE', '^FTMC', '^GSPC', '^IXIC', '^DJI', '^GDAXI', '^N225', 'GC=F', 'BZ=F', 'BTC-USD', 'GBPUSD=X', 'GBPEUR=X', '^TNX', '^VIX'];
 
 // Every symbol we need: holdings (including ones sold in the last year), S&P 500 and currency rates.
@@ -209,7 +244,8 @@ function neededSymbols() {
   const ccys = new Set(['USD', 'EUR']);
   for (const x of [...pos, ...fills]) { const c = String(x.ccy || '').toUpperCase(); if (c && c !== 'GBP' && c !== 'GBX') ccys.add(c); }
   for (const p of Object.values(store.cache().prices || {})) { const c = String(p.currency || ''); if (c && !/^GB[Pp]$|^GBX$/i.test(c)) ccys.add(c.toUpperCase()); }
-  return { hold: Array.from(new Set(hold)), live: Array.from(new Set(pos.map((p) => p.ysym || ysymFor(p)).filter(Boolean))), fx: [...ccys].map((c) => `GBP${c}=X`), watch: (store.settings().watchlist || []).slice(0, 8) };
+  const recent = (store.cache().recent || []).slice(0, 12).map((x) => x.ysym).filter(Boolean);
+  return { hold: Array.from(new Set(hold)), live: Array.from(new Set([...pos.map((p) => p.ysym || ysymFor(p)), ...recent].filter(Boolean))), fx: [...ccys].map((c) => `GBP${c}=X`), watch: (store.settings().watchlist || []).slice(0, 8) };
 }
 
 async function syncQuotes() {
@@ -294,13 +330,18 @@ function snapHistory(a, c) {
     if ((t === 'BUY' || t === 'REI' || t === 'SELL') && x.ticker && x.units) {
       const net = x.amount ? gbpAmt(x.amount) : gbpAmt(x.units * x.price);
       fills.push({ id: x.id, ticker: x.ticker, isin: '', ysym, side: t === 'SELL' || x.units < 0 ? 'SELL' : 'BUY', qty: Math.abs(x.units), net, at: x.at });
-    } else if ((t === 'TRANSFER' || t === 'RECEIVE' || t === 'DELIVERY') && x.ticker && x.units) {
+    } else if (t === 'STOCK_DIVIDEND' && x.ticker && x.units) {
+      fills.push({ id: x.id, ticker: x.ticker, isin: '', ysym, side: 'BUY', qty: Math.abs(x.units), net: 0, kind: 'STOCK_DISTRIBUTION', at: x.at });
+    } else if (t === 'SPLIT' && x.ticker && x.units) {
+      // Price history is split-adjusted, so the engine restates earlier quantities instead of counting new shares.
+      fills.push({ id: x.id, ticker: x.ticker, isin: '', ysym, side: x.units < 0 ? 'SELL' : 'BUY', qty: Math.abs(x.units), net: 0, kind: 'STOCK_SPLIT', at: x.at });
+    } else if ((t === 'TRANSFER' || t === 'RECEIVE' || t === 'DELIVERY' || t === 'EXTERNAL_ASSET_TRANSFER_IN' || t === 'EXTERNAL_ASSET_TRANSFER_OUT') && x.ticker && x.units) {
       // Shares moved in or out (e.g. an ISA transfer): treat as bought/sold at market value, funded by a deposit.
       const v = gbpAmt(x.units * x.price); if (!v) continue;
-      const out = x.units < 0;
+      const out = x.units < 0 || t === 'EXTERNAL_ASSET_TRANSFER_OUT';
       fills.push({ id: x.id, ticker: x.ticker, isin: '', ysym, side: out ? 'SELL' : 'BUY', qty: Math.abs(x.units), net: v, at: x.at });
       deposits.push({ ref: x.id, amt: out ? -v : v, at: x.at });
-    } else if (t === 'DIVIDEND' || t === 'INTEREST' || t === 'STOCK_DIVIDEND') {
+    } else if (t === 'DIVIDEND' || t === 'INTEREST' || t === 'SUBSTITUTE_DIVIDEND' || t === 'CAPITAL_GAINS_LONG' || t === 'CAPITAL_GAINS_SHORT') {
       if (x.amount) dividends.push({ ref: x.id, ticker: t === 'INTEREST' ? '' : x.ticker, amount: (x.amount > 0 ? 1 : -1) * gbpAmt(x.amount), at: x.at });
     } else if (t === 'CONTRIBUTION' || t === 'DEPOSIT') {
       deposits.push({ ref: x.id, amt: gbpAmt(x.amount), at: x.at });
@@ -339,6 +380,7 @@ function computePerf() {
   r.historyReady = accounts.every((a) => (hist[a.id] && hist[a.id].at) || ((c.snaphist || {})[a.id] && c.snaphist[a.id].at));
   if (store.settings().investingSince) { const t = new Date(store.settings().investingSince).getTime(); const p0 = perf.closeAt(spx, t); if (p0) { r.spx.all = (spx[spx.length - 1].c / p0 - 1) * 100; r.spxSince = t; } }
   store.setCache({ perf: r });
+  try { buildRecent(); } catch (e) { /* recent trades are optional */ }
 }
 
 async function getSeries(symbol) {
@@ -468,6 +510,7 @@ async function tick(force = false) {
   if (force || now - last.news > 30 * 60000) { last.news = now; jobs.push(guarded('news', syncNews)); }
   if (force || now - last.cal > mins * 60000) { last.cal = now; jobs.push(guarded('cal', syncCalendars)); }
   if (force || now - last.fin > 30 * 60000) { last.fin = now; jobs.push(guarded('fin', syncFinance)); }
+  if (force || now - last.movers > 30 * 60000) { last.movers = now; jobs.push(guarded('movers', syncMovers)); }
   if (jobs.length) {
     emit({ syncing: true });
     await Promise.allSettled(jobs);
@@ -488,7 +531,7 @@ function start(onUpdate) {
 }
 
 module.exports = {
-  MONITOR, BENCHMARKS, replacedByLive, logoFor, ebLinks,
+  MONITOR, BENCHMARKS, MOVERS, syncMovers, buildRecent, replacedByLive, logoFor, ebLinks,
   start, tick, syncTrades, syncProfiles, syncCalendars, syncFinance, syncQuotes, syncNews, syncHistory, computePerf, getSeries, makeBriefing, recordNetWorth, netWorth,
   googleCreds, spotifyCreds, running: () => running.size > 0, stop: () => clearInterval(timer)
 };

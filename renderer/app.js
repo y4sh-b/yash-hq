@@ -329,7 +329,7 @@ function moversHtml() {
   if (!list.length) return panel('Your movers today', '<div class="empty" style="padding:14px">Appears once prices for your holdings have synced.</div>');
   list.sort((a, b) => b.h.pct - a.h.pct);
   const pick = list.length > 8 ? [...list.slice(0, 4), ...list.slice(-4)] : list;
-  return panel('Your movers today', `<table class="tt"><colgroup><col style="width:44%"><col><col><col></colgroup><tbody>${pick.map(({ p, h }) => `<tr class="click" data-act="mtab" data-arg="investments"><td><span class="row g8">${holdingLogo(p, 20)}<span class="t">${esc(p.name)}</span></span></td><td class="mono r">${gbp(p.value)}</td><td class="mono r ${h.abs >= 0 ? 'pos' : 'neg'}">${sgn(h.abs)}</td><td class="mono r ${h.pct >= 0 ? 'pos' : 'neg'}">${pct(h.pct)}</td></tr>`).join('')}</tbody></table>`, PARQET.replace('class="help"', 'class="tpr parq"'));
+  return panel('Your movers today', `<table class="tt"><colgroup><col style="width:44%"><col><col><col></colgroup><tbody>${pick.map(({ p, h }) => `<tr class="click" data-act="mtab" data-arg="investments"><td><span class="row g8">${holdingLogo(p, 20)}<span class="t">${esc(p.name)}</span></span></td><td class="mono r">${gbp(p.value)}</td><td class="mono r ${h.abs >= 0 ? 'pos' : 'neg'}">${sgn(h.abs)}</td><td class="mono r ${h.pct >= 0 ? 'pos' : 'neg'}">${pct(h.pct)}</td></tr>`).join('')}</tbody></table><div class="pfoot">${PARQET}</div>`);
 }
 function wealthHtml() {
   const t = totals();
@@ -347,7 +347,7 @@ function dayHtml() {
   const nx = upcoming();
   const today = withClashes(dayEvents(0)).filter((e) => !e.allDay);
   const list = nx.slice(0, 5);
-  return panel('Today', list.length ? `<table class="tt"><tbody>${list.map((e) => `<tr class="click" data-act="openEvent" data-arg="${esc(e.id)}"><td class="mono" style="width:92px">${e.start >= dayStart(1) ? new Date(e.start).toLocaleDateString('en-GB', { weekday: 'short' }) + ' ' : ''}${hm(e.start)}</td><td><span class="row g8"><i class="cdot" style="background:${srcOf(e.src)[1]}"></i><span class="t">${esc(e.title)}</span>${today.find((x) => x.id === e.id && x.clash) ? '<b class="mine neg">CLASH</b>' : ''}</span></td></tr>`).join('')}</tbody></table>` : `<div class="empty" style="padding:14px">Nothing coming up. ${(D.cache.events || []).length ? '' : '<button class="linkbtn" data-act="settingsTab" data-arg="connections">Connect a calendar →</button>'}</div>`, `<button class="tpr linkbtn" data-act="wtab2" data-arg="calendar">Calendar →</button>`);
+  return panel('Today', list.length ? `<table class="tt"><tbody>${list.map((e) => `<tr class="click" data-act="openEvent" data-arg="${esc(e.id)}"><td class="mono" style="width:110px">${e.start >= dayStart(1) ? new Date(e.start).toLocaleDateString('en-GB', { weekday: 'short' }) + ' ' : ''}${hm(e.start)}</td><td><span class="row g8"><i class="cdot" style="background:${srcOf(e.src)[1]}"></i><span class="t">${esc(e.title)}</span>${today.find((x) => x.id === e.id && x.clash) ? '<b class="mine neg">CLASH</b>' : ''}</span></td></tr>`).join('')}</tbody></table>` : `<div class="empty" style="padding:14px">Nothing coming up. ${(D.cache.events || []).length ? '' : '<button class="linkbtn" data-act="settingsTab" data-arg="connections">Connect a calendar →</button>'}</div>`, `<button class="tpr linkbtn" data-act="wtab2" data-arg="calendar">Calendar →</button>`);
 }
 function prioritiesHtml() {
   const tasks = (D.local.tasks || []).filter((x) => x.key && (!x.done || x.doneDay === dayKey())).slice(0, 6);
@@ -363,6 +363,83 @@ function verseHtml() {
   const v = verse();
   return panel(`Gītā ${esc(v.ref)}`, `<button class="plain vbody" data-act="go" data-arg="dharma"><p>${esc(v.en)}</p><span class="smuted" style="font-style:italic">${esc(v.reflect)}</span></button>`, '', 'gold');
 }
+// ---------- Recent trades (all brokers) ----------
+function sinceTrade(x) {
+  const q = (D.cache.quotes || {})[x.ysym];
+  if (!q || !q.price || !x.price) return null;
+  let r = q.price / x.price;
+  if (r > 40 && r < 160) r /= 100; else if (r > 0.006 && r < 0.025) r *= 100; // pence vs pounds
+  if (r < 0.2 || r > 5) return null;
+  return (r - 1) * 100;
+}
+const shortDate = (t) => { const d = new Date(t); const days = Math.round((dayStart(0) - new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()) / 864e5); return days <= 0 ? 'Today' : days === 1 ? 'Yesterday' : d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }); };
+function tradeRow(x, compact) {
+  const p = { name: x.name, ticker: x.ticker, isin: x.isin, ysym: x.ysym };
+  const since = sinceTrade(x);
+  const buy = x.side === 'BUY';
+  return `<tr><td><div class="row g10">${holdingLogo(p, compact ? 24 : 28)}<div class="col" style="min-width:0"><span class="t">${esc(x.name)}</span><span class="smuted">${shortDate(x.at)} · ${esc(x.acctLabel || '')}</span></div></div></td>
+    <td><span class="side ${buy ? 'buy' : 'sell'}">${buy ? 'Bought' : 'Sold'}</span></td>
+    <td class="mono r">${x.gbp ? gbp(x.gbp) : '—'}</td>
+    <td class="mono r ${since == null ? 'smuted' : (buy ? since : -since) >= 0 ? 'pos' : 'neg'}" title="${buy ? 'Price change since you bought' : 'Price change since you sold (negative is good)'}">${since == null ? '—' : pct(since)}</td></tr>`;
+}
+function recentHtml() {
+  const list = (D.cache.recent || []).slice(0, 7);
+  return panel('Recent trades', list.length ? `<table class="tt"><colgroup><col style="width:52%"><col style="width:16%"><col><col></colgroup><thead><tr><th>Holding</th><th></th><th class="r">Amount</th><th class="r">Since</th></tr></thead><tbody>${list.map((x) => tradeRow(x, true)).join('')}</tbody></table>` : `<div class="empty" style="padding:14px">Your latest buys and sells from Trading 212, HL and Robinhood appear here once their history has synced.</div>`, `<button class="tpr linkbtn" data-act="mtab" data-arg="investments">All →</button>`);
+}
+// ---------- Market movers (large UK and US companies) ----------
+function marketMoversHtml() {
+  const m = D.cache.movers || {};
+  const R = UI.mvR === 'us' ? 'us' : 'uk';
+  const rows = m[R] || [];
+  const mine = new Set((D.cache.positions || []).map((p) => p.ysym));
+  const up = rows.slice(0, 5), down = rows.slice(-5).reverse().filter((x) => !up.includes(x));
+  const line = (x) => `<tr class="click" data-act="pickSym" data-arg="${esc(x.sym)}"><td><span class="row g8"><span class="t">${esc(x.name)}</span>${mine.has(x.sym) ? '<b class="mine">HELD</b>' : ''}</span></td><td class="mono r smuted">${fmtPrice(x.price)}</td><td class="mono r ${x.changePct >= 0 ? 'pos' : 'neg'}">${pct(x.changePct)}</td></tr>`;
+  const tabs = `<div class="mini-seg">${[['uk', 'UK'], ['us', 'US']].map(([k, l]) => `<button class="${R === k ? 'on' : ''}" data-act="mvR" data-arg="${k}">${l}</button>`).join('')}</div>`;
+  return panel('Market movers', rows.length ? `<table class="tt"><colgroup><col style="width:56%"><col><col></colgroup><tbody><tr class="grp"><td colspan="3">Top gainers</td></tr>${up.map(line).join('')}<tr class="grp"><td colspan="3">Top fallers</td></tr>${down.map(line).join('')}</tbody></table><div class="smuted" style="padding:8px 12px">${R === 'uk' ? 'FTSE 100 leaders' : 'Largest US companies'} · ${m.at ? ago(m.at) : ''}</div>` : '<div class="empty" style="padding:14px">Loading prices for the largest UK and US companies…</div>', tabs);
+}
+// ---------- Goals ----------
+const GOAL_BASIS = [['networth', 'Net worth'], ['investments', 'Investments'], ['cash', 'Cash & savings'], ['lisa', 'Lifetime ISA'], ['isa', 'All ISAs']];
+function goalValue(g) {
+  const t = totals();
+  if (g.basis === 'networth') return t.nw;
+  if (g.basis === 'investments') return t.acc.filter((a) => a.cat === 'Investments').reduce((s, a) => s + a.bal, 0);
+  if (g.basis === 'cash') return t.acc.filter((a) => a.cat === 'Cash').reduce((s, a) => s + a.bal, 0);
+  if (g.basis === 'lisa') return t.acc.filter((a) => /lifetime/i.test(a.type || '')).reduce((s, a) => s + a.bal, 0);
+  if (g.basis === 'isa') return t.acc.filter((a) => /\bisa\b|lifetime/i.test(a.type || '')).reduce((s, a) => s + a.bal, 0);
+  const a = t.acc.find((x) => x.id === g.basis);
+  return a ? a.bal : 0;
+}
+// Average monthly growth of net worth over the last ~90 days of daily snapshots.
+function monthlyPace() {
+  const h = netHistory(); if (h.length < 14) return null;
+  const last = h[h.length - 1]; const cut = Date.now() - 92 * 864e5;
+  const first = h.find((x) => new Date(x.d).getTime() >= cut) || h[0];
+  const days = (new Date(last.d) - new Date(first.d)) / 864e5;
+  return days >= 14 ? (last.v - first.v) / days * 30.44 : null;
+}
+function goalStatus(g) {
+  const v = goalValue(g), target = Number(g.target) || 0;
+  const left = Math.max(0, target - v);
+  const months = g.date ? Math.max(0.5, (new Date(g.date) - Date.now()) / (30.44 * 864e5)) : null;
+  const need = months ? left / months : null;
+  const pace = g.basis === 'networth' ? monthlyPace() : null;
+  const eta = pace && pace > 0 ? Date.now() + left / pace * 30.44 * 864e5 : null;
+  const state = left <= 0 ? 'done' : need == null || pace == null ? 'unknown' : pace >= need ? 'on' : 'behind';
+  return { v, target, left, pct: target ? Math.min(100, Math.max(0, v / target * 100)) : 0, need, pace, eta, state };
+}
+function goalsHtml(compact) {
+  const goals = D.local.goals || [];
+  if (!goals.length) return compact ? panel('Goals', `<div class="empty" style="padding:14px">Set a target — a house deposit, maxing your ISA, a net-worth milestone — and track it here. <button class="linkbtn" data-act="mtab" data-arg="progress">Add a goal →</button></div>`) : '';
+  const body = goals.map(goalRow).join('');
+  return compact ? panel('Goals', `<div class="col">${body}</div>`, `<button class="tpr linkbtn" data-act="mtab" data-arg="progress">Progress →</button>`) : body;
+}
+function goalRow(g) {
+  { const st = goalStatus(g); return `<div class="goal"><div class="row between g8"><b class="t">${esc(g.name)}</b><span class="mono smuted">${gbp(st.v)} / ${gbp(st.target)}</span></div><div class="gbar"><i style="width:${st.pct.toFixed(1)}%" class="${st.state}"></i></div><div class="row between g8 smuted"><span>${st.state === 'done' ? '<span class="pos">Reached 🎉</span>' : st.need != null ? `${gbp(st.need)}/month needed${g.date ? ' by ' + new Date(g.date).toLocaleDateString('en-GB', { month: 'short', year: 'numeric' }) : ''}` : `${gbp(st.left)} to go`}</span><span class="${st.state === 'on' ? 'pos' : st.state === 'behind' ? 'neg' : ''}">${st.state === 'on' ? 'On track' : st.state === 'behind' ? 'Behind pace' : st.eta ? 'ETA ' + new Date(st.eta).toLocaleDateString('en-GB', { month: 'short', year: 'numeric' }) : st.pct.toFixed(0) + '%'}</span></div></div>`; }
+}
+function verseStrip() {
+  const v = verse();
+  return `<button class="versestrip" data-act="go" data-arg="dharma"><span class="vref">Gītā ${esc(v.ref)}</span><span class="vtext">${esc(v.en)}</span><span class="smuted">${esc(v.reflect)}</span></button>`;
+}
 function homeView() {
   const d = new Date();
   const ins = insight();
@@ -373,10 +450,12 @@ function homeView() {
     ${ins ? `<div class="insight"><span class="lbl" style="color:var(--amber)">Insight</span><span>${ins}</span></div>` : ''}
     <div class="tgrid">
       <div class="tcol">${monitorHtml()}</div>
-      <div class="tcol">${portfolioHtml()}${moversHtml()}${spotifyHtml()}</div>
-      <div class="tcol">${wealthHtml()}${newsHtml()}</div>
+      <div class="tcol">${portfolioHtml()}${moversHtml()}</div>
+      <div class="tcol">${wealthHtml()}${goalsHtml(true)}</div>
     </div>
-    <div class="tgrid four">${dayHtml()}${prioritiesHtml()}${habitsHtml()}${verseHtml()}</div>
+    <div class="tgrid">${recentHtml()}${marketMoversHtml()}${newsHtml()}</div>
+    <div class="tgrid four">${dayHtml()}${prioritiesHtml()}${habitsHtml()}${spotifyHtml()}</div>
+    ${verseStrip()}
   </div>`;
 }
 
@@ -663,7 +742,8 @@ function investmentsHtml() {
   if (!inv.length) return `<section class="card col g12"><span class="lbl">Investments</span><p class="empty" style="margin:0">Connect Trading 212 (each account has its own API key) and your other brokers — Hargreaves Lansdown, Robinhood, Coinbase — in Settings → Connections.</p><button class="btn primary" data-act="settingsTab" data-arg="connections" style="align-self:flex-start">Open Settings</button></section>`;
   const selA = inv.find((a) => a.id === sel);
   const nonT212Manual = t.acc.filter((a) => !a.live && a.cat === 'Investments');
-  return `${inv.length > 1 ? `<div class="row g8 wrap"><button class="tabchip ${sel === 'all' ? 'on' : ''}" data-act="hacct" data-arg="all" style="padding:0 14px">All accounts <span class="mono muted">${gbp(inv.reduce((s, a) => s + a.bal, 0))}</span></button>${inv.map((a) => `<button class="tabchip ${sel === a.id ? 'on' : ''}" data-act="hacct" data-arg="${esc(a.id)}">${logo(a, 20)}${esc(acctShort(a))} <span class="mono muted">${gbp(a.bal)}</span></button>`).join('')}</div>` : ''}
+  const snapOn = inv.some((a) => a.snap);
+  return `${snapOn ? `<div class="row between wrap g8"><span class="smuted">HL, Robinhood and other SnapTrade brokers update once a day${(D.cache.status || {}).snaptrade ? ' · ' + esc(D.cache.status.snaptrade.info) : ''}</span><button class="btn sm" data-act="refreshBrokers">Refresh broker data</button></div>` : ''}${inv.length > 1 ? `<div class="row g8 wrap"><button class="tabchip ${sel === 'all' ? 'on' : ''}" data-act="hacct" data-arg="all" style="padding:0 14px">All accounts <span class="mono muted">${gbp(inv.reduce((s, a) => s + a.bal, 0))}</span></button>${inv.map((a) => `<button class="tabchip ${sel === a.id ? 'on' : ''}" data-act="hacct" data-arg="${esc(a.id)}">${logo(a, 20)}${esc(acctShort(a))} <span class="mono muted">${gbp(a.bal)}</span></button>`).join('')}</div>` : ''}
     <section class="card col g12"><span class="lbl">Performance vs S&amp;P 500${selA ? ' · ' + esc(acctShort(selA)) : ''}</span>${D.cache.perf ? perfTable(sel === 'all' ? 'all' : sel, sel === 'all' ? inv : [selA]) : '<span class="empty">Performance appears after the first price sync (a minute or two after connecting).</span>'}</section>
     ${themesSection(acctPos, sel === 'all')}
     ${sel === 'all' ? perfChart('all') : ''}
@@ -673,6 +753,7 @@ function investmentsHtml() {
         <button class="btn sm" data-act="hdir" title="Switch order" aria-label="Order: ${st.dir < 0 ? 'high to low' : 'low to high'}">${st.dir < 0 ? 'High → low' : 'Low → high'}</button>
         <div class="seg" role="group" aria-label="Show">${[['all', 'All'], ['up', 'In profit'], ['down', 'In loss'], ['today', 'Moving ±1% today']].map(([k, l]) => `<button class="${(UI.hshow || 'all') === k ? 'on' : ''}" data-act="hshow" data-arg="${k}">${l}</button>`).join('')}</div></div>
       <div id="htable">${holdingsTable(acctPos, sel === 'all' && inv.length > 1)}</div></section>
+    ${(() => { const rec = (D.cache.recent || []).filter((x) => sel === 'all' || x.acct === sel).slice(0, 25); return rec.length ? `<section class="card col g12" style="overflow-x:auto"><div class="row between wrap g8"><span class="lbl">Recent trades · ${rec.length}</span><span class="smuted">"Since" = price change since the trade</span></div><table class="t" style="min-width:720px"><thead><tr><th scope="col">Holding</th><th scope="col"></th><th scope="col" class="r">Amount</th><th scope="col" class="r">Since</th></tr></thead><tbody>${rec.map((x) => tradeRow(x, false)).join('')}</tbody></table></section>` : ''; })()}
     ${nonT212Manual.length ? `<div class="help">Not included above (no holdings feed): ${nonT212Manual.map((a) => esc(a.name + ' ' + a.type)).join(', ')}. Import their statements from the account page to track their gains.</div>` : ''}`;
 }
 function marketsHtml() {
@@ -770,6 +851,100 @@ function acctRow(a) {
 
 function investedBrokers() { const b = Array.from(new Set(accounts().filter(isInv).map((a) => a.t212 ? 'Trading 212' : a.name))); return b.length > 2 ? b.length + ' brokers' : b.join(' + ') || 'investments'; }
 
+// ---------- Benchmarks side by side ----------
+const BENCH_COLOURS = { '^GSPC': '#F5F5F7', 'VWRL.L': '#A78BFA', '^FTSE': '#F5B544', '^IXIC': '#60A5FA', 'GC=F': '#FACC15' };
+function benchMatrix() {
+  const perf = D.cache.perf || {};
+  const b = Object.entries(perf.bench || {});
+  const g = (perf.groups || {}).all || {};
+  if (!b.length) return `<section class="card col g8"><span class="lbl">Benchmarks side by side</span><span class="empty">Benchmark prices are still downloading. They appear after the next price sync. <button class="linkbtn" data-act="syncNow">Sync now</button></span></section>`;
+  const cell = (v, mine) => { if (v == null) return '<td class="mono r smuted">—</td>'; const beat = mine != null && mine > v; return `<td class="mono r ${v >= 0 ? 'pos' : 'neg'}${mine != null ? (beat ? ' cbeat' : ' clag') : ''}">${pct(v)}</td>`; };
+  const you = CPERIODS.map(([k]) => (g[k] && g[k].pct != null ? g[k].pct : null));
+  const wins = CPERIODS.map(([k], i) => b.filter(([, x]) => you[i] != null && x[k] != null && you[i] > x[k]).length);
+  return `<section class="card col g12" style="overflow-x:auto"><div class="row between wrap g8"><span class="lbl">Benchmarks side by side · returns in £</span><span class="smuted">Shaded green where you beat the benchmark, red where it beat you</span></div>
+    <table class="t" style="min-width:760px"><thead><tr><th scope="col">Portfolio / index</th>${CPERIODS.map(([, l]) => `<th scope="col" class="r">${l}</th>`).join('')}</tr></thead><tbody>
+    <tr class="you"><td><span class="row g8"><i class="cdot" style="background:var(--ice)"></i><b>You</b></span></td>${you.map((v) => `<td class="mono r ${v == null ? 'smuted' : v >= 0 ? 'pos' : 'neg'}"><b>${v == null ? '—' : pct(v)}</b></td>`).join('')}</tr>
+    ${b.map(([sym, x]) => `<tr><td><span class="row g8"><i class="cdot" style="background:${BENCH_COLOURS[sym] || '#8A8F98'}"></i>${esc(x.name)}</span></td>${CPERIODS.map(([k], i) => cell(x[k], you[i])).join('')}</tr>`).join('')}
+    <tr class="tally"><td class="smuted">Benchmarks you beat</td>${wins.map((w, i) => `<td class="mono r smuted">${you[i] == null ? '—' : `${w}/${b.length}`}</td>`).join('')}</tr></tbody></table></section>`;
+}
+function benchChart() {
+  const perf = D.cache.perf || {};
+  const s = perf.series || [];
+  const bs = perf.benchSeries || {};
+  if (s.length < 10) return '';
+  const range = { '1M': 31, '3M': 92, '6M': 183, '1Y': 366 }[UI.prange || '1Y'];
+  const cut = Date.now() - range * 864e5;
+  const idx = s.map((x, i) => (x[0] >= cut ? i : -1)).filter((i) => i >= 0);
+  if (idx.length < 3) return '';
+  const hide = UI.cmpHide || {};
+  const lines = [['you', 'You', 'var(--ice)', idx.map((i) => s[i][1])], ...Object.entries(bs).map(([sym, v]) => [sym, (perf.bench[sym] || {}).name || sym, BENCH_COLOURS[sym] || '#8A8F98', idx.map((i) => v[i])])].filter((l) => l[3].every((x) => x != null && isFinite(x)));
+  const reb = lines.map(([k, n, c, v]) => [k, n, c, v.map((x) => x / v[0] * 100)]);
+  const shown = reb.filter(([k]) => !hide[k]);
+  if (!shown.length) return '';
+  const all = shown.flatMap((l) => l[3]); const mn = Math.min(...all), mx = Math.max(...all), pad = (mx - mn) * 0.08 || 1;
+  const ends = reb.map(([k, n, c, v]) => [k, n, c, v[v.length - 1] - 100]);
+  return `<section class="card col g12"><div class="row between wrap g8"><span class="lbl">Growth of £100 · you vs every benchmark</span><div class="seg">${['1M', '3M', '6M', '1Y'].map((k) => `<button class="${(UI.prange || '1Y') === k ? 'on' : ''}" data-act="prange" data-arg="${k}">${k}</button>`).join('')}</div></div>
+    <div class="legend">${ends.sort((a, b) => b[3] - a[3]).map(([k, n, c, e]) => `<button class="lg ${hide[k] ? 'off' : ''}" data-act="cmpLine" data-arg="${esc(k)}"><i style="background:${c}"></i>${esc(n)} <b class="mono ${e >= 0 ? 'pos' : 'neg'}">${pct(e)}</b></button>`).join('')}</div>
+    <div style="position:relative;height:280px"><svg viewBox="0 0 1000 280" preserveAspectRatio="none" style="position:absolute;inset:0;width:100%;height:100%" role="img" aria-label="Growth of £100 for you and each benchmark">${shown.map(([k, , c, v]) => `<path d="${linePath(v, 1000, 280, 10, mn - pad, mx + pad)}" fill="none" stroke="${c}" stroke-width="${k === 'you' ? 2.4 : 1.4}" ${k === 'you' ? '' : 'stroke-opacity=".75"'} vector-effect="non-scaling-stroke"/>`).join('')}</svg></div>
+    <span class="help">Click a name to hide or show its line. Your line is time-weighted (money you add doesn't move it). Benchmarks are converted to pounds, so currency moves count.</span></section>`;
+}
+
+// ---------------------------------------------------------------- Progress: is my wealth growing?
+function progressHtml() {
+  const t = totals();
+  const h = netHistory();
+  const perf = D.cache.perf || {};
+  const valAt = (ts) => { const x = h.find((p) => new Date(p.d).getTime() >= ts); return x ? x : null; };
+  const now = Date.now(); const m0 = new Date(new Date().getFullYear(), new Date().getMonth(), 1).getTime(); const y0 = new Date(new Date().getFullYear(), 0, 1).getTime();
+  const mStart = valAt(m0), yStart = valAt(y0);
+  const g = (perf.groups || {}).all || {};
+  const invM = (perf.monthly || []).slice(-1)[0];
+  const invY = g.ytd;
+  const card = (l, v, sub, cls = '') => `<div class="perfcell"><span class="lbl">${l}</span><span class="mono ${cls}" style="font-size:22px">${v}</span><span class="muted" style="font-size:12px">${sub}</span></div>`;
+  const dM = mStart ? t.nw - mStart.v : null, dY = yStart ? t.nw - yStart.v : null;
+  const addedY = dY != null && invY ? dY - invY.abs : null;
+  // Net worth chart from daily snapshots
+  let chart = '';
+  if (h.length >= 3) {
+    const v = h.map((x) => x.v); const mn = Math.min(...v), mx = Math.max(...v), pad = (mx - mn) * 0.1 || 1;
+    const path = linePath(v, 1000, 220, 8, mn - pad, mx + pad);
+    chart = `<section class="card col g12"><div class="row between wrap g8"><span class="lbl">Net worth over time</span><span class="smuted">${new Date(h[0].d).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })} → today · ${h.length} days tracked</span></div>
+      <div style="position:relative;height:220px"><svg viewBox="0 0 1000 220" preserveAspectRatio="none" style="position:absolute;inset:0;width:100%;height:100%" role="img" aria-label="Net worth over time"><defs><linearGradient id="nwg" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#7DD3FC" stop-opacity=".22"/><stop offset="1" stop-color="#7DD3FC" stop-opacity="0"/></linearGradient></defs><path d="${path} L1000,220 L0,220 Z" fill="url(#nwg)"/><path d="${path}" fill="none" stroke="#7DD3FC" stroke-width="2" vector-effect="non-scaling-stroke"/></svg></div>
+      <span class="help">Jumps on the days you connected or added an account are expected — the monthly table below separates investment growth from money you added.</span></section>`;
+  }
+  const months = (perf.monthly || []).slice().reverse();
+  const nwMonth = (from, to) => { const a = valAt(from), b = to >= now - 864e5 ? { v: t.nw } : valAt(to); return a && b && new Date(a.d).getTime() - from < 7 * 864e5 ? b.v - a.v : null; };
+  const best = months.filter((m) => m.pct != null).sort((a, b) => b.pct - a.pct)[0], worst = months.filter((m) => m.pct != null).sort((a, b) => a.pct - b.pct)[0];
+  const beatSpx = months.filter((m) => m.pct != null && m.bench && m.bench['^GSPC'] != null && m.pct > m.bench['^GSPC']).length;
+  const judged = months.filter((m) => m.pct != null && m.bench && m.bench['^GSPC'] != null).length;
+  const goals = D.local.goals || [];
+  return `<div class="perf six">
+      ${card('Net worth', gbp(t.nw), `${gbp(t.assets)} assets · ${gbp(t.liab)} owed`)}
+      ${card('This month', dM == null ? '—' : sgn(dM), mStart ? 'Change since ' + new Date(mStart.d).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : 'Tracking starts today', dM == null ? '' : dM >= 0 ? 'pos' : 'neg')}
+      ${card('This year', dY == null ? '—' : sgn(dY), yStart ? 'Since ' + new Date(yStart.d).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : 'Not enough history yet', dY == null ? '' : dY >= 0 ? 'pos' : 'neg')}
+      ${card('Investment gains YTD', invY ? sgn(invY.abs) : '—', invY && invY.pct != null ? pct(invY.pct) + ' return' : 'From your trades', invY ? (invY.abs >= 0 ? 'pos' : 'neg') : '')}
+      ${card('Money you added YTD', addedY == null ? '—' : sgn(addedY), 'Net worth change − investment gains', '')}
+      ${card('Months beating S&P', judged ? `${beatSpx} of ${judged}` : '—', 'Last 12 months, in £')}
+    </div>
+    ${chart}
+    <div class="grid2">
+      <section class="card col g12"><div class="row between wrap g8"><span class="lbl">Goals</span><span class="smuted">${goals.length ? `${goals.filter((x) => goalStatus(x).state === 'on' || goalStatus(x).state === 'done').length} of ${goals.length} on track` : ''}</span></div>
+        ${goals.length ? goals.map((g2) => `<div class="row g8" style="align-items:flex-start"><div style="flex:1;min-width:0">${goalRow(g2)}</div><button class="btn sm danger" data-act="removeGoal" data-arg="${esc(g2.id)}" aria-label="Remove goal ${esc(g2.name)}">✕</button></div>`).join('') : '<span class="empty">No goals yet. Examples: "House deposit £40,000 by Sep 2028" counting your Lifetime ISA, or "£100k net worth".</span>'}
+        <div class="goalform"><label class="sr" for="goalName">Goal name</label><input type="text" id="goalName" placeholder="Goal, e.g. House deposit"><label class="sr" for="goalTarget">Target</label><input type="number" id="goalTarget" placeholder="Target £" min="1"><label class="sr" for="goalDate">Target date</label><input type="month" id="goalDate"><label class="sr" for="goalBasis">Counts</label><select id="goalBasis">${GOAL_BASIS.map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}${t.acc.map((a) => `<option value="${esc(a.id)}">${esc(a.name + ' · ' + a.type)}</option>`).join('')}</select><button class="btn primary" data-act="addGoal">Add goal</button></div>
+        <span class="help">"On track" compares what you need per month with how fast your net worth actually grew over the last 3 months.</span></section>
+      <section class="card col g12"><span class="lbl">The year in review</span>${months.length ? `<div class="kv">
+        <span>Best month</span><span class="mono pos">${best ? new Date(best.from).toLocaleDateString('en-GB', { month: 'long', year: 'numeric' }) + ' · ' + pct(best.pct) : '—'}</span>
+        <span>Worst month</span><span class="mono neg">${worst ? new Date(worst.from).toLocaleDateString('en-GB', { month: 'long', year: 'numeric' }) + ' · ' + pct(worst.pct) : '—'}</span>
+        <span>Investment gains, 12 months</span><span class="mono">${g.y1 ? sgn(g.y1.abs) + (g.y1.pct != null ? ' · ' + pct(g.y1.pct) : '') : '—'}</span>
+        <span>S&amp;P 500, 12 months (£)</span><span class="mono">${perf.bench && perf.bench['^GSPC'] && perf.bench['^GSPC'].y1 != null ? pct(perf.bench['^GSPC'].y1) : '—'}</span>
+        <span>Dividends &amp; interest, 12 months</span><span class="mono">${g.y1 ? gbp(g.y1.dividends, 2) : '—'}</span>
+        <span>Invested (bought − sold), 12 months</span><span class="mono">${g.y1 ? gbp(g.y1.invested) : '—'}</span></div>` : '<span class="empty">Appears once your investment history has synced.</span>'}</section>
+    </div>
+    ${months.length ? `<section class="card col g12" style="overflow-x:auto"><span class="lbl">Month by month</span><table class="t" style="min-width:860px"><thead><tr><th scope="col">Month</th><th scope="col" class="r">Investment gain</th><th scope="col" class="r">Return</th><th scope="col" class="r">S&amp;P 500 (£)</th><th scope="col" class="r">Bought − sold</th><th scope="col" class="r">Dividends</th><th scope="col" class="r">Net worth change</th><th scope="col" class="r">Money added</th></tr></thead><tbody>
+      ${months.map((m) => { const sp = m.bench ? m.bench['^GSPC'] : null; const nw = nwMonth(m.from, m.to); const added = nw != null ? nw - m.abs : null; return `<tr><td>${new Date(m.from).toLocaleDateString('en-GB', { month: 'long', year: 'numeric' })}${m.to >= now - 60000 ? ' <span class="smuted">(so far)</span>' : ''}</td><td class="mono r ${m.abs >= 0 ? 'pos' : 'neg'}">${sgn(m.abs)}</td><td class="mono r ${m.pct == null ? 'smuted' : m.pct >= 0 ? 'pos' : 'neg'}">${m.pct == null ? '—' : pct(m.pct)}</td><td class="mono r ${sp == null ? 'smuted' : m.pct != null && m.pct > sp ? 'cbeat' : 'clag'}">${sp == null ? '—' : pct(sp)}</td><td class="mono r">${gbp(m.invested)}</td><td class="mono r">${gbp(m.dividends, 2)}</td><td class="mono r ${nw == null ? 'smuted' : nw >= 0 ? 'pos' : 'neg'}">${nw == null ? '—' : sgn(nw)}</td><td class="mono r smuted">${added == null ? '—' : sgn(added)}</td></tr>`; }).join('')}
+    </tbody></table><span class="help">Investment gain and return come from your trades (Trading 212 and SnapTrade brokers), so money you add never counts as growth. Net worth change uses the app's daily snapshots; "money added" is the part of that change that wasn't investment growth (savings, salary, transfers, and accounts you connected).</span></section>` : ''}`;
+}
+
 // ---------------------------------------------------------------- Compare: are my holdings performing?
 const CPERIODS = [['d1', 'Today'], ['w1', '1 week'], ['m1', '1 month'], ['ytd', 'YTD'], ['y1', '1 year'], ['all', 'All time']];
 function compareHtml() {
@@ -811,7 +986,7 @@ function compareHtml() {
   for (const x of rows) { const t = th[x.theme] || (th[x.theme] = { abs: 0, base: 0, n: 0 }); t.abs += x.r.abs || 0; t.base += P === 'all' ? (posBy[x.k] ? posBy[x.k].cost : 0) : (x.r.start || 0) + Math.max(0, x.r.invested || 0) / 2; t.n++; }
   const themes = Object.entries(th).map(([name, t]) => ({ name, abs: t.abs, pct: t.base > 1 ? t.abs / t.base * 100 : null, n: t.n })).sort((a, b) => b.abs - a.abs);
   return `<div class="row between wrap g12"><div class="seg" role="group" aria-label="Period">${CPERIODS.map(([k, l]) => `<button class="${P === k ? 'on' : ''}" data-act="cmpP" data-arg="${k}">${l}</button>`).join('')}</div>
-      <div class="row g8" style="align-items:center"><span class="lbl">Benchmark</span><div class="seg" role="group" aria-label="Benchmark">${benches.map(([sym, b]) => `<button class="${B === sym ? 'on' : ''}" data-act="cmpB" data-arg="${esc(sym)}">${esc(b.name)}</button>`).join('') || '<span class="muted">Loading…</span>'}</div></div></div>
+      <div class="row g8" style="align-items:center"><span class="lbl">Benchmark</span><div class="seg" role="group" aria-label="Benchmark">${benches.map(([sym, b]) => `<button class="${B === sym ? 'on' : ''}" data-act="cmpB" data-arg="${esc(sym)}">${esc(b.name)}</button>`).join('') || '<span class="muted" style="padding:0 10px">Downloading benchmarks…</span>'}</div></div></div>
     <div class="perf six">
       ${card('Your portfolio', g ? sgn(g.abs) : '—', g && g.pct != null ? pct(g.pct) + ' · ' + pl : pl, g ? (g.abs >= 0 ? 'pos' : 'neg') : '')}
       ${card(esc(bm.name), pc(bret), 'Same dates, in pounds', bret == null ? '' : bret >= 0 ? 'pos' : 'neg')}
@@ -820,6 +995,8 @@ function compareHtml() {
       ${card('Best contributor', best ? sgn(best.r.abs) : '—', best ? esc(best.pos.name) : '', best && best.r.abs >= 0 ? 'pos' : 'neg')}
       ${card('Biggest drag', worst ? sgn(worst.r.abs) : '—', worst ? esc(worst.pos.name) : '', worst && worst.r.abs >= 0 ? 'pos' : 'neg')}
     </div>
+    ${benchMatrix()}
+    ${benchChart()}
     <div class="grid2">
       <section class="card col g12"><span class="lbl">Accounts vs ${esc(bm.name)} · ${pl}</span>${accts.length ? `<table class="t"><thead><tr><th scope="col">Account</th><th scope="col" class="r">Gain</th><th scope="col" class="r">Return</th><th scope="col" class="r">vs ${esc(bm.name)}</th></tr></thead><tbody>${accts.map(({ a, r }) => { const d = r.pct != null && bret != null ? r.pct - bret : null; return `<tr class="click" data-act="openAcct" data-arg="${esc(a.id)}"><td><span class="row g8">${logo(a, 22)}<span class="t">${esc(acctShort(a))}</span></span></td><td class="mono r ${r.abs >= 0 ? 'pos' : 'neg'}">${sgn(r.abs)}</td><td class="mono r">${pc(r.pct)}</td><td class="mono r ${d == null ? '' : d >= 0 ? 'pos' : 'neg'}">${d == null ? '—' : (d >= 0 ? '+' : '−') + Math.abs(d).toFixed(1) + ' pts'}</td></tr>`; }).join('')}</tbody></table>` : '<span class="empty">No investment accounts yet.</span>'}</section>
       <section class="card col g12"><span class="lbl">Themes vs ${esc(bm.name)} · ${pl}</span>${themes.length ? `<table class="t"><thead><tr><th scope="col">Theme</th><th scope="col" class="r">Holdings</th><th scope="col" class="r">Gain</th><th scope="col" class="r">Return</th><th scope="col" class="r">vs</th></tr></thead><tbody>${themes.map((t) => { const d = t.pct != null && bret != null ? t.pct - bret : null; return `<tr><td><span class="row g8"><i class="cdot" style="background:${themeColour(t.name)}"></i>${esc(t.name)}</span></td><td class="mono r muted">${t.n}</td><td class="mono r ${t.abs >= 0 ? 'pos' : 'neg'}">${sgn(t.abs)}</td><td class="mono r">${pc(t.pct)}</td><td class="mono r ${d == null ? '' : d >= 0 ? 'pos' : 'neg'}">${d == null ? '—' : (d >= 0 ? '+' : '−') + Math.abs(d).toFixed(1)}</td></tr>`; }).join('')}</tbody></table>` : '<span class="empty">No data for this period.</span>'}</section>
@@ -840,9 +1017,10 @@ function compareHtml() {
 function moneyView() {
   const t = totals();
   if (UI.acct) return `<div class="col g16 fade">${pageHead('Net Worth', '')}${accountDetail(UI.acct)}</div>`;
-  const tabs = [['overview', 'Overview'], ['accounts', 'Accounts'], ['investments', 'Investments'], ['compare', 'Compare'], ['markets', 'Markets'], ['allowances', 'Allowances']];
+  const tabs = [['overview', 'Overview'], ['accounts', 'Accounts'], ['investments', 'Investments'], ['compare', 'Compare'], ['progress', 'Progress'], ['markets', 'Markets'], ['allowances', 'Allowances']];
   let body = '';
   if (UI.wtab === 'compare') body = compareHtml();
+  else if (UI.wtab === 'progress') body = progressHtml();
   else if (UI.wtab === 'overview') {
     const cats = Object.entries(t.byCat).sort((a, b) => b[1] - a[1]);
     let acc = 0; const stops = [];
@@ -1093,7 +1271,7 @@ function bankCard() {
 function brokerCard() {
   const S = D.secrets;
   return connCard('snaptrade', 'Brokers & Coinbase · SnapTrade', S.snapKey ? 'Keys saved' : 'Not connected', `<div class="grid2">${set('snapClientId', 'Client ID', 'PERS-…')}${sec('snapKey', 'Consumer key')}</div>`,
-    `<button class="btn primary" data-act="saveConn" data-test="snaptrade">Save &amp; test</button>${S.snapKey ? '<button class="btn" data-act="connectBroker">Link a broker</button><button class="btn danger" data-act="disconnect" data-arg="snaptrade">Disconnect</button>' : ''}`,
+    `<button class="btn primary" data-act="saveConn" data-test="snaptrade">Save &amp; test</button>${S.snapKey ? `<button class="btn" data-act="connectBroker">${/stopped working/.test(((D.cache.status || {}).snaptrade || {}).info || '') ? 'Reconnect' : 'Link a broker'}</button><button class="btn" data-act="refreshBrokers">Refresh data</button><button class="btn danger" data-act="disconnect" data-arg="snaptrade">Disconnect</button>` : ''}`,
     `<ol><li>Create a free personal account at <b>dashboard.snaptrade.com</b> and generate your personal API keys (client ID + consumer key).</li><li>Paste them here and Save &amp; test.</li><li>Press <b>Link a broker</b> — it opens SnapTrade's secure page in your browser. Connect <b>Hargreaves Lansdown</b>, <b>Robinhood</b> and <b>Coinbase</b> one at a time (press Link a broker again for each). Choose read-only if asked.</li><li>Back here, press the sync dot. Balances, holdings and full transaction history come in; the matching manual balances are then ignored automatically. The first history download takes a minute or two.</li></ol>Holdings refresh once a day on SnapTrade's free plan. Nutmeg isn't supported by any free service: keep its balances in Settings → Accounts and import its statements from each Nutmeg account page.`);
 }
 function newsCard() {
@@ -1188,6 +1366,9 @@ function commands() {
     ['System', 'Refresh all connected accounts', () => { closePal(); syncNow(); }],
     ['System', 'Connections and settings', go('settings', { stab: 'connections' })],
     ['System', 'Update manual balances', () => openUpdate()],
+    ['Money', 'Compare with benchmarks', go('money', { wtab: 'compare' })],
+    ['Money', 'Progress & goals', go('money', { wtab: 'progress' })],
+    ['Money', 'Refresh broker data (HL, Robinhood)', () => { closePal(); ACT.refreshBrokers(); }],
     ['System', 'Check for updates', () => { closePal(); ACT.checkUpdates(); }],
     ['System', 'Toggle reduced motion', () => { closePal(); toggleSetting('reducedMotion'); }],
     ...AREA_LIST.filter(([k]) => k !== 'all').map(([k, l]) => ['Tasks', l, go('work', { wtab2: 'tasks', area: k })])
@@ -1364,6 +1545,17 @@ const ACT = {
   openMail: (id) => { const m = (D.cache.mail || []).find((x) => x.id === id); if (m) window.yash.openExternal(m.link); },
   sp: (a) => spotify(a),
   cmpP: (k) => { UI.cmpP = k; render(); },
+  mvR: (k) => { UI.mvR = k; render(); },
+  cmpLine: (k) => { UI.cmpHide = UI.cmpHide || {}; UI.cmpHide[k] = !UI.cmpHide[k]; render(); },
+  refreshBrokers: async () => { toast('Asking your brokers for fresh data…'); const r = await window.yash.brokerRefresh(); toast(r.ok ? r.data : r.error); },
+  addGoal: () => {
+    const g = (id) => $(id) && $(id).value;
+    const name = (g('#goalName') || '').trim(), target = Number(g('#goalTarget')), date = g('#goalDate') || '', basis = g('#goalBasis') || 'networth';
+    if (!name || !(target > 0)) { toast('Give the goal a name and a target amount'); return; }
+    saveLocal({ goals: [...(D.local.goals || []), { id: Math.random().toString(36).slice(2, 9), name, target, date, basis, created: Date.now() }] });
+    toast('Goal added'); render();
+  },
+  removeGoal: (id) => { saveLocal({ goals: (D.local.goals || []).filter((x) => x.id !== id) }); render(); },
   cmpB: (k) => { UI.cmpB = k; render(); },
   hsort: (k) => { const st = hsortState(); const hsort = st.k === k ? { k, dir: -st.dir } : { k, dir: k === 'name' ? 1 : -1 }; saveLocal({ prefs: { ...(D.local.prefs || {}), hsort } }); render(); },
   hdir: () => { const st = hsortState(); saveLocal({ prefs: { ...(D.local.prefs || {}), hsort: { ...st, dir: -st.dir } } }); render(); },
