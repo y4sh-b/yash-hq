@@ -10,6 +10,8 @@ const yahoo = require('./connectors/yahoo');
 const news = require('./connectors/news');
 const perf = require('./perf');
 const setups = require('./setups');
+const imports = require('./imports');
+const shops = require('./connectors/shops');
 const spotify = require('./connectors/spotify');
 const claude = require('./connectors/claude');
 const eb = require('./connectors/enablebanking');
@@ -17,7 +19,7 @@ const snap = require('./connectors/snaptrade');
 
 let emit = () => {};
 let timer = null;
-const last = { cal: 0, fin: 0, quotes: 0, hist: 0, news: 0, trades: 0, movers: 0, setups: 0 };
+const last = { cal: 0, fin: 0, quotes: 0, hist: 0, news: 0, trades: 0, movers: 0, setups: 0, biz: 0, gold: 0, econ: 0 };
 const running = new Set();
 
 const dayKey = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -144,6 +146,7 @@ async function syncFinance() {
   }
   positions = positions.map((p) => ({ ...p, ysym: p.ysym || ysymFor(p) }));
   store.setCache({ accounts, positions, dividends12m });
+  applyImports();
   recordNetWorth();
   computePerf();
 }
@@ -153,9 +156,10 @@ const logoFor = (name) => { const f = LOGOS.find(([re]) => re.test(name || ''));
 const snapCfg = () => (store.settings().snapClientId && store.secret('snapKey') ? { clientId: store.settings().snapClientId, consumerKey: store.secret('snapKey') } : null);
 // How many units of a currency one pound buys (GBX = pence). Null if unknown.
 function gbpPer(ccy, at) {
+  if (ccy === 'GBp') return 100;   // pence: check before upper-casing, or it reads as pounds
   const c = String(ccy || 'GBP').toUpperCase();
   if (c === 'GBP') return 1;
-  if (c === 'GBX' || ccy === 'GBp') return 100;
+  if (c === 'GBX') return 100;
   const k = `GBP${c}=X`;
   const bars = ((store.cache().prices || {})[k] || {}).bars;
   if (at && bars && bars.length) return perf.closeAt(bars, at);
@@ -167,15 +171,35 @@ function ebLinks() { try { return JSON.parse(store.secret('ebSessions') || '[]')
 function ysymFor(p) { const prof = (store.cache().profiles || {})[p.isin || ''] || {}; return yahoo.fromT212(p.ticker) || prof.symbol || null; }
 
 function netWorth() {
-  const live = store.cache().accounts || [];
-  const manual = store.local().manual || [];
-  return live.reduce((s, a) => s + Number(a.bal || 0), 0) + manual.filter((m) => !replacedByLive(m, live)).reduce((s, a) => s + Number(a.bal || 0), 0);
+  const live = (store.cache().accounts || []).filter((a) => !a.excludeNW);
+  const manual = (store.local().manual || []).filter((m) => !m.excludeNW);
+  return live.reduce((s, a) => s + Number(a.bal || 0), 0) + manual.filter((m) => !replacedByLive(m, store.cache().accounts || [])).reduce((s, a) => s + Number(a.bal || 0), 0);
+}
+
+// Accounts filled from a Trading 212 CSV export (SIPPs): holdings valued at today's prices.
+function applyImports() {
+  const c = store.cache(); const L = store.local();
+  const accounts = (c.accounts || []).filter((a) => !a.csv);
+  const positions = (c.positions || []).filter((p) => !String(p.acct).startsWith('csv:'));
+  const familyPositions = [];   // Mum's SIPP: kept apart so it never mixes into your holdings
+  const quotes = c.quotes || {}, prices = c.prices || {};
+  const priceOf = (s) => { const q = quotes[s]; if (q && q.price) return { price: q.price, currency: q.currency || (prices[s] || {}).currency }; const p = prices[s]; return p && p.bars && p.bars.length ? { price: p.bars[p.bars.length - 1].c, currency: p.currency } : null; };
+  for (const [id, imp] of Object.entries(L.imports || {})) {
+    if (!imp || imp.kind !== 't212') continue;
+    const m = (L.manual || []).find((a) => a.id === id); if (!m) continue;
+    try {
+      const r = imports.buildAccount(m, { ...imp, fills: imp.fills.map((f) => ({ ...f, ysym: imports.ysymOf(f) || ysymFor(f) })) }, priceOf, (ccy) => gbpPer(ccy));
+      accounts.push(r.account); (m.excludeNW ? familyPositions : positions).push(...r.positions.map((p) => ({ ...p, ysym: p.ysym || ysymFor(p) })));
+    } catch (e) { setStatus('import:' + id, false, e.message); }
+  }
+  store.setCache({ accounts, positions, familyPositions });
 }
 
 // A manual entry is ignored once the same provider is connected live (e.g. HSBC via open banking).
 function replacedByLive(m, live) {
+  if (live.some((a) => a.csv === m.id)) return true;   // filled from its CSV export
   const n = String(m.name || '').toLowerCase().split(/\s+/)[0];
-  if (!n || m.id === 't212cfd') return false;
+  if (!n || m.id === 't212cfd' || /sipp|pension/i.test(m.type || '')) return false;
   return live.some((a) => /^(eb|snap):/.test(String(a.id)) && String(a.name || '').toLowerCase().includes(n) && (m.cat !== 'Liability' || a.cat === 'Liability'));
 }
 
@@ -247,6 +271,66 @@ async function syncSetups() {
   store.setCache({ setups: { at: Date.now(), scanned: list.length, list: hits.slice(0, 16) } });
 }
 
+// ---------------- Businesses: sales from each connected shop ----------------
+async function syncBusinesses(onlyId) {
+  const conns = store.settings().bizConn || {};
+  const biz = { ...(store.cache().biz || {}) };
+  for (const [id, c] of Object.entries(conns)) {
+    if (onlyId && id !== onlyId) continue;
+    if (!(store.local().businesses || []).some((b) => b.id === id)) continue;
+    const sec = (k) => store.secret(`biz:${id}:${k}`);
+    try {
+      let r;
+      if (c.platform === 'etsy') {
+        let tokens = null; try { tokens = JSON.parse(sec('etsyTokens') || 'null'); } catch (e) { tokens = null; }
+        r = await shops.etsy({ keystring: sec('etsyKey'), secret: sec('etsySecret'), tokens, shopId: (biz[id] && biz[id].info && biz[id].info.shopId) || null });
+        if (r.tokens) store.setSecret(`biz:${id}:etsyTokens`, JSON.stringify(r.tokens));
+      } else if (c.platform === 'shopify') r = await shops.shopify({ shop: c.shop, token: sec('shopifyToken'), clientId: sec('shopifyId'), clientSecret: sec('shopifySecret') });
+      else if (c.platform === 'gumroad') r = await shops.gumroad({ token: sec('gumroadToken') });
+      else if (c.platform === 'stripe') r = await shops.stripe({ key: sec('stripeKey') });
+      else continue;
+      // Everything in £, at today's rate.
+      const sales = r.sales.map((x) => { const per = gbpPer(x.currency) || 1; return { ...x, gbp: x.gross / per, feesGbp: x.fees != null ? x.fees / per : null }; }).sort((a, b) => b.at - a.at).slice(0, 4000);
+      const per = gbpPer((r.info && r.info.currency) || (sales[0] && sales[0].currency) || 'GBP') || 1;
+      biz[id] = { at: Date.now(), platform: c.platform, sales, feesGbp: r.fees != null ? r.fees / per : null, info: r.info, error: '' };
+      setStatus('biz:' + id, true, `${sales.length} sales`);
+    } catch (e) {
+      biz[id] = { ...(biz[id] || {}), platform: c.platform, error: /401|403|invalid_grant|expired/i.test(e.message) ? e.message + ' — reconnect this shop' : e.message, errAt: Date.now() };
+      setStatus('biz:' + id, false, e.message);
+    }
+  }
+  store.setCache({ biz });
+}
+
+// ---------------- Gold desk: levels for the day, and this week's big economic releases ----------------
+async function syncGold() {
+  const d = await yahoo.chart('GC=F', { range: '6mo', interval: '1d' });
+  const bars = d.bars.filter((b) => b.h && b.l && b.c);
+  if (bars.length < 20) throw new Error('Not enough gold prices');
+  let live = null; try { live = await yahoo.intraday('GC=F'); } catch (e) { live = null; }
+  // The last bar is today's session while it trades; levels come from the session before it.
+  const prev = bars[bars.length - 2], today = bars[bars.length - 1];
+  const P = (prev.h + prev.l + prev.c) / 3;
+  const atr = setups.atrSeries(bars).filter((x) => x != null).pop();
+  const wk = bars.slice(-6, -1);
+  store.setCache({ gold: {
+    at: Date.now(), price: live ? live.price : today.c, prev: live && live.prev ? live.prev : prev.c, spark: live ? live.spark.slice(-64) : [],
+    dayHi: today.h, dayLo: today.l, pdh: prev.h, pdl: prev.l, pdc: prev.c, atr,
+    pivots: { R3: prev.h + 2 * (P - prev.l), R2: P + (prev.h - prev.l), R1: 2 * P - prev.l, P, S1: 2 * P - prev.h, S2: P - (prev.h - prev.l), S3: prev.l - 2 * (prev.h - P) },
+    wkHi: Math.max(...wk.map((b) => b.h)), wkLo: Math.min(...wk.map((b) => b.l)),
+    closes: bars.slice(-90).map((b) => ({ t: b.t, c: b.c }))
+  } });
+}
+async function syncEconCalendar() {
+  const r = await fetch('https://nfs.faireconomy.media/ff_calendar_thisweek.json', { signal: AbortSignal.timeout(15000) });
+  if (!r.ok) throw new Error('Calendar ' + r.status);
+  const list = await r.json();
+  const events = (Array.isArray(list) ? list : []).filter((e) => e && (e.impact === 'High' || (e.impact === 'Medium' && e.country === 'USD')))
+    .map((e) => ({ t: Date.parse(e.date), title: String(e.title || '').slice(0, 80), ccy: String(e.country || ''), impact: e.impact, forecast: String(e.forecast || ''), previous: String(e.previous || '') }))
+    .filter((e) => isFinite(e.t)).sort((a, b) => a.t - b.t);
+  store.setCache({ econ: { at: Date.now(), events } });
+}
+
 // UK tax year (6 April to 5 April) containing time t.
 function taxYearStart(t = Date.now()) { const d = new Date(t); const y = d.getMonth() > 3 || (d.getMonth() === 3 && d.getDate() >= 6) ? d.getFullYear() : d.getFullYear() - 1; return new Date(y, 3, 6).getTime(); }
 const SHELTERED = /isa|sipp|pension|lifetime|junior/i;
@@ -305,11 +389,11 @@ function buildRecent() {
   store.setCache({ recent: out.slice(0, 40).map((x) => ({ ...x, acctLabel: (label[x.acct] || {}).name || '', logo: (label[x.acct] || {}).logo || '' })) });
 }
 
-const MONITOR = ['^FTSE', '^FTMC', '^GSPC', '^IXIC', '^DJI', '^GDAXI', '^FCHI', '^STOXX50E', '^NSEI', '^BSESN', '^N225', '^HSI', '000001.SS', '^AXJO', '^GSPTSE', '^BVSP', 'GC=F', 'SI=F', 'BZ=F', 'BTC-USD', 'ETH-USD', 'GBPUSD=X', 'GBPEUR=X', 'GBPINR=X', '^TNX', '^VIX'];
+const MONITOR = ['^FTSE', '^FTMC', '^GSPC', '^IXIC', '^DJI', '^GDAXI', '^FCHI', '^STOXX50E', '^NSEI', '^BSESN', '^N225', '^HSI', '000001.SS', '^AXJO', '^GSPTSE', '^BVSP', 'GC=F', 'SI=F', 'BZ=F', 'BTC-USD', 'ETH-USD', 'SOL-USD', 'XRP-USD', 'GBPUSD=X', 'GBPEUR=X', 'GBPINR=X', '^TNX', '^VIX'];
 
 // Every symbol we need: holdings (including ones sold in the last year), S&P 500 and currency rates.
 function neededSymbols() {
-  const pos = store.cache().positions || [];
+  const pos = [...(store.cache().positions || []), ...(store.cache().familyPositions || [])];
   const hist = store.cache().t212hist || {};
   const fills = Object.values(hist).flatMap((h) => h.fills || []);
   const snapActs = Object.values(store.cache().snaphist || {}).flatMap((h) => h.acts || []).filter((x) => x.ysymHint && x.at > Date.now() - 400 * 86400000);
@@ -331,6 +415,7 @@ async function syncQuotes() {
   }
   store.setCache({ quotes });
   setStatus('market', ok > 0, ok ? `${ok} prices` : err);
+  applyImports();
   computePerf();
 }
 
@@ -433,14 +518,18 @@ function computePerf() {
   const spx = prices['^GSPC'] && prices['^GSPC'].bars;
   if (!spx) return;
   const hist = c.t212hist || {};
-  const accounts = (c.accounts || []).filter((a) => (a.t212 || a.snap) && !a.stale).map((a) => {
-    const h = a.snap ? snapHistory(a, c) : (hist[a.id] || {});
+  const imps = store.local().imports || {};
+  const all = (c.accounts || []).filter((a) => (a.t212 || a.snap || a.csv) && !a.stale).map((a) => {
+    const h = a.snap ? snapHistory(a, c) : a.csv ? (imps[a.csv] || {}) : (hist[a.id] || {});
     return {
       id: a.id, totalValue: a.totalValue || a.bal, unrealised: a.pl, realised: a.realized, cost: a.cost,
-      positions: (c.positions || []).filter((p) => p.acct === a.id).map((p) => ({ ...p, ysym: p.ysym || ysymFor(p) })),
-      fills: (h.fills || []).map((f) => ({ ...f, ysym: f.ysym || ysymFor(f) })), dividends: h.dividends || [], interest: h.interest || [], deposits: h.deposits || []
+      positions: [...(c.positions || []), ...(c.familyPositions || [])].filter((p) => p.acct === a.id).map((p) => ({ ...p, ysym: p.ysym || ysymFor(p) })),
+      fills: (h.fills || []).map((f) => ({ ...f, ysym: f.ysym || (a.csv ? imports.ysymOf(f) : null) || ysymFor(f) })), dividends: h.dividends || [], interest: [...(h.interest || []), ...(h.fees || [])], deposits: h.deposits || [],
+      family: !!a.excludeNW
     };
   });
+  // Family accounts (Mum's SIPP) get their own figures and stay out of your totals.
+  const accounts = all.filter((a) => !a.family), family = all.filter((a) => a.family);
   if (!accounts.length) { store.setCache({ perf: null }); return; }
   const fxFor = (ccy) => { const k = `GBP${ccy}=X`; return prices[k] ? prices[k].bars : null; };
   const benchmarks = {};
@@ -450,7 +539,8 @@ function computePerf() {
     benchmarks[sym] = { name, bars: b.bars, fx: /^GB[Pp]$|^GBX$/i.test(cur) || !cur ? null : fxFor(cur.toUpperCase()) };
   }
   const r = perf.compute({ accounts, prices, fxFor, spx, quotes: c.quotes || {}, benchmarks });
-  r.historyReady = accounts.every((a) => (hist[a.id] && hist[a.id].at) || ((c.snaphist || {})[a.id] && c.snaphist[a.id].at));
+  if (family.length) { const f = perf.compute({ accounts: family, prices, fxFor, spx, quotes: c.quotes || {} }); for (const a of family) r.groups[a.id] = f.groups[a.id]; r.familyHoldings = f.holdings; }
+  r.historyReady = accounts.every((a) => a.id.startsWith('csv:') || (hist[a.id] && hist[a.id].at) || ((c.snaphist || {})[a.id] && c.snaphist[a.id].at));
   if (store.settings().investingSince) { const t = new Date(store.settings().investingSince).getTime(); const p0 = perf.closeAt(spx, t); if (p0) { r.spx.all = (spx[spx.length - 1].c / p0 - 1) * 100; r.spxSince = t; } }
   store.setCache({ perf: r });
   try { buildRecent(); } catch (e) { /* recent trades are optional */ }
@@ -585,6 +675,9 @@ async function tick(force = false) {
   if (force || now - last.cal > mins * 60000) { last.cal = now; jobs.push(guarded('cal', syncCalendars)); }
   if (force || now - last.fin > 30 * 60000) { last.fin = now; jobs.push(guarded('fin', syncFinance)); }
   if (force || now - last.movers > 10 * 60000) { last.movers = now; jobs.push(guarded('movers', syncMovers)); }
+  if (force || now - last.gold > 10 * 60000) { last.gold = now; jobs.push(guarded('gold', syncGold)); }
+  if (force || now - last.econ > 3 * 3600000) { last.econ = now; jobs.push(guarded('econ', syncEconCalendar)); }
+  if (Object.keys(store.settings().bizConn || {}).length && (force || now - last.biz > 60 * 60000)) { last.biz = now; jobs.push(guarded('biz', () => syncBusinesses())); }
   if (jobs.length) {
     emit({ syncing: true });
     await Promise.allSettled(jobs);
@@ -606,7 +699,7 @@ function start(onUpdate) {
 }
 
 module.exports = {
-  MONITOR, BENCHMARKS, MOVERS, syncMovers, syncSetups, regionOf, buildRecent, buildIncomeTax, taxYearStart, replacedByLive, logoFor, ebLinks,
+  MONITOR, BENCHMARKS, MOVERS, syncMovers, syncSetups, regionOf, applyImports, syncBusinesses, syncGold, syncEconCalendar, buildRecent, buildIncomeTax, taxYearStart, replacedByLive, logoFor, ebLinks,
   start, tick, syncTrades, syncProfiles, syncCalendars, syncFinance, syncQuotes, syncNews, syncHistory, computePerf, getSeries, makeBriefing, recordNetWorth, netWorth,
   googleCreds, spotifyCreds, running: () => running.size > 0, stop: () => clearInterval(timer)
 };

@@ -3,6 +3,7 @@ const { app, BrowserWindow, Tray, Menu, ipcMain, nativeImage, shell, globalShort
 const path = require('path');
 const store = require('./src/store');
 const sync = require('./src/sync');
+const imports = require('./src/imports');
 const google = require('./src/connectors/google');
 const spotify = require('./src/connectors/spotify');
 const finance = require('./src/connectors/finance');
@@ -149,10 +150,11 @@ ipcMain.handle('settings:set', ok((patch) => {
 }));
 ipcMain.handle('secret:set', ok((name, value) => { store.setSecret(name, value); push(); return true; }));
 ipcMain.handle('local:set', ok((patch) => {
-  const allowed = ['tasks', 'habits', 'habitLog', 'journal', 'manual', 'allowances', 'focusLog', 'themeOverrides', 'customThemes', 'imports', 'prefs', 'goals'];
+  const allowed = ['tasks', 'habits', 'habitLog', 'journal', 'manual', 'allowances', 'focusLog', 'themeOverrides', 'customThemes', 'imports', 'prefs', 'goals', 'businesses', 'goldJournal'];
   const clean = {};
   for (const k of Object.keys(patch || {})) if (allowed.includes(k)) clean[k] = patch[k];
   store.setLocal(clean);
+  if (clean.imports || clean.manual) { sync.applyImports(); sync.computePerf(); push(); }
   if (clean.manual) sync.recordNetWorth();
   return true;
 }));
@@ -168,9 +170,9 @@ ipcMain.handle('connect:spotify', ok(async () => {
   store.setSecret('spotifyRefresh', refresh); push(); return true;
 }));
 // ---- Open banking (Enable Banking): sign in to your bank in a window; we catch the redirect back.
-function bankWindow(url, redirect) {
+function bankWindow(url, redirect, title = 'Connect your bank') {
   return new Promise((resolve, reject) => {
-    const w = new BrowserWindow({ width: 520, height: 760, parent: win || undefined, modal: false, title: 'Connect your bank', autoHideMenuBar: true, webPreferences: { partition: 'bank-auth', contextIsolation: true, sandbox: true, nodeIntegration: false } });
+    const w = new BrowserWindow({ width: 520, height: 760, parent: win || undefined, modal: false, title, autoHideMenuBar: true, webPreferences: { partition: 'bank-auth', contextIsolation: true, sandbox: true, nodeIntegration: false } });
     let done = false;
     const check = (e, target) => {
       if (done || !String(target).startsWith(redirect)) return;
@@ -182,7 +184,7 @@ function bankWindow(url, redirect) {
     w.webContents.on('will-redirect', check);
     w.webContents.on('will-navigate', check);
     w.webContents.setWindowOpenHandler(({ url: u }) => { if (/^https:/i.test(u)) shell.openExternal(u); return { action: 'deny' }; });
-    w.on('closed', () => { if (!done) reject(new Error('Bank window closed before finishing')); });
+    w.on('closed', () => { if (!done) reject(new Error('The sign-in window was closed before finishing')); });
     w.loadURL(url);
   });
 }
@@ -221,6 +223,63 @@ ipcMain.handle('broker:refresh', ok(async () => {
   const r = await snap.refresh({ clientId: store.settings().snapClientId, consumerKey: store.secret('snapKey') });
   setTimeout(() => { sync.syncFinance().then(() => sync.syncTrades()).then(push).catch(() => {}); }, 20000);
   return r.total ? `Asked ${r.ok} of ${r.total} broker connection(s) to refresh — new data arrives in a minute or two${r.errs.length ? ` (${r.errs[0]})` : ''}` : 'No brokers linked yet';
+}));
+// A CSV export for an account with no API. Trading 212's history export becomes trades, deposits and dividends;
+// anything else goes back to the window, which reads it as a money-in/money-out statement.
+ipcMain.handle('import:csv', ok((id, text, name) => {
+  if (String(text || '').length > 30e6) throw new Error('That file is too large');
+  if (!(store.local().manual || []).some((a) => a.id === id)) throw new Error('Unknown account');
+  const rows = imports.csvRows(text);
+  if (!imports.isT212(rows)) return { kind: 'other' };
+  const add = imports.parseT212(text);
+  const L = store.local(); const prev = (L.imports || {})[id];
+  const merged = imports.mergeT212(prev && prev.kind === 't212' ? prev : null, add);
+  merged.files = [...((prev && prev.kind === 't212' && prev.files) || []), String(name || 'export.csv').slice(0, 80)].slice(-12);
+  merged.at = Date.now();
+  store.setLocal({ imports: { ...(L.imports || {}), [id]: merged } });
+  sync.applyImports(); sync.computePerf(); sync.recordNetWorth(); push();
+  sync.syncQuotes().then(() => sync.syncHistory(true)).then(() => { sync.applyImports(); sync.computePerf(); push(); }).catch(() => {});
+  const acc = (store.cache().accounts || []).find((a) => a.csv === id);
+  return { kind: 't212', trades: merged.fills.length, deposits: merged.deposits.length, dividends: merged.dividends.length, skipped: add.skipped, holdings: (store.cache().positions || []).filter((p) => p.acct === 'csv:' + id).length, value: acc ? acc.bal : 0 };
+}));
+// ---- Businesses: read-only sales from your shops. Keys are encrypted like every other key.
+const shops = require('./src/connectors/shops');
+const bizIdOk = (id) => /^[a-z0-9-]{1,32}$/.test(String(id || '')) && (store.local().businesses || []).some((b) => b.id === id);
+const setConn = (id, v) => { const c = { ...(store.settings().bizConn || {}) }; if (v) c[id] = v; else delete c[id]; store.setSettings({ bizConn: c }); };
+ipcMain.handle('biz:connect', ok(async (id, platform, fields = {}) => {
+  if (!bizIdOk(id)) throw new Error('Unknown business');
+  const v = (k) => String(fields[k] || '').trim();
+  const sec = (k, val) => store.setSecret(`biz:${id}:${k}`, val);
+  if (platform === 'etsy') {
+    if (!v('keystring') || !v('secret')) throw new Error('Enter the keystring and the shared secret from etsy.com/developers/your-apps');
+    sec('etsyKey', v('keystring')); sec('etsySecret', v('secret'));
+    const st = shops.etsyAuthStart(v('keystring'));
+    const r = await bankWindow(st.url, shops.ETSY_REDIRECT, 'Sign in to Etsy');
+    if (r.state !== st.state || !r.code) throw new Error('The Etsy sign-in did not match — try again');
+    sec('etsyTokens', JSON.stringify(await shops.etsyExchange(v('keystring'), r.code, st.verifier)));
+    setConn(id, { platform, at: Date.now() });
+  } else if (platform === 'shopify') {
+    if (!v('shop')) throw new Error('Enter your store, e.g. yourstore.myshopify.com');
+    if (v('token')) sec('shopifyToken', v('token'));
+    else if (v('clientId') && v('clientSecret')) { sec('shopifyId', v('clientId')); sec('shopifySecret', v('clientSecret')); }
+    else throw new Error('Enter the Client ID and secret from the Dev Dashboard (or an existing Admin API token)');
+    setConn(id, { platform, shop: v('shop'), at: Date.now() });
+  } else if (platform === 'gumroad') {
+    if (!v('token')) throw new Error('Enter your Gumroad access token');
+    sec('gumroadToken', v('token')); setConn(id, { platform, at: Date.now() });
+  } else if (platform === 'stripe') {
+    if (!/^rk_(live|test)_/.test(v('key'))) throw new Error('Use a restricted key (it starts rk_live_) with read access to Balance transactions only');
+    sec('stripeKey', v('key')); setConn(id, { platform, at: Date.now() });
+  } else throw new Error('Unknown platform');
+  await sync.syncBusinesses(id); push();
+  const c = (store.cache().biz || {})[id] || {};
+  if (c.error) throw new Error(c.error);
+  return `Connected · ${(c.sales || []).length} sales in the last 2 years`;
+}));
+ipcMain.handle('biz:sync', ok(async (id) => { if (!bizIdOk(id)) throw new Error('Unknown business'); await sync.syncBusinesses(id); push(); const c = (store.cache().biz || {})[id] || {}; if (c.error) throw new Error(c.error); return `${(c.sales || []).length} sales`; }));
+ipcMain.handle('biz:disconnect', ok((id) => {
+  for (const k of ['etsyKey', 'etsySecret', 'etsyTokens', 'shopifyToken', 'shopifyId', 'shopifySecret', 'gumroadToken', 'stripeKey']) store.setSecret(`biz:${id}:${k}`, '');
+  setConn(id, null); const b = { ...(store.cache().biz || {}) }; delete b[id]; store.setCache({ biz: b }); push(); return true;
 }));
 ipcMain.handle('setups:run', ok(async () => {
   await sync.syncSetups(); push();

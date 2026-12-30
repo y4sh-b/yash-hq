@@ -12,7 +12,8 @@ const SECRET_NAMES = [
 ];
 // Each Trading 212 account has its own key pair: t212Key:<id> and t212Secret:<id>
 const T212_SECRET = /^t212(Key|Secret):[a-z0-9-]{1,24}$/;
-const validSecret = (n) => SECRET_NAMES.includes(n) || T212_SECRET.test(n);
+const BIZ_SECRET = /^biz:[a-z0-9-]{1,32}:(etsyKey|etsySecret|etsyTokens|shopifyToken|shopifyId|shopifySecret|gumroadToken|stripeKey)$/;
+const validSecret = (n) => SECRET_NAMES.includes(n) || T212_SECRET.test(n) || BIZ_SECRET.test(n);
 
 const DEFAULTS = {
   settings: {
@@ -81,6 +82,8 @@ const DEFAULTS = {
     imports: {},
     prefs: {},
     goals: [],
+    businesses: [],
+    goldJournal: { trades: [], rules: [], account: 0, riskPct: 1 },
     justUpdated: null,
     migrated: 0,
     aiUsage: { month: '', calls: 0, inTok: 0, outTok: 0, costUSD: 0 },
@@ -139,6 +142,15 @@ function migrate() {
     data.settings.watchlist = Array.from(new Set(wl)).slice(0, 8);
     data.cache.quotes = {};
     L.migrated = 3;
+  }
+  if ((L.migrated || 0) < 4) {
+    // 1.11: your Trading 212 SIPP and Mum's SIPP as their own accounts, filled from Trading 212's CSV export.
+    L.manual = L.manual || [];
+    const own = L.manual.find((a) => /sipp|pension/i.test(`${a.name} ${a.type}`) && !/mum/i.test(`${a.name} ${a.type}`));
+    if (own) { own.cat = 'Pension'; own.logo = own.logo || 'trading212.com'; }
+    else L.manual.push({ id: 't212sipp', name: 'Trading 212', type: 'SIPP', cat: 'Pension', bal: 0, logo: 'trading212.com' });
+    if (!L.manual.some((a) => a.id === 't212sipp-mum')) L.manual.push({ id: 't212sipp-mum', name: 'Trading 212', type: 'Mum SIPP', cat: 'Pension', bal: 0, logo: 'trading212.com', owner: 'Mum', excludeNW: true });
+    L.migrated = 4;
   }
 }
 

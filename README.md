@@ -121,6 +121,15 @@ Logos are each company's own website icon. Change or add one under Settings → 
 
 When the version number in `package.json` changes on `main`, `.github/workflows/release.yml` builds the Windows installer on GitHub and publishes it as a Release (v1.2.0, v1.3.0…). Installed copies of YASH HQ pick it up automatically.
 
+## What's new in 1.11.0
+
+- **CSV imports** for accounts with no live connection: Trading 212 SIPP, a separate **Mum SIPP** (shown under Family, kept out of your net worth), Nutmeg ISA and Lifetime ISA. Re-importing a newer file merges rather than duplicating.
+- **Merged holdings**: the same share held in several accounts (e.g. Rolls-Royce) is added up into one row, with the day's change worked out from the combined value.
+- **"Your stocks today"** on the Command Centre now shows stocks only; crypto has its own panel with your coins plus BTC, ETH, SOL and XRP.
+- **Businesses** section: one page per online shop with a roadmap, goals, products, costs, sales and notes. Read-only sales sync from Etsy, Shopify, Gumroad and Stripe, or CSV and manual entry. Includes a tracker for the £1,000 trading allowance.
+- **Gold trading** desk: live gold levels (pivots, previous day, week range, ATR), this week's big US releases, a position-size calculator, a daily rules checklist with loss limit, and a trade journal with equity curve.
+- Fixed: prices in pence (GBp) from imports are no longer read as pounds.
+
 ## What's new in 1.10.0
 - **Command Centre rebuilt as a terminal**: key-numbers band, commodities/FX/crypto tape, live **world map** (indices coloured by today's move, pulsing markers on open exchanges; switch to *My exposure* to see where your money is by country), world indices for the Americas, Europe and Asia-Pacific including India, performance vs the S&P 500, **today by holding**, allocation, market movers, recent trades, news, goals and the daily verse. Still fully customisable.
 - **Today's gain fixed**: now measured the way brokers do it — each holding from its previous close. Markets that haven't opened today count as unchanged; pence/pound mix-ups in Yahoo data are corrected; any impossible one-day move on a share is ignored and flagged.
