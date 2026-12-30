@@ -296,7 +296,7 @@ function newsHtml() {
   const news = D.cache.news || [];
   const names = (D.cache.positions || []).map((p) => (p.name || '').split(/\s+/)[0]).filter((w) => w && w.length > 3);
   const mine = (n) => names.some((w) => new RegExp(`\\b${w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(n.title));
-  return panel('Top news', news.slice(0, 9).map((n) => `<a class="nrow" href="${esc(n.link)}" data-ext="1"><span class="mono smuted nt nb">${n.at ? hm(n.at) : ''}</span><span class="nsrc">${esc(String(n.source).split(/\s+/)[0])}</span><span class="ntt">${esc(n.title)}${mine(n) ? ' <b class="mine">HOLDING</b>' : ''}</span></a>`).join('') || '<div class="empty" style="padding:14px">Headlines arrive on the next sync.</div>', `<button class="tpr linkbtn" data-act="mtab" data-arg="markets">More →</button>`);
+  return panel('Top news', news.slice(0, 8).map((n) => `<a class="nrow" href="${esc(n.link)}" data-ext="1"><span class="mono smuted nt nb">${n.at ? hm(n.at) : ''}</span><span class="nsrc">${esc(String(n.source).split(/\s+/)[0])}</span><span class="ntt">${esc(n.title)}${mine(n) ? ' <b class="mine">HOLDING</b>' : ''}</span></a>`).join('') || '<div class="empty" style="padding:14px">Headlines arrive on the next sync.</div>', `<button class="tpr linkbtn" data-act="mtab" data-arg="markets">More →</button>`);
 }
 function dayHtml() {
   const nx = upcoming();
@@ -338,7 +338,7 @@ function tradeRow(x, compact) {
     <td class="mono r ${since == null ? 'smuted' : (buy ? since : -since) >= 0 ? 'pos' : 'neg'}" title="${buy ? 'Price change since you bought' : 'Price change since you sold (negative is good)'}">${since == null ? '—' : pct(since)}</td></tr>`;
 }
 function recentHtml() {
-  const list = (D.cache.recent || []).slice(0, 7);
+  const list = (D.cache.recent || []).slice(0, 8);
   return panel('Recent trades', list.length ? `<table class="tt"><colgroup><col style="width:52%"><col style="width:16%"><col><col></colgroup><thead><tr><th>Holding</th><th></th><th class="r">Amount</th><th class="r">Since</th></tr></thead><tbody>${list.map((x) => tradeRow(x, true)).join('')}</tbody></table>` : `<div class="empty" style="padding:14px">Your latest buys and sells from Trading 212, HL and Robinhood appear here once their history has synced.</div>`, `<button class="tpr linkbtn" data-act="mtab" data-arg="investments">All →</button>`);
 }
 // ---------- Market movers (large UK and US companies) ----------
@@ -431,6 +431,12 @@ const CODES = { 'Recent trades': 'TRD', 'Top news': 'NEWS', Goals: 'GOAL', Today
 const panel = (title, body, right = '', cls = '', code = '') => `<section class="tp ${cls}"><header><span class="tph">${code || CODES[title] ? `<b class="fn">${code || CODES[title]}</b>` : ''}<span class="tpt">${title}</span></span>${right}</header><div class="tpb">${body}</div></section>`;
 
 // ---------- KPI band ----------
+function bizTile(tile) {
+  const list = typeof BZ === 'function' ? BZ() : [];
+  if (!list.length) return tile('Businesses', '—', 'Add your first shop', '', 'data-act="go" data-arg="biz"');
+  const st = list.map((b) => bizStats(b)); const m = st.reduce((t, x) => t + x.cur.rev, 0), o = st.reduce((t, x) => t + x.cur.orders, 0);
+  return tile('Businesses · this month', gbp(m), `${o} order${o === 1 ? '' : 's'} · ${list.length} business${list.length === 1 ? '' : 'es'}`, '', 'data-act="go" data-arg="biz"');
+}
 function heroHtml() {
   const t = totals(); const perf = D.cache.perf || {}; const g = (perf.groups || {}).all || {}; const sp = perf.spx || {};
   const inv = totals().acc.filter(isInv); const invVal = inv.reduce((s, a) => s + Number(a.bal || 0), 0);
@@ -447,7 +453,7 @@ function heroHtml() {
     ${tile('Invested', gbp(invVal), all && all.abs != null ? `<span class="${chgCls(all.abs)}">${sgn(all.abs)}</span> all time${all.pct != null ? ` (${pct(all.pct)})` : ''}` : `${inv.length} accounts`, '', 'data-act="mtab" data-arg="investments"')}
     ${tile('Year to date', ytd && ytd.pct != null ? pct(ytd.pct) : '—', ytd ? `<span class="${chgCls(ytd.abs)}">${sgn(ytd.abs)}</span> · S&amp;P ${pctOr(sp.ytd)}` : '', ytd ? chgCls(ytd.pct) : '', 'data-act="mtab" data-arg="compare"')}
     ${tile('Cash', gbp(t.byCat.Cash || 0), `${t.acc.filter((a) => a.cat === 'Cash').length} accounts`, '', 'data-act="mtab" data-arg="accounts"')}
-    ${tile('Crypto', gbp(t.byCat.Crypto || 0), cryptoDay ? `<span class="${chgCls(cryptoDay)}">${sgn(cryptoDay)}</span> today` : 'Bitcoin ' + pctOr((D.cache.quotes['BTC-USD'] || {}).changePct), '', 'data-act="mtab" data-arg="investments"')}
+    ${bizTile(tile)}
   </section>${ins || (perf.suspect && perf.suspect.length) ? `<div class="heronote">${ins ? `<span>${ins}</span>` : ''}${perf.suspect && perf.suspect.length ? `<span>Ignored a bad price for ${esc(perf.suspect.join(', '))} in today's figure.</span>` : ''}</div>` : ''}`;
 }
 
@@ -561,11 +567,11 @@ function contribHtml() {
   }
   const list = [...byKey.values()].map((x) => ({ ...x, value: x.items.reduce((s, i) => s + i.value, 0), d: combinePer(x.items).d1 })).filter((x) => x.d && Math.abs(x.d.abs) >= 0.005);
   const total = list.reduce((s, x) => s + x.d.abs, 0);
-  if (!list.length) return panel('Your stocks today', `<div class="empty" style="padding:14px">No moves yet today — the markets you hold haven't traded since yesterday's close.</div>`, '', '', 'PNL');
-  const ups = list.filter((x) => x.d.abs > 0).sort((a, b) => b.d.abs - a.d.abs).slice(0, 5);
-  const downs = list.filter((x) => x.d.abs < 0).sort((a, b) => a.d.abs - b.d.abs).slice(0, 5);
+  if (!list.length) return panel('Your positions today', `<div class="empty" style="padding:14px">No moves yet today — the markets you hold haven't traded since yesterday's close.</div>`, '', '', 'PNL');
+  const ups = list.filter((x) => x.d.abs > 0).sort((a, b) => b.d.abs - a.d.abs).slice(0, 4);
+  const downs = list.filter((x) => x.d.abs < 0).sort((a, b) => a.d.abs - b.d.abs).slice(0, 4);
   const row = (x) => `<tr class="click" data-act="mtab" data-arg="investments"><td><span class="row g8">${holdingLogo(x.p, 20)}<span class="t">${esc(x.name)}</span>${x.n > 1 ? `<span class="smuted" title="Held in ${x.n} accounts, added together">×${x.n}</span>` : ''}</span></td><td class="mono r smuted">${gbp(x.value)}</td><td class="mono r ${chgCls(x.d.abs)}">${sgn(x.d.abs)}</td><td class="mono r ${chgCls(x.d.pct)}">${pctOr(x.d.pct)}</td></tr>`;
-  return panel('Your stocks today', `<table class="tt"><colgroup><col style="width:46%"><col><col><col></colgroup><tbody>${ups.length ? `<tr class="grp"><td colspan="4">Helping</td></tr>${ups.map(row).join('')}` : ''}${downs.length ? `<tr class="grp"><td colspan="4">Hurting</td></tr>${downs.map(row).join('')}` : ''}</tbody></table><div class="smuted" style="padding:8px 12px">Shares and funds, each counted once across your accounts (×2 = held in 2 accounts). Change since each market's previous close; crypto is in its own panel.</div>`, `<span class="tpr mono ${chgCls(total)}">${sgn(total)}</span>`, '', 'PNL');
+  return panel('Your positions today', `<table class="tt"><colgroup><col style="width:46%"><col><col><col></colgroup><tbody>${ups.length ? `<tr class="grp"><td colspan="4">Helping</td></tr>${ups.map(row).join('')}` : ''}${downs.length ? `<tr class="grp"><td colspan="4">Hurting</td></tr>${downs.map(row).join('')}` : ''}</tbody></table><div class="smuted" style="padding:8px 12px">Biggest moves since each market's last close. Same holding in several accounts is added up (×2); crypto is in its own panel.</div>`, `<span class="tpr mono ${chgCls(total)}">${sgn(total)}</span>`, '', 'PNL');
 }
 
 // ---------- Crypto ----------
@@ -615,7 +621,7 @@ function setupsHtml() {
   const list = (S.list || []).slice(0, 10);
   const rows = list.map((x) => { const bt = x.backtest || {}; return `<tr class="click" data-act="pickSym" data-arg="${esc(x.sym)}"><td><div class="col" style="min-width:0"><span class="row g8"><span class="t">${esc(x.name)}</span>${x.held ? '<b class="mine">HELD</b>' : ''}</span><span class="mono smuted">${esc(x.sym)} · ${REG_LABEL[x.region] || ''}</span></div></td><td><span class="chip ${x.setup === 'Breakout' ? 'brk' : 'pb'}">${x.setup}</span></td><td>${spark(x.spark, 72, 22)}</td><td class="mono r">${fmtCcy(x.price, x.currency)}</td><td class="mono r neg">${fmtCcy(x.stop, x.currency)}<small>−${x.riskPct.toFixed(1)}%</small></td><td class="mono r pos">${fmtCcy(x.target, x.currency)}<small>+${(2 * x.riskPct).toFixed(1)}%</small></td><td class="mono r">${bt.signals ? Math.round(bt.winRate) + '%' : '—'}<small>${bt.signals || 0} past</small></td><td class="r"><span class="score"><i style="width:${x.score}%"></i></span><span class="mono">${x.score}</span></td></tr>`; }).join('');
   return panel('Swing setups', list.length ? `<div style="overflow-x:auto"><table class="tt setups"><colgroup><col style="width:21%"><col style="width:10%"><col style="width:11%"><col><col><col><col><col style="width:12%"></colgroup><thead><tr><th>Stock</th><th>Setup</th><th>60 days</th><th class="r">Price</th><th class="r">Stop</th><th class="r">Target</th><th class="r" title="How often this exact rule hit its target before its stop on this stock in the last 2 years">Hit rate</th><th class="r">Score</th></tr></thead><tbody>${rows}</tbody></table></div>` : `<div class="empty" style="padding:14px">No stocks match the rules right now — that's normal in choppy or falling markets.</div>`,
-    scan, '', 'SWNG').replace('</div></section>', `<div class="smuted setnote">Screened ${S.scanned} stocks ${ago(S.at)}. <b>Pullback</b>: uptrend (price above a rising 50-day average, 50-day above 200-day) dipping back to the 20-day average with RSI 38–58. <b>Breakout</b>: close above the 20-day high on 1.5× normal volume. Stop under the recent swing low; target = 2× the risk. Hit rate = how often the same rule reached its target before its stop on that stock over the past 2 years; only rules that made money overall on that stock are shown. A rules-based screen, not advice or a forecast — size positions so a stop-out is affordable.</div></div></section>`);
+    scan, '', 'SWNG').replace('</div></section>', `<div class="smuted setnote" title="Pullback: uptrend (price above a rising 50-day average, 50-day above 200-day) dipping back to the 20-day average with RSI 38–58. Breakout: close above the 20-day high on 1.5× normal volume. Stop under the recent swing low; target = 2× the risk. Hit rate = how often the same rule reached its target before its stop on that stock over the past 2 years; only rules that made money overall on that stock are shown. A rules-based screen, not advice or a forecast — size positions so a stop-out is affordable.">Screened ${S.scanned} stocks ${ago(S.at)} · stop under the swing low, target 2× the risk · hover for the rules. A screen, not advice.</div></div></section>`);
 }
 
 // ---------- Market movers (UK, Europe, US, India) ----------
@@ -639,27 +645,26 @@ function marketMoversHtml() {
 // ---------- Widget registry & customisable layout ----------
 const WIDGETS = {
   hero: { name: 'Key numbers', html: () => heroHtml(), span: 12 },
+  news: { name: 'Top news', html: () => newsHtml(), span: 4 },
+  contrib: { name: 'Your positions today', html: () => contribHtml(), span: 4 },
+  recent: { name: 'Recent trades', html: () => recentHtml(), span: 4 },
   tape: { name: 'Commodities, FX & crypto tape', html: () => tapeHtml(), span: 12 },
   map: { name: 'World map', html: () => worldMapHtml(), span: 8 },
   wei: { name: 'World indices', html: () => weiHtml(), span: 4 },
   perf: { name: 'Performance vs S&P 500', html: () => perfHtml(), span: 4 },
-  contrib: { name: 'Your stocks today', html: () => contribHtml(), span: 4 },
-  crypto: { name: 'Crypto', html: () => cryptoHtml(), span: 4 },
-  alloc: { name: 'Allocation', html: () => allocationHtml(), span: 4 },
-  gold: { name: 'Gold desk', html: () => goldWidgetHtml(), span: 4 },
-  biz: { name: 'Businesses', html: () => bizWidgetHtml(), span: 4 },
-  setups: { name: 'Swing setups', html: () => setupsHtml(), span: 8 },
   movers: { name: 'Market movers', html: () => marketMoversHtml(), span: 4 },
-  recent: { name: 'Recent trades', html: () => recentHtml(), span: 4 },
-  news: { name: 'Top news', html: () => newsHtml(), span: 4 },
-  goals: { name: 'Goals', html: () => goalsHtml(true), span: 4 },
+  crypto: { name: 'Crypto', html: () => cryptoHtml(), span: 4 },
+  setups: { name: 'Swing setups', html: () => setupsHtml(), span: 8 },
+  gold: { name: 'Gold desk', html: () => goldWidgetHtml(), span: 4 },
   verse: { name: 'Daily verse', html: () => verseStrip(), span: 12 },
+  alloc: { name: 'Allocation', html: () => allocationHtml(), span: 4, off: true },
+  biz: { name: 'Businesses', html: () => bizWidgetHtml(), span: 4, off: true },
   agenda: { name: 'Calendar', html: () => dayHtml(), span: 4, off: true },
   priorities: { name: 'Priorities', html: () => prioritiesHtml(), span: 4, off: true },
   habits: { name: 'Habits & focus', html: () => habitsHtml(), span: 4, off: true },
   spotify: { name: 'Now playing', html: () => spotifyHtml(), span: 4, off: true }
 };
-const LAYOUT_V = 2;
+const LAYOUT_V = 3;   // 1.12: new default order; older saved layouts start fresh
 const DEFAULT_LAYOUT = Object.entries(WIDGETS).map(([id, w]) => ({ id, span: w.span, hidden: !!w.off }));
 function homeLayout() {
   const P = D.local.prefs || {};
@@ -692,11 +697,9 @@ function homeView() {
     <div class="wgrid ${edit ? 'editing' : ''}" id="wgrid">${cells}</div>
   </div>`;
 }
-// Pack panels tightly: each spans as many 8px rows as its height needs.
+// Kept for callers; layout is handled by CSS rows.
 function packGrid() {
-  const g = $('#wgrid'); if (!g) return;
-  const rowH = 8, gap = 10;
-  g.querySelectorAll('.w').forEach((el) => { el.style.gridRowEnd = 'span 1'; const h = el.scrollHeight; el.style.gridRowEnd = `span ${Math.max(1, Math.ceil((h + gap) / (rowH + gap)))}`; });
+  // Panels now sit in aligned rows (CSS grid, each row as tall as its tallest panel), so nothing to pack.
 }
 let packObs = null;
 function wireGrid() {

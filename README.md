@@ -121,6 +121,12 @@ Logos are each company's own website icon. Change or add one under Settings → 
 
 When the version number in `package.json` changes on `main`, `.github/workflows/release.yml` builds the Windows installer on GitHub and publishes it as a Release (v1.2.0, v1.3.0…). Installed copies of YASH HQ pick it up automatically.
 
+## What's new in 1.12.0
+
+- **Command Centre redesigned** into clear rows that line up: key numbers → top news, your positions today and recent trades → markets tape → world map with world indices beside it → performance, market movers and crypto → swing setups and gold desk → daily verse.
+- Goals moved off the Command Centre (they live on Progress). Allocation and Businesses panels are hidden by default; a Businesses figure sits in the key numbers instead of a repeated crypto total. Anything can be brought back with Customise.
+- Saved layouts from older versions reset once to the new order.
+
 ## What's new in 1.11.0
 
 - **CSV imports** for accounts with no live connection: Trading 212 SIPP, a separate **Mum SIPP** (shown under Family, kept out of your net worth), Nutmeg ISA and Lifetime ISA. Re-importing a newer file merges rather than duplicating.
