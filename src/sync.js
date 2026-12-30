@@ -9,6 +9,7 @@ const finance = require('./connectors/finance');
 const yahoo = require('./connectors/yahoo');
 const news = require('./connectors/news');
 const perf = require('./perf');
+const setups = require('./setups');
 const spotify = require('./connectors/spotify');
 const claude = require('./connectors/claude');
 const eb = require('./connectors/enablebanking');
@@ -16,7 +17,7 @@ const snap = require('./connectors/snaptrade');
 
 let emit = () => {};
 let timer = null;
-const last = { cal: 0, fin: 0, quotes: 0, hist: 0, news: 0, trades: 0, movers: 0 };
+const last = { cal: 0, fin: 0, quotes: 0, hist: 0, news: 0, trades: 0, movers: 0, setups: 0 };
 const running = new Set();
 
 const dayKey = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -199,23 +200,51 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 // The market monitor on the Command Centre.
 // Benchmarks for the Compare page (returns measured in pounds).
 const BENCHMARKS = { '^GSPC': 'S&P 500', 'VWRL.L': 'FTSE All-World', '^FTSE': 'FTSE 100', '^IXIC': 'Nasdaq Composite', 'GC=F': 'Gold' };
-// A fixed universe of large UK and US companies for the "market movers" panel.
+// A fixed universe of the largest companies in each region for the "market movers" panel and the screener.
 const MOVERS = {
   uk: { 'AZN.L': 'AstraZeneca', 'SHEL.L': 'Shell', 'HSBA.L': 'HSBC', 'ULVR.L': 'Unilever', 'BP.L': 'BP', 'RR.L': 'Rolls-Royce', 'BA.L': 'BAE Systems', 'GSK.L': 'GSK', 'LSEG.L': 'LSEG', 'BARC.L': 'Barclays', 'LLOY.L': 'Lloyds', 'VOD.L': 'Vodafone', 'RIO.L': 'Rio Tinto', 'GLEN.L': 'Glencore', 'NG.L': 'National Grid', 'TSCO.L': 'Tesco', 'DGE.L': 'Diageo', 'REL.L': 'RELX', 'IAG.L': 'IAG', 'BT-A.L': 'BT Group', 'NWG.L': 'NatWest', 'III.L': '3i', 'PRU.L': 'Prudential', 'AAL.L': 'Anglo American' },
-  us: { AAPL: 'Apple', MSFT: 'Microsoft', NVDA: 'NVIDIA', AMZN: 'Amazon', GOOGL: 'Alphabet', META: 'Meta', TSLA: 'Tesla', AVGO: 'Broadcom', JPM: 'JPMorgan', NFLX: 'Netflix', AMD: 'AMD', PLTR: 'Palantir', COIN: 'Coinbase', LLY: 'Eli Lilly', V: 'Visa', 'BRK-B': 'Berkshire Hathaway', WMT: 'Walmart', XOM: 'ExxonMobil', ORCL: 'Oracle', UBER: 'Uber', HOOD: 'Robinhood', SHOP: 'Shopify', ARM: 'Arm', MSTR: 'Strategy' }
+  eu: { 'ASML.AS': 'ASML', 'SAP.DE': 'SAP', 'MC.PA': 'LVMH', 'SIE.DE': 'Siemens', 'TTE.PA': 'TotalEnergies', 'ALV.DE': 'Allianz', 'SAN.PA': 'Sanofi', 'OR.PA': "L'Oréal", 'AIR.PA': 'Airbus', 'NOVO-B.CO': 'Novo Nordisk', 'NESN.SW': 'Nestlé', 'ROG.SW': 'Roche', 'NOVN.SW': 'Novartis', 'DTE.DE': 'Deutsche Telekom', 'SU.PA': 'Schneider Electric', 'IBE.MC': 'Iberdrola', 'ITX.MC': 'Inditex', 'ENEL.MI': 'Enel', 'UCG.MI': 'UniCredit', 'BNP.PA': 'BNP Paribas', 'RHM.DE': 'Rheinmetall', 'ADYEN.AS': 'Adyen', 'INGA.AS': 'ING', 'SAF.PA': 'Safran' },
+  us: { AAPL: 'Apple', MSFT: 'Microsoft', NVDA: 'NVIDIA', AMZN: 'Amazon', GOOGL: 'Alphabet', META: 'Meta', TSLA: 'Tesla', AVGO: 'Broadcom', JPM: 'JPMorgan', NFLX: 'Netflix', AMD: 'AMD', PLTR: 'Palantir', COIN: 'Coinbase', LLY: 'Eli Lilly', V: 'Visa', 'BRK-B': 'Berkshire Hathaway', WMT: 'Walmart', XOM: 'ExxonMobil', ORCL: 'Oracle', UBER: 'Uber', HOOD: 'Robinhood', SHOP: 'Shopify', ARM: 'Arm', MSTR: 'Strategy' },
+  in: { 'RELIANCE.NS': 'Reliance Industries', 'TCS.NS': 'Tata Consultancy', 'HDFCBANK.NS': 'HDFC Bank', 'INFY.NS': 'Infosys', 'ICICIBANK.NS': 'ICICI Bank', 'BHARTIARTL.NS': 'Bharti Airtel', 'SBIN.NS': 'State Bank of India', 'ITC.NS': 'ITC', 'LT.NS': 'Larsen & Toubro', 'HINDUNILVR.NS': 'Hindustan Unilever', 'BAJFINANCE.NS': 'Bajaj Finance', 'KOTAKBANK.NS': 'Kotak Mahindra Bank', 'AXISBANK.NS': 'Axis Bank', 'MARUTI.NS': 'Maruti Suzuki', 'SUNPHARMA.NS': 'Sun Pharma', 'ADANIENT.NS': 'Adani Enterprises', 'TITAN.NS': 'Titan', 'ASIANPAINT.NS': 'Asian Paints', 'WIPRO.NS': 'Wipro', 'HCLTECH.NS': 'HCLTech', 'NTPC.NS': 'NTPC', 'ONGC.NS': 'ONGC', 'ULTRACEMCO.NS': 'UltraTech Cement', 'M&M.NS': 'Mahindra & Mahindra' }
 };
+const REGION_INDEX = { uk: '^FTSE', eu: '^STOXX50E', us: '^GSPC', in: '^NSEI' };
+const regionOf = (sym) => (/\.L$/.test(sym) ? 'uk' : /\.(NS|BO)$/.test(sym) ? 'in' : /\.(DE|PA|AS|MI|MC|SW|CO|BR|ST|HE|OL|LS|IR|VI)$/.test(sym) ? 'eu' : 'us');
+
+// Run tasks a few at a time (polite to Yahoo, much faster than one by one).
+async function pool(items, n, fn) {
+  const out = []; let i = 0;
+  await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => { while (i < items.length) { const k = i++; try { out[k] = await fn(items[k]); } catch (e) { out[k] = null; } await wait(120); } }));
+  return out;
+}
+
 async function syncMovers() {
   const out = { at: Date.now() };
   for (const [region, list] of Object.entries(MOVERS)) {
-    const rows = [];
-    for (const [sym, name] of Object.entries(list)) {
-      try { const q = await yahoo.quote(sym); if (isFinite(q.changePct) && q.price) rows.push({ sym, name, price: q.price, changePct: q.changePct, currency: q.currency }); } catch (e) { /* skip one bad symbol */ }
-      await wait(150);
-    }
-    rows.sort((a, b) => b.changePct - a.changePct);
-    out[region] = rows;
+    const syms = Object.keys(list);
+    const res = await pool(syms, 4, (s) => yahoo.intraday(s));
+    out[region] = res.map((q, k) => (q && q.price && q.changePct != null && isFinite(q.changePct) ? { sym: syms[k], name: list[syms[k]], price: q.price, prev: q.prev, changePct: q.changePct, currency: q.currency, marketTime: q.marketTime, spark: q.spark.slice(-40) } : null)).filter(Boolean).sort((a, b) => b.changePct - a.changePct);
   }
   store.setCache({ movers: out });
+}
+
+// Swing setups across the regions' largest companies and your own shares (refreshed twice a day).
+async function syncSetups() {
+  const c = store.cache();
+  const uni = {};
+  for (const [r, list] of Object.entries(MOVERS)) for (const [s, n] of Object.entries(list)) uni[s] = { sym: s, name: n, region: r };
+  for (const p of c.positions || []) { const y = p.ysym; if (y && p.kind !== 'crypto' && !/-(USD|GBP|EUR)$/.test(y) && !uni[y]) uni[y] = { sym: y, name: p.name, region: regionOf(y) }; }
+  const idx = {};
+  for (const s of Object.values(REGION_INDEX)) { try { idx[s] = (await yahoo.chart(s, { range: '2y', interval: '1d' })).bars; } catch (e) { /* screen without relative strength */ } }
+  const list = Object.values(uni);
+  const held = new Set((c.positions || []).map((p) => p.ysym));
+  const res = await pool(list, 3, async (u) => {
+    const ch = await yahoo.chart(u.sym, { range: '2y', interval: '1d' });
+    const a = setups.analyse(ch.bars, idx[REGION_INDEX[u.region]]);
+    return a ? { ...u, ...a, currency: ch.currency, held: held.has(u.sym) } : null;
+  });
+  // Keep only rules with a positive track record on that stock (or too little history to judge).
+  const hits = res.filter(Boolean).filter((x) => x.backtest.signals < 3 || x.backtest.avgR > 0).sort((a, b) => b.score - a.score);
+  store.setCache({ setups: { at: Date.now(), scanned: list.length, list: hits.slice(0, 16) } });
 }
 
 // UK tax year (6 April to 5 April) containing time t.
@@ -276,7 +305,7 @@ function buildRecent() {
   store.setCache({ recent: out.slice(0, 40).map((x) => ({ ...x, acctLabel: (label[x.acct] || {}).name || '', logo: (label[x.acct] || {}).logo || '' })) });
 }
 
-const MONITOR = ['^FTSE', '^FTMC', '^GSPC', '^IXIC', '^DJI', '^GDAXI', '^N225', 'GC=F', 'BZ=F', 'BTC-USD', 'GBPUSD=X', 'GBPEUR=X', '^TNX', '^VIX'];
+const MONITOR = ['^FTSE', '^FTMC', '^GSPC', '^IXIC', '^DJI', '^GDAXI', '^FCHI', '^STOXX50E', '^NSEI', '^BSESN', '^N225', '^HSI', '000001.SS', '^AXJO', '^GSPTSE', '^BVSP', 'GC=F', 'SI=F', 'BZ=F', 'BTC-USD', 'ETH-USD', 'GBPUSD=X', 'GBPEUR=X', 'GBPINR=X', '^TNX', '^VIX'];
 
 // Every symbol we need: holdings (including ones sold in the last year), S&P 500 and currency rates.
 function neededSymbols() {
@@ -551,15 +580,16 @@ async function tick(force = false) {
   const now = Date.now();
   const mins = Number(store.settings().syncMinutes || 15);
   const jobs = [];
-  if (force || now - last.quotes > 15 * 60000) { last.quotes = now; jobs.push(guarded('quotes', syncQuotes)); }
+  if (force || now - last.quotes > 5 * 60000) { last.quotes = now; jobs.push(guarded('quotes', syncQuotes)); }
   if (force || now - last.news > 30 * 60000) { last.news = now; jobs.push(guarded('news', syncNews)); }
   if (force || now - last.cal > mins * 60000) { last.cal = now; jobs.push(guarded('cal', syncCalendars)); }
   if (force || now - last.fin > 30 * 60000) { last.fin = now; jobs.push(guarded('fin', syncFinance)); }
-  if (force || now - last.movers > 30 * 60000) { last.movers = now; jobs.push(guarded('movers', syncMovers)); }
+  if (force || now - last.movers > 10 * 60000) { last.movers = now; jobs.push(guarded('movers', syncMovers)); }
   if (jobs.length) {
     emit({ syncing: true });
     await Promise.allSettled(jobs);
     if (force || now - last.trades > 6 * 3600000) { last.trades = now; guarded('trades', syncTrades).catch(() => {}).then(() => emit({})); } // runs alongside — the first download can take a few minutes
+    if (now - last.setups > 12 * 3600000 && (!store.cache().setups || now - store.cache().setups.at > 12 * 3600000)) { last.setups = now; guarded('setups', syncSetups).catch(() => {}).then(() => emit({})); }
     if (force || now - last.hist > 60 * 60000) { last.hist = now; await guarded('profiles', syncProfiles); await guarded('hist', () => syncHistory(false)); }
     store.setCache({ lastSync: Date.now() });
   }
@@ -576,7 +606,7 @@ function start(onUpdate) {
 }
 
 module.exports = {
-  MONITOR, BENCHMARKS, MOVERS, syncMovers, buildRecent, buildIncomeTax, taxYearStart, replacedByLive, logoFor, ebLinks,
+  MONITOR, BENCHMARKS, MOVERS, syncMovers, syncSetups, regionOf, buildRecent, buildIncomeTax, taxYearStart, replacedByLive, logoFor, ebLinks,
   start, tick, syncTrades, syncProfiles, syncCalendars, syncFinance, syncQuotes, syncNews, syncHistory, computePerf, getSeries, makeBriefing, recordNetWorth, netWorth,
   googleCreds, spotifyCreds, running: () => running.size > 0, stop: () => clearInterval(timer)
 };

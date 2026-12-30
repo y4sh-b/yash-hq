@@ -3,6 +3,13 @@
 const HOSTS = ['https://query1.finance.yahoo.com', 'https://query2.finance.yahoo.com'];
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36';
 
+// Factor that puts x in the same unit as ref (×100 or ÷100 when they are 100× apart, pence vs pounds).
+function unitFix(x, ref) {
+  if (!x || !ref) return 1;
+  const r = x / ref;
+  return r > 30 ? 0.01 : r < 1 / 30 ? 100 : 1;
+}
+
 async function chart(symbol, { range = '2y', interval = '1d' } = {}) {
   let lastErr;
   for (const host of HOSTS) {
@@ -20,16 +27,21 @@ async function chart(symbol, { range = '2y', interval = '1d' } = {}) {
         if (q.close == null || q.close[i] == null) continue;
         bars.push({ t: ts[i] * 1000, o: q.open[i], h: q.high[i], l: q.low[i], c: q.close[i], v: q.volume ? q.volume[i] || 0 : 0 });
       }
-      // Yahoo sometimes mixes pence and pounds on London listings; put stray bars back in the right unit.
-      for (let i = 1; i < bars.length; i++) {
-        const r0 = bars[i].c / bars[i - 1].c;
-        if (r0 > 50 || r0 < 0.02) { const k = r0 > 50 ? 0.01 : 100; for (const f of ['o', 'h', 'l', 'c']) if (bars[i][f] != null) bars[i][f] *= k; }
-      }
       const m = r.meta || {};
+      const price = Number(m.regularMarketPrice != null ? m.regularMarketPrice : (bars.length ? bars[bars.length - 1].c : 0));
+      // Yahoo sometimes mixes pence and pounds on London listings. Put every bar in the same unit as
+      // today's price, working backwards from the most recent one.
+      let ref = price || (bars.length ? bars[bars.length - 1].c : 0);
+      for (let i = bars.length - 1; i >= 0; i--) {
+        const k = unitFix(bars[i].c, ref);
+        if (k !== 1) for (const f of ['o', 'h', 'l', 'c']) if (bars[i][f] != null) bars[i][f] *= k;
+        ref = bars[i].c;
+      }
+      let prevClose = Number(m.chartPreviousClose != null ? m.chartPreviousClose : m.previousClose) || null;
+      if (prevClose && price) prevClose *= unitFix(prevClose, price);
       return {
         symbol, name: m.longName || m.shortName || symbol, currency: m.currency || '', exchange: m.exchangeName || '',
-        price: Number(m.regularMarketPrice != null ? m.regularMarketPrice : (bars.length ? bars[bars.length - 1].c : 0)),
-        marketTime: (m.regularMarketTime || 0) * 1000, bars
+        price, prevClose, marketTime: (m.regularMarketTime || 0) * 1000, tz: m.exchangeTimezoneName || '', bars
       };
     } catch (e) { lastErr = e; }
   }
@@ -44,8 +56,17 @@ async function quote(symbol) {
   // Previous close = last daily bar from an earlier date than the latest session.
   const lastDay = b.length ? new Date(b[b.length - 1].t).toDateString() : '';
   const prevBar = [...b].reverse().find((x) => new Date(x.t).toDateString() !== lastDay);
-  const prev = prevBar ? prevBar.c : NaN;
+  let prev = prevBar ? prevBar.c : NaN;
+  if (prev && price) prev *= unitFix(prev, price);
   return { symbol, name: c.name, currency: c.currency, price, prev: prev || null, changePct: prev ? (price / prev - 1) * 100 : 0, at: Date.now(), marketTime: c.marketTime };
+}
+
+// Today's session for one symbol: last price, previous close and a 15-minute sparkline.
+async function intraday(symbol) {
+  const c = await chart(symbol, { range: '1d', interval: '15m' });
+  const price = c.price || (c.bars.length ? c.bars[c.bars.length - 1].c : 0);
+  const prev = c.prevClose;
+  return { symbol, name: c.name, currency: c.currency, price, prev, changePct: prev ? (price / prev - 1) * 100 : null, marketTime: c.marketTime, at: Date.now(), spark: c.bars.map((b) => Math.round(b.c * 10000) / 10000) };
 }
 
 // Trading 212 ticker → Yahoo symbol. AAPL_US_EQ → AAPL, VUSAl_EQ → VUSA.L, SAPd_EQ → SAP.DE.
@@ -79,4 +100,4 @@ async function profile(q, preferSymbol) {
   throw lastErr || new Error('Yahoo search unavailable');
 }
 
-module.exports = { chart, quote, profile, fromT212, NAMES };
+module.exports = { intraday, unitFix, chart, quote, profile, fromT212, NAMES };

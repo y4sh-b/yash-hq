@@ -32,34 +32,59 @@ function periodStarts(now) {
   return { d1: today, w1: now - 7 * DAY, m1: now - 30 * DAY, ytd: new Date(y, 0, 1).getTime(), y1: now - 365 * DAY };
 }
 
+// Factor that puts x in the same unit as ref (pence vs pounds are 100× apart).
+function unitFix(x, ref) { if (!x || !ref) return 1; const r = x / ref; return r > 30 ? 0.01 : r < 1 / 30 ? 100 : 1; }
+const MAX_DAY_MOVE = 0.35; // a bigger one-day move on a share or fund is treated as a data error
+
 // One instrument: how to turn "shares on date t" into £ on date t.
-function makeInstrument(key, { qtyNow, valueNow, refGbp, refAt }, series, fx, livePrice) {
+// quote = latest Yahoo quote { price, prev (previous close), marketTime } if fresh.
+function makeInstrument(key, { qtyNow, valueNow, refGbp, refAt, crypto }, series, fx, quote) {
   const bars = series && series.bars && series.bars.length ? series.bars : null;
   const fxBars = fx && fx.length ? fx : null;
-  // Reference point: now (from Trading 212's own valuation) or the last trade for sold holdings.
+  // Reference point: now (from the broker's own valuation) or the last trade for sold holdings.
   const gbpRef = qtyNow > 1e-9 ? valueNow / qtyNow : refGbp;
   const tRef = qtyNow > 1e-9 ? null : refAt;
-  const pRef = bars ? (tRef == null ? (livePrice || bars[bars.length - 1].c) : closeAt(bars, tRef)) : null;
+  const lastBar = bars ? bars[bars.length - 1].c : null;
+  let live = quote && quote.price ? quote.price : null;
+  if (live && lastBar) live *= unitFix(live, lastBar);
+  const pRef = bars ? (tRef == null ? (live || lastBar) : closeAt(bars, tRef)) : null;
   const fxRef = fxBars ? (tRef == null ? fxBars[fxBars.length - 1].c : closeAt(fxBars, tRef)) : 1;
-  return {
-    key, priced: !!bars,
+  const m = {
+    key, priced: !!bars, suspect: false,
+    // Bars are stamped at the session open (crypto at 00:00 UTC), so "price at t" is the last bar
+    // that started strictly before t — never a session that begins exactly at t.
     gbpAt(t) {
       if (!bars || !pRef) return gbpRef; // no price history: hold value flat (flows still correct)
-      const p = closeAt(bars, t);
-      const f = fxBars ? closeAt(fxBars, t) : 1;
+      const p = closeAt(bars, t - 1);
+      const f = fxBars ? closeAt(fxBars, t - 1) : 1;
       return gbpRef * (p / pRef) * (fxRef / f);
+    },
+    // Value per share at the start of "today" = previous close, the way brokers show the day's change.
+    // If the market hasn't traded since t (e.g. US shares before New York opens), the price hasn't moved.
+    dayStartGbp(t) {
+      if (qtyNow <= 1e-9) return m.gbpAt(t);
+      const fxMove = fxBars ? fxRef / closeAt(fxBars, t - 1) : 1;
+      let g;
+      if (quote && quote.price && quote.prev) {
+        let prev = quote.prev * unitFix(quote.prev, quote.price);
+        g = quote.marketTime >= t ? gbpRef * (prev / quote.price) * fxMove : gbpRef * fxMove;
+      } else g = m.gbpAt(t);
+      if (!g || !isFinite(g)) return gbpRef;
+      if (!crypto && Math.abs(gbpRef / g - 1) > MAX_DAY_MOVE) { m.suspect = true; return gbpRef; }
+      return g;
     }
   };
+  return m;
 }
 
 // Build a valuation model for one account.
-function accountModel(acct, prices, fxFor, quotes) {
+function accountModel(acct, prices, fxFor, quotes, now = Date.now()) {
   const fills = (acct.fills || []).slice().sort((a, b) => a.at - b.at);
   const byKey = {};
   const keyOf = (x) => x.isin || x.ticker;
   for (const p of acct.positions || []) {
     const k = keyOf(p);
-    byKey[k] = { key: k, ticker: p.ticker, isin: p.isin, name: p.name, ysym: p.ysym, ccy: p.ccy, qtyNow: Number(p.qty) || 0, valueNow: Number(p.value) || 0, fills: [] };
+    byKey[k] = { key: k, ticker: p.ticker, isin: p.isin, name: p.name, ysym: p.ysym, ccy: p.ccy, kind: p.kind, qtyNow: Number(p.qty) || 0, valueNow: Number(p.value) || 0, fills: [] };
   }
   for (const f of fills) {
     const k = keyOf(f);
@@ -74,21 +99,23 @@ function accountModel(acct, prices, fxFor, quotes) {
     const cur = series && series.currency ? String(series.currency) : '';
     const fx = /^GB[Pp]$|^GBX$/i.test(cur) || !cur ? null : fxFor(cur.toUpperCase());
     const q = h.ysym && quotes ? quotes[h.ysym] : null;
-    const live = q && Date.now() - q.at < 2 * 3600000 ? q.price : null;
-    const model = makeInstrument(h.key, { qtyNow: h.qtyNow, valueNow: h.valueNow, refGbp: last ? Math.abs(last.net) / Math.max(1e-9, last.qty) : 0, refAt: last ? last.at : null }, series, fx, live);
+    const fresh = q && now - q.at < 6 * 3600000 ? q : null;
+    const crypto = h.kind === 'crypto' || /-(USD|GBP|EUR|USDT)$/.test(h.ysym || '');
+    const model = makeInstrument(h.key, { qtyNow: h.qtyNow, valueNow: h.valueNow, refGbp: last ? Math.abs(last.net) / Math.max(1e-9, last.qty) : 0, refAt: last ? last.at : null, crypto }, series, fx, fresh);
     // Shares moved in or out with no cash (e.g. an ISA transfer): value them at that day's price.
-    for (const f of h.fills) if (f.transfer) f.net = f.qty * model.gbpAt(f.at);
+    for (const f of h.fills) if (f.transfer) f.net = f.qty * model.gbpAt(f.at + 1); // price on the transfer day
     return { ...h, model };
   });
   const qtyAt = (h, t) => { let q = h.qtyNow; for (const f of h.fills) if (f.at > t) q -= (f.side === 'BUY' ? 1 : -1) * f.qty; return q > 1e-9 ? q : 0; };
   const valueAt = (t) => inst.reduce((s, h) => { const q = qtyAt(h, t); return q ? s + q * h.model.gbpAt(t) : s; }, 0);
+  const valueAtDay = (t) => inst.reduce((s, h) => { const q = qtyAt(h, t); return q ? s + q * h.model.dayStartGbp(t) : s; }, 0);
   const valueNow = inst.reduce((s, h) => s + h.valueNow, 0);
   const allFills = inst.flatMap((h) => h.fills);
   const flows = allFills.map((f) => ({ at: f.at, amt: (f.side === 'BUY' ? 1 : -1) * Math.abs(f.net) }));
   // Income: dividends (per holding) and interest on cash (account only).
   const divs = [...(acct.dividends || []), ...(acct.interest || [])].map((d) => ({ at: d.at, amt: Number(d.amount != null ? d.amount : d.amt) || 0, ticker: d.ticker || '' }));
   const transfers = allFills.filter((f) => f.transfer).map((f) => ({ at: f.at, amt: (f.side === 'BUY' ? 1 : -1) * f.net }));
-  return { inst, qtyAt, valueAt, valueNow, flows, divs, transfers, incomplete, unpriced: inst.filter((h) => !h.model.priced && (h.qtyNow > 0 || h.fills.length)).map((h) => h.ticker) };
+  return { inst, qtyAt, valueAt, valueAtDay, valueNow, flows, divs, transfers, incomplete, unpriced: inst.filter((h) => !h.model.priced && (h.qtyNow > 0 || h.fills.length)).map((h) => h.ticker) };
 }
 
 // Prepare one holding's trades: drop stock splits (price history is already split-adjusted) and restate
@@ -115,11 +142,11 @@ function normaliseFills(h) {
   return broken;
 }
 
-function periodResult(models, t, now) {
+function periodResult(models, t, now, day = false) {
   let vStart = 0, vEnd = 0, cf = 0, wcf = 0, dv = 0;
   const span = Math.max(1, now - t);
   for (const m of models) {
-    vStart += m.valueAt(t); vEnd += m.valueNow;
+    vStart += day ? m.valueAtDay(t) : m.valueAt(t); vEnd += m.valueNow;
     for (const f of m.flows) if (f.at > t && f.at <= now) { cf += f.amt; wcf += f.amt * ((now - f.at) / span); }
     for (const d of m.divs) if (d.at > t && d.at <= now) dv += d.amt;
   }
@@ -148,9 +175,9 @@ function dietzPct(gain, base, vStart, vEnd, cf) {
 }
 
 // One holding's gain over a period (money-weighted, including trades and its dividends).
-function holdingPeriod(m, h, t, now) {
+function holdingPeriod(m, h, t, now, day = false) {
   const span = Math.max(1, now - t);
-  const vStart = m.qtyAt(h, t) * h.model.gbpAt(t);
+  const vStart = m.qtyAt(h, t) * (day ? h.model.dayStartGbp(t) : h.model.gbpAt(t));
   let cf = 0, wcf = 0, dv = 0;
   for (const f of h.fills) if (f.at > t && f.at <= now) { const a = (f.side === 'BUY' ? 1 : -1) * Math.abs(f.net); cf += a; wcf += a * ((now - f.at) / span); }
   for (const d of m.divs) if (d.ticker && d.ticker === h.ticker && d.at > t && d.at <= now) dv += d.amt;
@@ -192,8 +219,8 @@ function twrSeries(models, spx, now) {
 function holdingReturns(h, starts, now) {
   const out = {};
   if (!h.model.priced || h.qtyNow <= 0) return out;
-  const gNow = h.model.gbpAt(now + DAY);
-  for (const k of Object.keys(starts)) { const g = h.model.gbpAt(starts[k]); out[k] = g ? { pct: (gNow / g - 1) * 100, abs: h.valueNow * (1 - g / gNow) } : null; }
+  const gNow = h.valueNow / h.qtyNow; // the broker's own price now
+  for (const k of Object.keys(starts)) { const g = k === 'd1' ? h.model.dayStartGbp(starts[k]) : h.model.gbpAt(starts[k]); out[k] = g ? { pct: (gNow / g - 1) * 100, abs: h.valueNow * (1 - g / gNow) } : null; }
   return out;
 }
 
@@ -207,10 +234,10 @@ function benchChange(b, t, now) {
 
 function compute({ accounts, prices, fxFor, spx, quotes, benchmarks = {}, now = Date.now() }) {
   const starts = periodStarts(now);
-  const models = accounts.map((a) => ({ id: a.id, m: accountModel(a, prices, fxFor, quotes), a }));
+  const models = accounts.map((a) => ({ id: a.id, m: accountModel(a, prices, fxFor, quotes, now), a }));
   const groups = { all: {} };
-  for (const k of Object.keys(starts)) groups.all[k] = periodResult(models.map((x) => x.m), starts[k], now);
-  for (const x of models) { groups[x.id] = {}; for (const k of Object.keys(starts)) groups[x.id][k] = periodResult([x.m], starts[k], now); }
+  for (const k of Object.keys(starts)) groups.all[k] = periodResult(models.map((x) => x.m), starts[k], now, k === 'd1');
+  for (const x of models) { groups[x.id] = {}; for (const k of Object.keys(starts)) groups[x.id][k] = periodResult([x.m], starts[k], now, k === 'd1'); }
   // All time: account value (incl. cash) − net deposits.
   let nd = 0, base = 0, haveDeposits = false, firstDeposit = Infinity;
   for (const x of models) {
@@ -238,7 +265,7 @@ function compute({ accounts, prices, fxFor, spx, quotes, benchmarks = {}, now = 
   const contrib = {};
   for (const x of models) for (const h of x.m.inst) {
     const per = {};
-    for (const k of Object.keys(starts)) per[k] = holdingPeriod(x.m, h, starts[k], now);
+    for (const k of Object.keys(starts)) per[k] = holdingPeriod(x.m, h, starts[k], now, k === 'd1');
     if (Object.values(per).some(Boolean)) contrib[x.id + '|' + h.ticker] = { acct: x.id, ticker: h.ticker, isin: h.isin, ysym: h.ysym, name: h.name || h.ticker, value: h.valueNow, held: h.qtyNow > 0, priced: h.model.priced, per };
   }
   const bench = {};
@@ -268,7 +295,8 @@ function compute({ accounts, prices, fxFor, spx, quotes, benchmarks = {}, now = 
     const base = closeAt(b.bars, t0) / (b.fx && b.fx.length ? closeAt(b.fx, t0) : 1);
     benchSeries[sym] = series.map(([t]) => { const v = closeAt(b.bars, t) / (b.fx && b.fx.length ? closeAt(b.fx, t) : 1); return base ? Math.round(v / base * 10000) / 100 : null; });
   }
-  return { at: now, starts, groups, spx: spxOut, spxSince: since, holdings, contrib, bench, benchSeries, monthly, checks, series, unpriced, method: 'trades' };
+  const suspect = Array.from(new Set(models.flatMap((x) => x.m.inst.filter((h) => h.model.suspect).map((h) => h.name || h.ticker))));
+  return { at: now, starts, groups, suspect, spx: spxOut, spxSince: since, holdings, contrib, bench, benchSeries, monthly, checks, series, unpriced, method: 'trades' };
 }
 
-module.exports = { compute, closeAt, periodStarts };
+module.exports = { compute, closeAt, periodStarts, unitFix };

@@ -19,6 +19,7 @@ contextBridge.exposeInMainWorld('yash', {
   bankRemove: (name) => call('bank:remove', name),
   brokerConnect: () => call('broker:connect'),
   brokerRefresh: () => call('broker:refresh'),
+  runSetups: () => call('setups:run'),
   series: (s) => call('market:series', s),
   spotifyNow: () => call('spotify:now'),
   spotifyControl: (a, arg) => call('spotify:control', a, arg),

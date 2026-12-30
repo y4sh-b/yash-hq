@@ -5,7 +5,7 @@
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const gbp = (n, dp = 0) => (n < 0 ? '−£' : '£') + Math.abs(Number(n) || 0).toLocaleString('en-GB', { minimumFractionDigits: dp, maximumFractionDigits: dp });
-const pct = (n) => (n >= 0 ? '+' : '−') + Math.abs(n).toFixed(1) + '%';
+const pct = (n) => (n >= 0 || Math.abs(n) < 0.05 ? '+' : '−') + Math.abs(n).toFixed(1) + '%';
 const hm = (ms) => new Date(ms).toTimeString().slice(0, 5);
 const dayStart = (off = 0) => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), d.getDate() + off).getTime(); };
 const dayKey = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -99,7 +99,7 @@ function greeting() { const h = new Date().getHours(); return h < 12 ? 'Good mor
 function upcoming() { const now = Date.now(); return events().filter((e) => !e.allDay && e.end > now).slice(0, 6); }
 
 // ---------------------------------------------------------------- shell
-const SECTIONS = [['home', 'Command Centre'], ['money', 'Net Worth'], ['work', 'Work'], ['dharma', 'Dharma'], ['settings', 'Settings']];
+const SECTIONS = [['home', 'Command Centre'], ['money', 'Net Worth'], ['dharma', 'Dharma'], ['settings', 'Settings']];
 const MARK = (s = 34) => `<svg width="${s}" height="${s}" viewBox="0 0 48 48" aria-hidden="true"><defs><linearGradient id="mkb" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#80E4FF" stop-opacity=".9"/><stop offset=".55" stop-color="#80E4FF" stop-opacity=".08"/><stop offset="1" stop-color="#80E4FF" stop-opacity=".35"/></linearGradient></defs><rect x="1.5" y="1.5" width="45" height="45" rx="13" fill="#0B0F16" stroke="url(#mkb)" stroke-width="1.2"/><path d="M13.5 12.5 L24 25 L34.5 12.5" fill="none" stroke="#F2F5F9" stroke-width="4.4" stroke-linecap="square"/><path d="M24 24 V35.5" stroke="#F2F5F9" stroke-width="4.4" stroke-linecap="square"/><rect x="29.5" y="32.6" width="6.5" height="3" rx=".6" fill="#80E4FF"/></svg>`;
 
 function render(quiet = false) {
@@ -123,7 +123,7 @@ function topbarHtml() {
   return `<header class="topbar">
     <button class="brandbtn" data-act="go" data-arg="home" aria-label="Yash's Command Centre">${MARK(34)}<span class="wm"><b>YASH</b><small>Command Centre</small></span></button>
     <nav class="sections" aria-label="Sections">${SECTIONS.map(([id, l], i) => `<button class="${UI.view === id ? 'on' : ''}" data-act="go" data-arg="${id}" title="${l} · press ${i + 1}"${UI.view === id ? ' aria-current="page"' : ''}>${l}</button>`).join('')}</nav>
-    <div class="tbr">${u.state === 'ready' ? `<button class="updpill" data-act="installUpdate">Update ${esc(u.version)} · Restart</button>` : ''}
+    <div class="tbr"><div class="clocks" id="clocks">${clocksHtml()}</div>${u.state === 'ready' ? `<button class="updpill" data-act="installUpdate">Update ${esc(u.version)} · Restart</button>` : ''}
       <button class="iconbtn2" data-act="syncNow" title="${esc(tip)}" aria-label="${esc(tip)}"><span class="dot ${D.syncing ? 'pulse' : ''}" style="background:${health};box-shadow:0 0 8px ${health};margin:0"></span></button>
       <button class="iconbtn2" data-act="openPal" aria-label="Search and commands, Ctrl K" title="Search and commands · Ctrl K">${svgIcon('M11 4a7 7 0 1 0 0 14a7 7 0 1 0 0-14M20 20l-3.5-3.5', 17, 1.8)}</button>
       <button class="orb sm ${UI.orb}" data-act="openAI" aria-label="Open YASH AI"><span class="r1"></span><span class="r2"></span><span class="core"></span></button></div>
@@ -136,16 +136,6 @@ function pageHead(title, sub, right = '') {
 }
 function subTabs(cur, act, list) { return `<div class="tabs">${list.map(([k, l]) => `<button class="${cur === k ? 'on' : ''}" data-act="${act}" data-arg="${k}">${l}</button>`).join('')}</div>`; }
 
-function headline() {
-  const parts = [];
-  const pf = D.cache.perf && D.cache.perf.groups && D.cache.perf.groups.all && D.cache.perf.groups.all.d1;
-  const sp = D.cache.perf && D.cache.perf.spx && D.cache.perf.spx.d1;
-  if (pf && pf.pct != null) parts.push(`Investments ${sgn(pf.abs)} (${pct(pf.pct)}) today${sp != null ? `, S&P 500 ${pct(sp)}` : ''}.`);
-  const nx = upcoming()[0];
-  if (nx) parts.push(`Next: ${esc(nx.title)} at ${hm(nx.start)}${nx.start >= dayStart(1) ? (nx.start < dayStart(2) ? ' tomorrow' : ' on ' + new Date(nx.start).toLocaleDateString('en-GB', { weekday: 'long' })) : ''}.`);
-  if (!parts.length) parts.push('Connect your accounts in Settings and this becomes your live morning view.');
-  return parts.join(' ');
-}
 function fmtPrice(p) { return p >= 1000 ? p.toLocaleString('en-GB', { maximumFractionDigits: 0 }) : p >= 10 ? p.toFixed(2) : p.toFixed(4); }
 
 // Spotify lives on the Command Centre as a panel (not in the top bar).
@@ -172,7 +162,6 @@ function spotifyHtml() {
 function viewHtml() {
   if (UI.view === 'home') return homeView();
   if (UI.view === 'money') return moneyView();
-  if (UI.view === 'work') return workView();
   if (UI.view === 'dharma') return dharmaView();
   if (UI.view === 'settings') return settingsView();
   return homeView();
@@ -263,6 +252,8 @@ function logo(a, size = 34) {
 document.addEventListener('error', (e) => {
   const img = e.target;
   if (!img || img.tagName !== 'IMG' || !img.dataset.logo) return;
+  const next = (img.dataset.next || '').split(' ').filter(Boolean);
+  if (next.length) { img.dataset.next = next.slice(1).join(' '); img.src = next[0]; return; }
   const box = img.parentElement; const tint = img.dataset.tint || '#80E4FF';
   box.className = 'badge'; box.style.background = hexA(tint, 0.12); box.style.color = tint; box.textContent = img.dataset.ini;
 }, true);
@@ -273,14 +264,6 @@ const HOLIDAYS = {
   US: ['2026-12-25', '2027-01-01', '2027-01-18', '2027-02-15', '2027-03-26', '2027-05-31', '2027-06-18', '2027-07-05', '2027-09-06', '2027-11-25', '2027-12-24']
 };
 const HALF = { LSE: { '2026-12-24': 750, '2026-12-31': 750, '2027-12-24': 750, '2027-12-31': 750 }, US: { '2026-12-24': 780, '2027-11-26': 780 } };
-const MARKETS = [
-  { id: 'LSE', name: 'London · LSE', tz: 'Europe/London', open: 480, close: 990, hol: 'LSE', idx: '^FTSE' },
-  { id: 'NYSE', name: 'New York · NYSE', tz: 'America/New_York', open: 570, close: 960, pre: 240, post: 1200, hol: 'US', idx: '^DJI' },
-  { id: 'NASDAQ', name: 'Nasdaq', tz: 'America/New_York', open: 570, close: 960, pre: 240, post: 1200, hol: 'US', idx: '^IXIC' },
-  { id: 'XETRA', name: 'Frankfurt · Xetra', tz: 'Europe/Berlin', open: 540, close: 1050, hol: null, idx: '^GDAXI' },
-  { id: 'TSE', name: 'Tokyo · TSE', tz: 'Asia/Tokyo', open: 540, close: 930, hol: null, idx: '^N225' },
-  { id: 'CRYPTO', name: 'Crypto', tz: 'UTC', always: true, idx: 'BTC-USD' }
-];
 const TZF = {};
 function zoned(tz, ts = Date.now()) {
   const f = TZF[tz] || (TZF[tz] = new Intl.DateTimeFormat('en-GB', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', weekday: 'short' }));
@@ -305,46 +288,7 @@ function session(m, ts = Date.now()) {
   const why = !today ? (m.hol && HOLIDAYS[m.hol].includes(z.key) ? 'Holiday' : 'Weekend') : 'Closed';
   return { state: 'closed', label: why === 'Closed' ? 'Closed' : `Closed · ${why}`, local: z.hm, sub: wait != null ? `Opens in ${dur(wait)}` : '' };
 }
-function sessionsStrip() {
-  const Q = D.cache.quotes || {};
-  return `<div class="sessions" id="sessions">${MARKETS.map((m) => { const s = session(m); const q = Q[m.idx]; return `<div class="sess ${s.state}"><div class="row between"><span class="sname">${esc(m.name)}</span><span class="mono smuted nb">${s.local}</span></div><div class="row between"><span class="sstate"><i></i>${s.label}</span>${q ? `<span class="mono ${q.changePct >= 0 ? 'pos' : 'neg'}" style="font-size:12px">${pct(q.changePct)}</span>` : ''}</div><span class="mono smuted nb">${s.sub}</span></div>`; }).join('')}</div>`;
-}
-
 // ---------------------------------------------------------------- Command Centre (terminal layout)
-const MONITOR = [['UK', [['^FTSE', 'FTSE 100'], ['^FTMC', 'FTSE 250']]], ['US', [['^GSPC', 'S&P 500'], ['^IXIC', 'Nasdaq'], ['^DJI', 'Dow Jones']]], ['World', [['^GDAXI', 'DAX'], ['^N225', 'Nikkei 225']]], ['Rates & vol', [['^TNX', 'US 10Y yield'], ['^VIX', 'VIX']]], ['Commodities', [['GC=F', 'Gold'], ['BZ=F', 'Brent crude']]], ['FX & crypto', [['GBPUSD=X', 'GBP/USD'], ['GBPEUR=X', 'GBP/EUR'], ['BTC-USD', 'Bitcoin']]]];
-const panel = (title, body, right = '', cls = '') => `<section class="tp ${cls}"><header><span>${title}</span>${right}</header><div class="tpb">${body}</div></section>`;
-function monitorHtml() {
-  const Q = D.cache.quotes || {};
-  const rows = MONITOR.map(([grp, list]) => `<tr class="grp"><td colspan="4">${grp}</td></tr>` + list.map(([sym, name]) => { const q = Q[sym]; const ch = q && q.prev ? q.price - q.prev : q ? q.price * q.changePct / (100 + q.changePct) : null; return `<tr class="click" data-act="pickSym" data-arg="${esc(sym)}"><td>${esc(name)}</td><td class="mono r">${q ? fmtPrice(q.price) : '—'}</td><td class="mono r ${q && ch >= 0 ? 'pos' : 'neg'}">${q && ch != null ? (ch >= 0 ? '+' : '−') + fmtPrice(Math.abs(ch)) : ''}</td><td class="mono r">${q ? `<span class="${q.changePct >= 0 ? 'pos' : 'neg'}">${pct(q.changePct)}</span>` : ''}</td></tr>`; }).join('')).join('');
-  const at = Object.values(Q).reduce((m, q) => Math.max(m, q.at || 0), 0);
-  return panel('Markets', `<table class="tt"><colgroup><col style="width:36%"><col><col><col style="width:18%"></colgroup><thead><tr><th>Instrument</th><th class="r">Last</th><th class="r">Chg</th><th class="r">%</th></tr></thead><tbody>${rows}</tbody></table>`, `<span class="tpr">${at ? 'Yahoo · ' + ago(at) : 'Loading…'}</span>`);
-}
-function portfolioHtml() {
-  const perf = D.cache.perf;
-  const t212 = accounts().filter(isInv);
-  const value = t212.reduce((s, a) => s + Number(a.bal || 0), 0);
-  if (!t212.length) return panel('Portfolio', `<div class="empty" style="padding:14px">Connect Trading 212 or a broker to see real gains here. <button class="linkbtn" data-act="settingsTab" data-arg="connections">Connect →</button></div>`);
-  const g = perf && perf.groups ? perf.groups.all : null;
-  const rows = GKEYS.map(([k, l]) => { const c = g && g[k]; const sp = perf && perf.spx ? perf.spx[k] : null; const d0 = c && c.pct != null && sp != null ? c.pct - sp : null; const diff = d0 != null && Math.abs(d0) < 0.05 ? 0 : d0; return `<tr><td>${l}</td><td class="mono r ${c ? (c.abs >= 0 ? 'pos' : 'neg') : ''}">${c ? sgn(c.abs) : '—'}</td><td class="mono r ${c && c.pct != null ? (c.pct >= 0 ? 'pos' : 'neg') : ''}">${c && c.pct != null ? pct(c.pct) : '—'}</td><td class="mono r">${sp != null ? pct(sp) : '—'}</td><td class="mono r ${!diff ? '' : diff > 0 ? 'pos' : 'neg'}">${diff == null ? '—' : diff === 0 ? '0.0' : (diff > 0 ? '+' : '−') + Math.abs(diff).toFixed(1)}</td></tr>`; }).join('');
-  const brokers = Array.from(new Set(t212.map((a) => a.t212 ? 'Trading 212' : a.name)));
-  return panel(`Portfolio · ${esc(brokers.length > 2 ? brokers.length + ' brokers' : brokers.join(' + '))}`, `<div class="pfhead click" data-act="mtab" data-arg="investments"><span class="mono" style="font-size:30px;letter-spacing:-.02em">${gbp(value, 2)}</span><span class="smuted">${t212.length} account${t212.length > 1 ? 's' : ''} · ${(D.cache.positions || []).length} holdings</span></div>
-    <table class="tt"><thead><tr><th>Period</th><th class="r">Gain</th><th class="r">Return</th><th class="r">S&amp;P</th><th class="r">vs</th></tr></thead><tbody>${rows}</tbody></table>
-    ${perf && perf.historyReady === false ? '<div class="smuted" style="padding:8px 12px">Downloading trade history… figures firm up shortly.</div>' : ''}`, `<button class="tpr linkbtn" data-act="mtab" data-arg="investments">Details →</button>`);
-}
-function moversHtml() {
-  const hp = (D.cache.perf || {}).holdings || {};
-  const list = (D.cache.positions || []).map((p) => ({ p, h: (hp[p.acct + '|' + p.ticker] || {}).d1 })).filter((x) => x.h && isFinite(x.h.pct));
-  if (!list.length) return panel('Your movers today', '<div class="empty" style="padding:14px">Appears once prices for your holdings have synced.</div>');
-  list.sort((a, b) => b.h.pct - a.h.pct);
-  const pick = list.length > 8 ? [...list.slice(0, 4), ...list.slice(-4)] : list;
-  return panel('Your movers today', `<table class="tt"><colgroup><col style="width:44%"><col><col><col></colgroup><tbody>${pick.map(({ p, h }) => `<tr class="click" data-act="mtab" data-arg="investments"><td><span class="row g8">${holdingLogo(p, 20)}<span class="t">${esc(p.name)}</span></span></td><td class="mono r">${gbp(p.value)}</td><td class="mono r ${h.abs >= 0 ? 'pos' : 'neg'}">${sgn(h.abs)}</td><td class="mono r ${h.pct >= 0 ? 'pos' : 'neg'}">${pct(h.pct)}</td></tr>`).join('')}</tbody></table><div class="pfoot">${PARQET}</div>`);
-}
-function wealthHtml() {
-  const t = totals();
-  const cats = Object.entries(t.byCat).sort((a, b) => b[1] - a[1]).slice(0, 5);
-  return panel('Net worth', `<div class="pfhead click" data-act="go" data-arg="money"><span class="mono" style="font-size:30px;letter-spacing:-.02em">${gbp(t.nw)}</span><span class="smuted">${gbp(t.assets)} assets · <span class="neg">${gbp(t.liab)}</span> owed</span></div>
-    <table class="tt"><tbody>${cats.map(([k, v]) => `<tr><td><span class="row g8"><i class="cdot" style="background:${CAT_COLOR[k] || '#8996A8'}"></i>${esc(k)}</span></td><td class="mono r">${gbp(v)}</td><td class="mono r smuted">${t.assets ? (v / t.assets * 100).toFixed(1) + '%' : ''}</td></tr>`).join('')}</tbody></table>`, `<span class="tpr">${t.acc.filter((a) => a.live).length} live · ${t.acc.filter((a) => !a.live).length} manual</span>`);
-}
 function newsHtml() {
   const news = D.cache.news || [];
   const names = (D.cache.positions || []).map((p) => (p.name || '').split(/\s+/)[0]).filter((w) => w && w.length > 3);
@@ -355,7 +299,7 @@ function dayHtml() {
   const nx = upcoming();
   const today = withClashes(dayEvents(0)).filter((e) => !e.allDay);
   const list = nx.slice(0, 5);
-  return panel('Today', list.length ? `<table class="tt"><tbody>${list.map((e) => `<tr class="click" data-act="openEvent" data-arg="${esc(e.id)}"><td class="mono nb" style="width:110px">${e.start >= dayStart(1) ? new Date(e.start).toLocaleDateString('en-GB', { weekday: 'short' }) + ' ' : ''}${hm(e.start)}</td><td><span class="row g8"><i class="cdot" style="background:${srcOf(e.src)[1]}"></i><span class="t">${esc(e.title)}</span>${today.find((x) => x.id === e.id && x.clash) ? '<b class="mine neg">CLASH</b>' : ''}</span></td></tr>`).join('')}</tbody></table>` : `<div class="empty" style="padding:14px">Nothing coming up. ${(D.cache.events || []).length ? '' : '<button class="linkbtn" data-act="settingsTab" data-arg="connections">Connect a calendar →</button>'}</div>`, `<button class="tpr linkbtn" data-act="wtab2" data-arg="calendar">Calendar →</button>`);
+  return panel('Today', list.length ? `<table class="tt"><tbody>${list.map((e) => `<tr class="click" data-act="openEvent" data-arg="${esc(e.id)}"><td class="mono nb" style="width:110px">${e.start >= dayStart(1) ? new Date(e.start).toLocaleDateString('en-GB', { weekday: 'short' }) + ' ' : ''}${hm(e.start)}</td><td><span class="row g8"><i class="cdot" style="background:${srcOf(e.src)[1]}"></i><span class="t">${esc(e.title)}</span>${today.find((x) => x.id === e.id && x.clash) ? '<b class="mine neg">CLASH</b>' : ''}</span></td></tr>`).join('')}</tbody></table>` : `<div class="empty" style="padding:14px">Nothing coming up. ${(D.cache.events || []).length ? '' : '<button class="linkbtn" data-act="settingsTab" data-arg="connections">Connect a calendar →</button>'}</div>`);
 }
 function prioritiesHtml() {
   const tasks = (D.local.tasks || []).filter((x) => x.key && (!x.done || x.doneDay === dayKey())).slice(0, 6);
@@ -386,7 +330,7 @@ function tradeRow(x, compact) {
   const since = sinceTrade(x);
   const buy = x.side === 'BUY';
   return `<tr><td><div class="row g10">${holdingLogo(p, compact ? 24 : 28)}<div class="col" style="min-width:0"><span class="t">${esc(x.name)}</span><span class="smuted">${shortDate(x.at)} · ${esc(x.acctLabel || '')}</span></div></div></td>
-    <td><span class="side ${buy ? 'buy' : 'sell'}">${buy ? 'Bought' : 'Sold'}</span></td>
+    <td class="sidecell"><span class="side ${buy ? 'buy' : 'sell'}">${buy ? 'Buy' : 'Sell'}</span></td>
     <td class="mono r">${x.gbp ? gbp(x.gbp) : '—'}</td>
     <td class="mono r ${since == null ? 'smuted' : (buy ? since : -since) >= 0 ? 'pos' : 'neg'}" title="${buy ? 'Price change since you bought' : 'Price change since you sold (negative is good)'}">${since == null ? '—' : pct(since)}</td></tr>`;
 }
@@ -395,16 +339,6 @@ function recentHtml() {
   return panel('Recent trades', list.length ? `<table class="tt"><colgroup><col style="width:52%"><col style="width:16%"><col><col></colgroup><thead><tr><th>Holding</th><th></th><th class="r">Amount</th><th class="r">Since</th></tr></thead><tbody>${list.map((x) => tradeRow(x, true)).join('')}</tbody></table>` : `<div class="empty" style="padding:14px">Your latest buys and sells from Trading 212, HL and Robinhood appear here once their history has synced.</div>`, `<button class="tpr linkbtn" data-act="mtab" data-arg="investments">All →</button>`);
 }
 // ---------- Market movers (large UK and US companies) ----------
-function marketMoversHtml() {
-  const m = D.cache.movers || {};
-  const R = UI.mvR === 'us' ? 'us' : 'uk';
-  const rows = m[R] || [];
-  const mine = new Set((D.cache.positions || []).map((p) => p.ysym));
-  const up = rows.slice(0, 5), down = rows.slice(-5).reverse().filter((x) => !up.includes(x));
-  const line = (x) => `<tr class="click" data-act="pickSym" data-arg="${esc(x.sym)}"><td><span class="row g8"><span class="t">${esc(x.name)}</span>${mine.has(x.sym) ? '<b class="mine">HELD</b>' : ''}</span></td><td class="mono r smuted">${fmtPrice(x.price)}</td><td class="mono r ${x.changePct >= 0 ? 'pos' : 'neg'}">${pct(x.changePct)}</td></tr>`;
-  const tabs = `<div class="mini-seg">${[['uk', 'UK'], ['us', 'US']].map(([k, l]) => `<button class="${R === k ? 'on' : ''}" data-act="mvR" data-arg="${k}">${l}</button>`).join('')}</div>`;
-  return panel('Market movers', rows.length ? `<table class="tt"><colgroup><col style="width:56%"><col><col></colgroup><tbody><tr class="grp"><td colspan="3">Top gainers</td></tr>${up.map(line).join('')}<tr class="grp"><td colspan="3">Top fallers</td></tr>${down.map(line).join('')}</tbody></table><div class="smuted" style="padding:8px 12px">${R === 'uk' ? 'FTSE 100 leaders' : 'Largest US companies'} · ${m.at ? ago(m.at) : ''}</div>` : '<div class="empty" style="padding:14px">Loading prices for the largest UK and US companies…</div>', tabs);
-}
 // ---------- Goals ----------
 const GOAL_BASIS = [['networth', 'Net worth'], ['investments', 'Investments'], ['cash', 'Cash & savings'], ['lisa', 'Lifetime ISA'], ['isa', 'All ISAs']];
 function goalValue(g) {
@@ -448,75 +382,265 @@ function verseStrip() {
   const v = verse();
   return `<button class="versestrip" data-act="go" data-arg="dharma"><span class="vref">Gītā ${esc(v.ref)}</span><span class="vtext">${esc(v.en)}</span><span class="smuted">${esc(v.reflect)}</span></button>`;
 }
-// ---------- Allocation & income widgets ----------
+// ================================================================ Command Centre (terminal layout)
+const CCY_SYM = { USD: '$', GBP: '£', EUR: '€', INR: '₹', JPY: '¥', CHF: 'CHF ', DKK: 'kr ', SEK: 'kr ', NOK: 'kr ', HKD: 'HK$', CAD: 'C$', AUD: 'A$', BRL: 'R$', CNY: '¥' };
+function fmtCcy(p, ccy) {
+  if (p == null || !isFinite(p)) return '—';
+  const c = String(ccy || '');
+  if (c === 'GBp' || c.toUpperCase() === 'GBX') return (p >= 1000 ? p.toLocaleString('en-GB', { maximumFractionDigits: 0 }) : p.toFixed(p >= 100 ? 1 : 2)) + 'p';
+  return (CCY_SYM[c.toUpperCase()] || '') + fmtPrice(p);
+}
+function spark(vals, w = 64, h = 18, prev = null) {
+  const v = (vals || []).filter((x) => isFinite(x));
+  if (v.length < 2) return '<span class="spk"></span>';
+  const base = prev && isFinite(prev) ? prev : v[0];
+  const mn = Math.min(...v, base), mx = Math.max(...v, base), pad = (mx - mn) * 0.08 || 1e-9;
+  const y = (x) => (h - 1 - ((x - mn + pad) / (mx - mn + 2 * pad)) * (h - 2)).toFixed(1);
+  const d = v.map((x, i) => `${i ? 'L' : 'M'}${((i / (v.length - 1)) * w).toFixed(1)} ${y(x)}`).join('');
+  return `<svg class="spk" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" aria-hidden="true"><line x1="0" x2="${w}" y1="${y(base)}" y2="${y(base)}" class="spkbase"/><path d="${d}" fill="none" stroke="${v[v.length - 1] >= base ? 'var(--pos)' : 'var(--neg)'}" stroke-width="1.4"/></svg>`;
+}
+const chgCls = (v) => (v == null || !isFinite(v) ? 'muted' : v > 0 ? 'pos' : v < 0 ? 'neg' : 'muted');
+const pctOr = (v) => (v == null || !isFinite(v) ? '—' : pct(v));
+
+// Exchanges: trading hours in their own time zones (used for the clocks, the map and "open now").
+const EXCH = [
+  { id: 'LSE', name: 'London', city: 'London', tz: 'Europe/London', open: 480, close: 990, hol: 'LSE', idx: '^FTSE', short: 'FTSE' },
+  { id: 'NYSE', name: 'New York', city: 'New York', tz: 'America/New_York', open: 570, close: 960, pre: 240, post: 1200, hol: 'US', idx: '^GSPC', short: 'S&P' },
+  { id: 'XETRA', name: 'Frankfurt', city: 'Frankfurt', tz: 'Europe/Berlin', open: 540, close: 1050, idx: '^GDAXI', short: 'DAX' },
+  { id: 'EPA', name: 'Paris', city: 'Paris', tz: 'Europe/Paris', open: 540, close: 1050, idx: '^FCHI', short: 'CAC' },
+  { id: 'NSE', name: 'Mumbai', city: 'Mumbai', tz: 'Asia/Kolkata', open: 555, close: 930, idx: '^NSEI', short: 'Nifty' },
+  { id: 'TSE', name: 'Tokyo', city: 'Tokyo', tz: 'Asia/Tokyo', open: 540, close: 930, idx: '^N225', short: 'Nikkei' },
+  { id: 'HKEX', name: 'Hong Kong', city: 'Hong Kong', tz: 'Asia/Hong_Kong', open: 570, close: 960, idx: '^HSI', short: 'HSI' },
+  { id: 'SSE', name: 'Shanghai', city: 'Shanghai', tz: 'Asia/Shanghai', open: 570, close: 900, idx: '000001.SS', short: 'SSE' },
+  { id: 'ASX', name: 'Sydney', city: 'Sydney', tz: 'Australia/Sydney', open: 600, close: 960, idx: '^AXJO', short: 'ASX' },
+  { id: 'TSX', name: 'Toronto', city: 'Toronto', tz: 'America/Toronto', open: 570, close: 960, idx: '^GSPTSE', short: 'TSX' },
+  { id: 'B3', name: 'São Paulo', city: 'São Paulo', tz: 'America/Sao_Paulo', open: 600, close: 1020, idx: '^BVSP', short: 'Bovespa' }
+];
+const exch = (id) => EXCH.find((m) => m.id === id);
+// Did this quote trade today in its exchange's own calendar?
+const tradedToday = (q, tz) => !!(q && q.marketTime && zoned(tz, q.marketTime).key === zoned(tz).key);
+function clocksHtml() {
+  return [['LDN', 'LSE'], ['NYC', 'NYSE']].map(([l, id]) => { const m = exch(id); const s = session(m); return `<span class="clk ${s.state}" title="${esc(m.name)} · ${esc(s.label)}${s.sub ? ' · ' + esc(s.sub) : ''}"><i></i><b>${l}</b><span class="mono nb">${s.local}</span></span>`; }).join('');
+}
+
+// Panels: a function code (terminal style) and a title.
+const CODES = { 'Recent trades': 'TRD', 'Top news': 'NEWS', Goals: 'GOAL', Today: 'CAL', Priorities: 'TASK', 'Habits & focus': 'FOCUS', 'Now playing': 'MUSIC' };
+const panel = (title, body, right = '', cls = '', code = '') => `<section class="tp ${cls}"><header><span class="tph">${code || CODES[title] ? `<b class="fn">${code || CODES[title]}</b>` : ''}<span class="tpt">${title}</span></span>${right}</header><div class="tpb">${body}</div></section>`;
+
+// ---------- KPI band ----------
+function heroHtml() {
+  const t = totals(); const perf = D.cache.perf || {}; const g = (perf.groups || {}).all || {}; const sp = perf.spx || {};
+  const inv = accounts().filter(isInv); const invVal = inv.reduce((s, a) => s + Number(a.bal || 0), 0);
+  const m1 = changeOver(D.local.history || [], 30);
+  const d1 = g.d1, ytd = g.ytd, all = g.all;
+  const anyOpen = ['LSE', 'NYSE', 'XETRA', 'NSE'].some((id) => session(exch(id)).state === 'open');
+  const C = perf.contrib || {}; let cryptoDay = 0;
+  for (const c of Object.values(C)) { const p = (D.cache.positions || []).find((x) => x.acct === c.acct && x.ticker === c.ticker); if (p && (p.kind === 'crypto' || themeOf(p) === 'Crypto') && c.per && c.per.d1) cryptoDay += c.per.d1.abs; }
+  const tile = (lbl, big, sub, cls = '', act = '') => `<div class="kpi ${act ? 'click' : ''}" ${act}><span class="kl">${lbl}</span><span class="kv mono ${cls}">${big}</span><span class="ks">${sub}</span></div>`;
+  const ins = insight();
+  return `<section class="hero">
+    ${tile('Net worth', gbp(t.nw), m1 ? `<span class="${chgCls(m1.abs)}">${sgn(m1.abs)} (${pct(m1.pct)})</span> this month` : `${gbp(t.assets)} assets · ${gbp(t.liab)} owed`, '', 'data-act="go" data-arg="money"')}
+    ${tile('Today · investments', d1 ? sgn(d1.abs) : '—', d1 ? `<span class="${chgCls(d1.abs)}">${pctOr(d1.pct)}</span> · S&amp;P ${pctOr(sp.d1)}${anyOpen ? '' : ' · markets closed'}` : 'Waiting for prices', d1 ? chgCls(d1.abs) : '', 'data-act="scrollTo" data-arg="contrib"')}
+    ${tile('Invested', gbp(invVal), all && all.abs != null ? `<span class="${chgCls(all.abs)}">${sgn(all.abs)}</span> all time${all.pct != null ? ` (${pct(all.pct)})` : ''}` : `${inv.length} accounts`, '', 'data-act="mtab" data-arg="investments"')}
+    ${tile('Year to date', ytd && ytd.pct != null ? pct(ytd.pct) : '—', ytd ? `<span class="${chgCls(ytd.abs)}">${sgn(ytd.abs)}</span> · S&amp;P ${pctOr(sp.ytd)}` : '', ytd ? chgCls(ytd.pct) : '', 'data-act="mtab" data-arg="compare"')}
+    ${tile('Cash', gbp(t.byCat.Cash || 0), `${t.acc.filter((a) => a.cat === 'Cash').length} accounts`, '', 'data-act="mtab" data-arg="accounts"')}
+    ${tile('Crypto', gbp(t.byCat.Crypto || 0), cryptoDay ? `<span class="${chgCls(cryptoDay)}">${sgn(cryptoDay)}</span> today` : 'Bitcoin ' + pctOr((D.cache.quotes['BTC-USD'] || {}).changePct), '', 'data-act="mtab" data-arg="investments"')}
+  </section>${ins || (perf.suspect && perf.suspect.length) ? `<div class="heronote">${ins ? `<span>${ins}</span>` : ''}${perf.suspect && perf.suspect.length ? `<span>Ignored a bad price for ${esc(perf.suspect.join(', '))} in today's figure.</span>` : ''}</div>` : ''}`;
+}
+
+// ---------- Ticker tape ----------
+const TAPE = [['GC=F', 'Gold'], ['SI=F', 'Silver'], ['BZ=F', 'Brent'], ['BTC-USD', 'Bitcoin'], ['ETH-USD', 'Ether'], ['GBPUSD=X', 'GBP/USD'], ['GBPEUR=X', 'GBP/EUR'], ['GBPINR=X', 'GBP/INR'], ['^TNX', 'US 10Y'], ['^VIX', 'VIX']];
+function tapeHtml() {
+  const Q = D.cache.quotes || {};
+  return `<div class="tape">${TAPE.map(([s, n]) => { const q = Q[s]; return `<button class="tk" data-act="pickSym" data-arg="${esc(s)}"><b>${n}</b><span class="mono">${q ? fmtPrice(q.price) : '—'}</span><span class="mono ${chgCls(q && q.changePct)}">${q ? pct(q.changePct) : ''}</span></button>`; }).join('')}</div>`;
+}
+
+// ---------- World indices ----------
+const WEI = [['Americas', [['^GSPC', 'S&P 500', 'NYSE'], ['^IXIC', 'Nasdaq', 'NYSE'], ['^DJI', 'Dow Jones', 'NYSE'], ['^GSPTSE', 'S&P/TSX', 'TSX'], ['^BVSP', 'Bovespa', 'B3']]],
+  ['Europe', [['^FTSE', 'FTSE 100', 'LSE'], ['^FTMC', 'FTSE 250', 'LSE'], ['^STOXX50E', 'Euro Stoxx 50', 'XETRA'], ['^GDAXI', 'DAX', 'XETRA'], ['^FCHI', 'CAC 40', 'EPA']]],
+  ['Asia-Pacific', [['^NSEI', 'Nifty 50', 'NSE'], ['^BSESN', 'Sensex', 'NSE'], ['^N225', 'Nikkei 225', 'TSE'], ['^HSI', 'Hang Seng', 'HKEX'], ['000001.SS', 'Shanghai', 'SSE'], ['^AXJO', 'ASX 200', 'ASX']]]];
+function weiHtml() {
+  const Q = D.cache.quotes || {};
+  const rows = WEI.map(([grp, list]) => `<tr class="grp"><td colspan="3">${grp}</td></tr>` + list.map(([s, n, ex]) => { const q = Q[s]; const st = session(exch(ex)).state; return `<tr class="click" data-act="pickSym" data-arg="${esc(s)}"><td><span class="row g8"><i class="sdot ${st}" title="${st === 'open' ? 'Open now' : st === 'pre' ? 'Pre-market' : 'Closed'}"></i>${n}</span></td><td class="mono r">${q ? fmtPrice(q.price) : '—'}</td><td class="mono r ${chgCls(q && q.changePct)}">${q ? pct(q.changePct) : ''}</td></tr>`; }).join('')).join('');
+  const at = Object.values(Q).reduce((m, q) => Math.max(m, q.at || 0), 0);
+  return panel('World indices', `<table class="tt"><colgroup><col style="width:52%"><col><col style="width:22%"></colgroup><tbody>${rows}</tbody></table>`, `<span class="tpr">${at ? ago(at) : 'Loading…'}</span>`, '', 'WEI');
+}
+
+// ---------- Where your money is (exposure) ----------
+const REGION_COUNTRIES = { UK: ['United Kingdom'], US: ['United States of America'], Europe: ['Germany', 'France', 'Netherlands', 'Switzerland', 'Spain', 'Italy', 'Sweden', 'Denmark', 'Norway', 'Ireland', 'Belgium', 'Austria', 'Finland', 'Portugal', 'Poland'], India: ['India'], Japan: ['Japan'], China: ['China'], Canada: ['Canada'], 'Asia-Pacific': ['Australia', 'South Korea', 'Taiwan', 'New Zealand'], 'Other emerging': ['Brazil', 'Mexico', 'South Africa', 'Indonesia', 'Saudi Arabia', 'Thailand', 'Malaysia', 'Chile', 'Turkey', 'Philippines'] };
+// Approximate country weights of a global and an emerging-markets index fund.
+const MIX = { Global: { US: 0.62, Europe: 0.12, 'Asia-Pacific': 0.06, Japan: 0.055, UK: 0.035, 'Other emerging': 0.035, China: 0.03, Canada: 0.025, India: 0.02 }, EM: { 'Asia-Pacific': 0.3, China: 0.27, 'Other emerging': 0.23, India: 0.2 } };
+// Where a holding's money is invested: funds by what they track, shares by where they're listed.
+function regionMix(p) {
+  const n = `${p.name || ''} ${p.ticker || ''}`; const y = String(p.ysym || '');
+  if (p.kind === 'crypto' || /-(USD|GBP|EUR|USDT)$/.test(y)) return null;
+  const fund = /etf|ucits|fund|index|tracker|trust|acc\b|dist\b|vanguard|ishares|invesco|spdr|xtrackers|amundi|wisdomtree|l&g|hsbc .*index/i.test(n) || /ETF|fund/i.test(themeOf(p));
+  if (fund || /s&p|nasdaq|ftse|msci|stoxx|nifty|nikkei/i.test(n)) {
+    if (/emerging/i.test(n)) return MIX.EM;
+    if (/all.?world|msci world|global|world|acwi|developed/i.test(n)) return MIX.Global;
+    if (/s&p ?500|nasdaq|dow jones|russell|\bus\b|u\.s\.|usa|america/i.test(n)) return { US: 1 };
+    if (/ftse ?100|ftse ?250|all.?share|\buk\b|united kingdom|britain/i.test(n)) return { UK: 1 };
+    if (/india|nifty|sensex/i.test(n)) return { India: 1 };
+    if (/japan|nikkei|topix/i.test(n)) return { Japan: 1 };
+    if (/china/i.test(n)) return { China: 1 };
+    if (/europe|stoxx|euro\b|eurozone/i.test(n)) return { Europe: 1 };
+    if (/pacific|asia/i.test(n)) return { 'Asia-Pacific': 1 };
+    if (fund) return MIX.Global;
+  }
+  if (/\.L$/.test(y) || /l_EQ$/.test(p.ticker || '')) return { UK: 1 };
+  if (/\.(NS|BO)$/.test(y)) return { India: 1 };
+  if (/\.(DE|PA|AS|MI|MC|SW|BR|ST|CO|HE|OL|LS|IR|VI)$/.test(y) || /[dpaemsc]_EQ$/.test(p.ticker || '')) return { Europe: 1 };
+  if (/\.T$/.test(y)) return { Japan: 1 };
+  if (/\.(HK|SS|SZ)$/.test(y)) return { China: 1 };
+  if (/\.(AX|KS|TW)$/.test(y)) return { 'Asia-Pacific': 1 };
+  if (/\.(TO|V)$/.test(y)) return { Canada: 1 };
+  return { US: 1 };
+}
+function exposure() {
+  const hp = (D.cache.perf || {}).holdings || {};
+  const R = {}; let crypto = 0, approx = 0;
+  const add = (mix, v, d1) => { for (const [r, w] of Object.entries(mix)) { const x = R[r] = R[r] || { v: 0, dv: 0, dw: 0 }; x.v += v * w; if (d1 != null && isFinite(d1)) { x.dv += v * w * d1; x.dw += v * w; } } };
+  for (const p of D.cache.positions || []) { const mix = regionMix(p); if (!mix) { crypto += p.value || 0; continue; } const h = (hp[p.acct + '|' + p.ticker] || {}).d1; add(mix, p.value || 0, h ? h.pct : null); }
+  // Managed or manual investment accounts (Nutmeg, pensions) with no holdings list: assume a global mix.
+  for (const a of totals().acc) if (!a.t212 && !a.snap && (a.cat === 'Investments' || a.cat === 'Pension') && a.bal > 0) { add(MIX.Global, a.bal, null); approx += a.bal; }
+  const tot = Object.values(R).reduce((s, x) => s + x.v, 0);
+  const list = Object.entries(R).map(([k, x]) => ({ k, v: x.v, w: tot ? x.v / tot * 100 : 0, d1: x.dw ? x.dv / x.dw : null })).sort((a, b) => b.v - a.v);
+  return { list, tot, crypto, approx };
+}
+
+// ---------- World map ----------
+const IDX_BY_COUNTRY = { 'United Kingdom': '^FTSE', 'United States of America': '^GSPC', Germany: '^GDAXI', France: '^FCHI', Netherlands: '^STOXX50E', Spain: '^STOXX50E', Italy: '^STOXX50E', Belgium: '^STOXX50E', Austria: '^STOXX50E', Finland: '^STOXX50E', Portugal: '^STOXX50E', Ireland: '^STOXX50E', India: '^NSEI', Japan: '^N225', China: '000001.SS', Australia: '^AXJO', Canada: '^GSPTSE', Brazil: '^BVSP' };
+const LBL = { London: [-9, -7, 'end'], Paris: [-9, 14, 'end'], Frankfurt: [9, -8, 'start'], 'New York': [9, 12, 'start'], Toronto: [-9, -6, 'end'], Mumbai: [-9, 10, 'end'], Shanghai: [-9, -6, 'end'], 'Hong Kong': [9, 14, 'start'], Tokyo: [9, 2, 'start'], Sydney: [9, 4, 'start'], 'São Paulo': [9, 4, 'start'] };
+function heat(v, scale = 2) {
+  if (v == null || !isFinite(v)) return '#1A1A1F';
+  const a = (0.18 + 0.7 * Math.min(1, Math.abs(v) / scale)).toFixed(2);
+  return v >= 0 ? `rgba(74,222,128,${a})` : `rgba(248,113,113,${a})`;
+}
+function worldMapHtml() {
+  const W = window.WORLD;
+  const mode = UI.mapMode === 'exposure' ? 'exposure' : 'markets';
+  const seg = `<div class="mini-seg">${[['markets', 'Markets today'], ['exposure', 'My exposure']].map(([k, l]) => `<button class="${mode === k ? 'on' : ''}" data-act="mapMode" data-arg="${k}">${l}</button>`).join('')}</div>`;
+  if (!W) return panel('World', '<div class="empty" style="padding:14px">Map unavailable.</div>', seg, '', 'WMAP');
+  const Q = D.cache.quotes || {};
+  const fill = {}; let legend = '';
+  if (mode === 'markets') {
+    for (const [c, s] of Object.entries(IDX_BY_COUNTRY)) { const q = Q[s]; if (q) fill[c] = [heat(q.changePct), `${c} · ${pct(q.changePct)}`]; }
+    const open = EXCH.filter((m) => session(m).state === 'open').map((m) => m.name);
+    legend = `<div class="maplg"><span class="row g8"><i class="sdot open"></i>${open.length ? 'Open now: ' + esc(open.join(', ')) : 'All major markets closed'}</span><span class="scale"><i style="background:${heat(-2)}"></i><i style="background:${heat(-0.5)}"></i><i style="background:#1A1A1F"></i><i style="background:${heat(0.5)}"></i><i style="background:${heat(2)}"></i><span class="smuted">−2% · +2%</span></span></div>`;
+  } else {
+    const ex = exposure(); const mx = Math.max(1e-9, ...ex.list.map((x) => x.w));
+    for (const x of ex.list) for (const c of REGION_COUNTRIES[x.k] || []) fill[c] = [`color-mix(in srgb, var(--ice) ${Math.round(18 + 70 * Math.sqrt(x.w / mx))}%, #121216)`, `${x.k} · ${x.w.toFixed(1)}% of investments`];
+    legend = ex.list.length ? `<table class="tt expo"><thead><tr><th>Region</th><th></th><th class="r">Share</th><th class="r">Value</th><th class="r">Today</th></tr></thead><tbody>${ex.list.slice(0, 8).map((x) => `<tr><td>${esc(x.k)}</td><td><div class="gbar"><i style="width:${(x.w / mx * 100).toFixed(0)}%;background:var(--ice)"></i></div></td><td class="mono r">${x.w.toFixed(1)}%</td><td class="mono r">${gbp(x.v)}</td><td class="mono r ${chgCls(x.d1)}">${pctOr(x.d1)}</td></tr>`).join('')}</tbody></table><div class="smuted" style="padding:6px 12px 10px">Funds are split by what they track (a global fund is spread across countries roughly like the FTSE All-World)${ex.approx ? `; ${gbp(ex.approx)} in managed accounts without a holdings list is assumed global` : ''}${ex.crypto ? `; crypto (${gbp(ex.crypto)}) has no country` : ''}.</div>` : '<div class="empty" style="padding:14px">Appears once your holdings have synced.</div>';
+  }
+  const paths = W.c.map(([n, d]) => { const f = fill[n]; return `<path d="${d}" fill="${f ? f[0] : '#141418'}"${f ? ' class="hot"' : ''}><title>${esc(f ? f[1] : n)}</title></path>`; }).join('');
+  const marks = mode === 'markets' ? EXCH.map((m) => { const pt = W.pts[m.city]; if (!pt) return ''; const s = session(m); const q = Q[m.idx]; const [dx, dy, an] = LBL[m.city] || [9, 4, 'start']; return `<g class="mk ${s.state}" transform="translate(${pt[0]} ${pt[1]})"><title>${esc(m.name)} · ${esc(s.label)}${s.sub ? ' · ' + esc(s.sub) : ''}</title>${s.state === 'open' ? '<circle class="pulse" r="4"/>' : ''}<circle class="dot" r="3.4"/><text x="${dx}" y="${dy}" text-anchor="${an}"><tspan class="mkn">${esc(m.short)} </tspan><tspan class="${chgCls(q && q.changePct)}">${q ? pct(q.changePct) : ''}</tspan></text></g>`; }).join('') : '';
+  return panel('World', `<div class="mapwrap"><svg viewBox="0 40 1000 430" class="wmap" role="img" aria-label="${mode === 'markets' ? 'World markets today' : 'Where your investments are'}">${paths}${marks}</svg></div>${legend}`, seg, '', 'WMAP');
+}
+
+// ---------- Performance ----------
+function perfHtml() {
+  const perf = D.cache.perf; const inv = accounts().filter(isInv);
+  if (!inv.length) return panel('Performance', `<div class="empty" style="padding:14px">Connect a broker to see real gains here. <button class="linkbtn" data-act="settingsTab" data-arg="connections">Connect →</button></div>`, '', '', 'PORT');
+  const g = perf && perf.groups ? perf.groups.all : null;
+  const rows = GKEYS.map(([k, l]) => { const c = g && g[k]; const sp = perf && perf.spx ? perf.spx[k] : null; const d0 = c && c.pct != null && sp != null ? c.pct - sp : null; return `<tr><td>${l}</td><td class="mono r ${c ? chgCls(c.abs) : ''}">${c ? sgn(c.abs) : '—'}</td><td class="mono r ${c ? chgCls(c.pct) : ''}">${c ? pctOr(c.pct) : '—'}</td><td class="mono r smuted">${pctOr(sp)}</td><td class="mono r ${chgCls(d0)}">${d0 == null ? '—' : (d0 >= 0 ? '+' : '−') + Math.abs(d0).toFixed(1)}</td></tr>`; }).join('');
+  return panel('Performance vs S&amp;P 500', `<table class="tt"><thead><tr><th>Period</th><th class="r">Gain</th><th class="r">Return</th><th class="r">S&amp;P</th><th class="r">vs</th></tr></thead><tbody>${rows}</tbody></table>${perf && perf.historyReady === false ? '<div class="smuted" style="padding:8px 12px">Downloading trade history… figures firm up shortly.</div>' : ''}`, `<button class="tpr linkbtn" data-act="mtab" data-arg="compare">Compare →</button>`, '', 'PORT');
+}
+
+// ---------- Today's P/L by holding (explains the headline number) ----------
+function contribHtml() {
+  const C = (D.cache.perf || {}).contrib || {}; const pos = D.cache.positions || [];
+  const list = Object.values(C).map((c) => ({ c, d: c.per && c.per.d1, p: pos.find((x) => x.acct === c.acct && x.ticker === c.ticker) })).filter((x) => x.d && Math.abs(x.d.abs) >= 0.005);
+  const total = ((((D.cache.perf || {}).groups || {}).all || {}).d1 || {}).abs;
+  if (!list.length) return panel('Today by holding', `<div class="empty" style="padding:14px">No moves yet today — the markets you hold haven't traded since yesterday's close.</div>`, '', '', 'PNL');
+  const ups = list.filter((x) => x.d.abs > 0).sort((a, b) => b.d.abs - a.d.abs).slice(0, 5);
+  const downs = list.filter((x) => x.d.abs < 0).sort((a, b) => a.d.abs - b.d.abs).slice(0, 5);
+  const row = (x) => `<tr class="click" data-act="mtab" data-arg="investments"><td><span class="row g8">${holdingLogo(x.p || { name: x.c.name, ticker: x.c.ticker, ysym: x.c.ysym, isin: x.c.isin }, 20)}<span class="t">${esc(x.c.name)}</span></span></td><td class="mono r smuted">${gbp(x.c.value)}</td><td class="mono r ${chgCls(x.d.abs)}">${sgn(x.d.abs)}</td><td class="mono r ${chgCls(x.d.pct)}">${pctOr(x.d.pct)}</td></tr>`;
+  return panel('Today by holding', `<table class="tt"><colgroup><col style="width:46%"><col><col><col></colgroup><tbody>${ups.length ? `<tr class="grp"><td colspan="4">Helping</td></tr>${ups.map(row).join('')}` : ''}${downs.length ? `<tr class="grp"><td colspan="4">Hurting</td></tr>${downs.map(row).join('')}` : ''}</tbody></table><div class="smuted" style="padding:8px 12px">Change since each market's previous close. Markets that haven't opened yet count as no change (apart from currency moves).</div>`, total != null ? `<span class="tpr mono ${chgCls(total)}">${sgn(total)}</span>` : '', '', 'PNL');
+}
+
+// ---------- Allocation ----------
 function allocation() {
-  const t = totals();
-  const pos = D.cache.positions || [];
-  const cls = {}, cur = {}, reg = {};
+  const pos = D.cache.positions || []; const t = totals();
+  const cls = {}, cur = {};
   const add = (o, k, v) => { o[k] = (o[k] || 0) + v; };
   for (const p of pos) {
     const th = themeOf(p);
-    const k = p.kind === 'crypto' || th === 'Crypto' ? 'Crypto' : th === 'Commodities' ? 'Commodities' : th === 'Real estate' ? 'Property' : /ETF|fund/i.test(th) ? 'Funds & ETFs' : 'Shares';
-    add(cls, k, p.value);
-    const y = String(p.ysym || '');
-    const r = /-(USD|GBP|EUR)$/.test(y) ? 'Crypto' : /\.L$/.test(y) || /l_EQ$/.test(p.ticker || '') ? 'UK' : /\.(DE|PA|AS|MI|MC|SW|BR|ST|CO|HE|OL|LS)$/.test(y) || /[dpaemsc]_EQ$/.test(p.ticker || '') ? 'Europe' : /\.(TO|V)$/.test(y) ? 'Canada' : /\.(T|HK|SS|SZ|AX|NS|KS)$/.test(y) ? 'Asia-Pacific' : 'US';
-    add(reg, r, p.value);
+    add(cls, p.kind === 'crypto' || th === 'Crypto' ? 'Crypto' : th === 'Commodities' ? 'Commodities' : th === 'Real estate' ? 'Property' : regionMix(p) && regionMix(p) !== null && /ETF|fund/i.test(th) ? 'Funds & ETFs' : /etf|ucits|fund|index/i.test(p.name || '') ? 'Funds & ETFs' : 'Shares', p.value);
     add(cur, String(p.ccy || 'GBP').toUpperCase().replace('GBX', 'GBP'), p.value);
   }
-  for (const a of t.acc) if (!a.t212 && !a.snap && a.bal > 0) { if (a.cat === 'Cash') add(cls, 'Cash', a.bal); else if (a.cat === 'Crypto') add(cls, 'Crypto', a.bal); else if (a.cat === 'Investments') add(cls, 'Funds & ETFs', a.bal); }
+  for (const a of t.acc) if (!a.t212 && !a.snap && a.bal > 0) { if (a.cat === 'Cash') add(cls, 'Cash', a.bal); else if (a.cat === 'Crypto') add(cls, 'Crypto', a.bal); else if (a.cat === 'Investments' || a.cat === 'Pension') add(cls, 'Funds & ETFs', a.bal); }
   for (const a of t.acc) if ((a.t212 || a.snap) && a.cash > 0) add(cls, 'Cash', a.cash);
-  const sorted = (o) => { const tot = Object.values(o).reduce((s2, v) => s2 + v, 0); return Object.entries(o).map(([k, v]) => ({ k, v, w: tot ? v / tot * 100 : 0 })).sort((a, b) => b.v - a.v); };
-  const hold = pos.slice().sort((a, b) => b.value - a.value);
-  const invTot = pos.reduce((s2, p) => s2 + p.value, 0);
-  return { cls: sorted(cls), reg: sorted(reg), cur: sorted(cur), top1: hold[0] && invTot ? { name: hold[0].name, w: hold[0].value / invTot * 100 } : null, top5: invTot ? hold.slice(0, 5).reduce((s2, p) => s2 + p.value, 0) / invTot * 100 : 0, n: pos.length };
+  const sorted = (o) => { const tot = Object.values(o).reduce((s, v) => s + v, 0); return Object.entries(o).map(([k, v]) => ({ k, v, w: tot ? v / tot * 100 : 0 })).sort((a, b) => b.v - a.v); };
+  const hold = pos.slice().sort((a, b) => b.value - a.value); const invTot = pos.reduce((s, p) => s + p.value, 0);
+  return { cls: sorted(cls), cur: sorted(cur), top1: hold[0] && invTot ? { name: hold[0].name, w: hold[0].value / invTot * 100 } : null, top5: invTot ? hold.slice(0, 5).reduce((s, p) => s + p.value, 0) / invTot * 100 : 0 };
 }
-const ALLOC_COL = { Shares: '#7DD3FC', 'Funds & ETFs': '#A78BFA', Crypto: '#F59E0B', Cash: '#4ADE80', Commodities: '#FACC15', Property: '#F472B6', UK: '#7DD3FC', US: '#A78BFA', Europe: '#4ADE80', 'Asia-Pacific': '#F472B6', Canada: '#FB923C', GBP: '#7DD3FC', USD: '#A78BFA', EUR: '#4ADE80' };
+const ALLOC_COL = { Shares: '#7DD3FC', 'Funds & ETFs': '#A78BFA', Crypto: '#F59E0B', Cash: '#4ADE80', Commodities: '#FACC15', Property: '#F472B6', GBP: '#7DD3FC', USD: '#A78BFA', EUR: '#4ADE80', INR: '#FB923C' };
 function stackBar(list) { return `<div class="stack">${list.map((x) => `<i style="width:${x.w.toFixed(2)}%;background:${ALLOC_COL[x.k] || '#6B7280'}" title="${esc(x.k)} ${x.w.toFixed(1)}%"></i>`).join('')}</div><div class="stacklg">${list.slice(0, 6).map((x) => `<span><i style="background:${ALLOC_COL[x.k] || '#6B7280'}"></i>${esc(x.k)} <b class="mono">${x.w.toFixed(0)}%</b></span>`).join('')}</div>`; }
 function allocationHtml() {
   const a = allocation();
-  if (!a.cls.length) return panel('Allocation', '<div class="empty" style="padding:14px">Appears once your accounts have synced.</div>');
-  const warn = a.top1 && a.top1.w > 20 ? `<div class="awarn">${esc(a.top1.name)} is ${a.top1.w.toFixed(0)}% of your investments — a big single bet.</div>` : '';
-  return panel('Allocation', `<div class="col g12" style="padding:12px 14px"><div class="col g6"><span class="smuted">Asset class</span>${stackBar(a.cls)}</div><div class="col g6"><span class="smuted">Region</span>${stackBar(a.reg)}</div><div class="col g6"><span class="smuted">Currency exposure</span>${stackBar(a.cur)}</div><div class="row between smuted"><span>Largest holding ${a.top1 ? a.top1.w.toFixed(1) + '%' : '—'}</span><span>Top 5 holdings ${a.top5.toFixed(0)}%</span></div>${warn}</div>`, `<button class="tpr linkbtn" data-act="mtab" data-arg="investments">Holdings →</button>`);
-}
-function incomeHtml() {
-  const it = D.cache.incomeTax;
-  if (!it) return panel('Income', '<div class="empty" style="padding:14px">Dividends appear once your trade history has synced.</div>');
-  const months = []; const d = new Date();
-  for (let k = 11; k >= 0; k--) { const a = new Date(d.getFullYear(), d.getMonth() - k, 1).getTime(), b = new Date(d.getFullYear(), d.getMonth() - k + 1, 1).getTime(); months.push({ a, v: it.dividends.filter((x) => x.at >= a && x.at < b).reduce((s2, x) => s2 + x.gbp, 0) }); }
-  const mx = Math.max(1, ...months.map((m) => m.v));
-  const recent = it.dividends.slice(0, 3);
-  return panel('Dividend income', `<div class="col g10" style="padding:12px 14px"><div class="row between"><div class="col"><span class="mono" style="font-size:26px">${gbp(it.totals.dividends12m, 2)}</span><span class="smuted">last 12 months · about ${gbp(it.totals.dividends12m / 12, 2)} a month</span></div></div>
-    <div class="bars">${months.map((m) => `<i style="height:${Math.max(3, m.v / mx * 100).toFixed(0)}%" title="${new Date(m.a).toLocaleDateString('en-GB', { month: 'short' })}: ${gbp(m.v, 2)}"></i>`).join('')}</div>
-    ${recent.map((x) => `<div class="row between" style="font-size:12.5px"><span class="t" style="color:var(--soft)">${esc(x.name)}</span><span class="mono pos">+${gbp(x.gbp, 2).replace('£', '£')}</span></div>`).join('')}</div>`, `<button class="tpr linkbtn" data-act="mtab" data-arg="allowances">Income &amp; tax →</button>`);
+  if (!a.cls.length) return panel('Allocation', '<div class="empty" style="padding:14px">Appears once your accounts have synced.</div>', '', '', 'ALLOC');
+  return panel('Allocation', `<div class="col g12" style="padding:12px 14px"><div class="col g6"><span class="smuted">Asset class (incl. cash)</span>${stackBar(a.cls)}</div><div class="col g6"><span class="smuted">Currency of your holdings</span>${stackBar(a.cur)}</div><div class="row between smuted"><span>Largest holding ${a.top1 ? a.top1.w.toFixed(1) + '%' : '—'}</span><span>Top 5 ${a.top5.toFixed(0)}%</span></div>${a.top1 && a.top1.w > 20 ? `<div class="awarn">${esc(a.top1.name)} is ${a.top1.w.toFixed(0)}% of your holdings — a big single bet.</div>` : ''}<button class="linkbtn" style="align-self:flex-start" data-act="mapMode" data-arg="exposure">Country split on the map →</button></div>`, '', '', 'ALLOC');
 }
 
-// ---------- Customisable Command Centre ----------
-const WIDGETS = {
-  sessions: { name: 'Market sessions', html: () => sessionsStrip(), span: 12, bare: true },
-  insight: { name: 'Insight', html: () => { const ins = insight(); return ins ? `<div class="insight"><span class="lbl" style="color:var(--amber)">Insight</span><span>${ins}</span></div>` : ''; }, span: 12, bare: true },
-  markets: { name: 'Markets', html: () => monitorHtml(), span: 4 },
-  portfolio: { name: 'Portfolio vs S&P 500', html: () => portfolioHtml(), span: 4 },
-  networth: { name: 'Net worth', html: () => wealthHtml(), span: 4 },
-  yourMovers: { name: 'Your movers today', html: () => moversHtml(), span: 4 },
-  goals: { name: 'Goals', html: () => goalsHtml(true), span: 4 },
-  recent: { name: 'Recent trades', html: () => recentHtml(), span: 4 },
-  marketMovers: { name: 'Market movers', html: () => marketMoversHtml(), span: 4 },
-  news: { name: 'Top news', html: () => newsHtml(), span: 4 },
-  allocation: { name: 'Allocation', html: () => allocationHtml(), span: 4 },
-  income: { name: 'Dividend income', html: () => incomeHtml(), span: 4 },
-  today: { name: 'Today', html: () => dayHtml(), span: 3 },
-  priorities: { name: 'Priorities', html: () => prioritiesHtml(), span: 3 },
-  habits: { name: 'Habits & focus', html: () => habitsHtml(), span: 3 },
-  spotify: { name: 'Now playing', html: () => spotifyHtml(), span: 3 },
-  verse: { name: 'Daily verse', html: () => verseStrip(), span: 12, bare: true }
-};
-const DEFAULT_LAYOUT = ['sessions', 'insight', 'markets', 'portfolio', 'networth', 'yourMovers', 'goals', 'recent', 'marketMovers', 'news', 'allocation', 'income', 'today', 'priorities', 'habits', 'spotify', 'verse'].map((id) => ({ id, span: WIDGETS[id].span, hidden: false }));
-function homeLayout() {
-  const saved = ((D.local.prefs || {}).home || []).filter((w) => WIDGETS[w.id]);
-  const known = new Set(saved.map((w) => w.id));
-  return [...saved, ...DEFAULT_LAYOUT.filter((w) => !known.has(w.id))]; // new widgets appear for existing users
+// ---------- Swing setups ----------
+const REG_LABEL = { uk: 'UK', eu: 'Europe', us: 'US', in: 'India' };
+function setupsHtml() {
+  const S = D.cache.setups;
+  const scan = `<button class="tpr linkbtn" data-act="runSetups">${UI.scanning ? 'Scanning…' : 'Rescan'}</button>`;
+  if (!S) return panel('Swing setups', `<div class="empty" style="padding:14px">Screens about 100 of the largest UK, European, US and Indian companies plus your own shares for swing-trade setups. Runs by itself twice a day. <button class="linkbtn" data-act="runSetups">Scan now</button></div>`, scan, '', 'SWNG');
+  const list = (S.list || []).slice(0, 10);
+  const rows = list.map((x) => { const bt = x.backtest || {}; return `<tr class="click" data-act="pickSym" data-arg="${esc(x.sym)}"><td><div class="col" style="min-width:0"><span class="row g8"><span class="t">${esc(x.name)}</span>${x.held ? '<b class="mine">HELD</b>' : ''}</span><span class="mono smuted">${esc(x.sym)} · ${REG_LABEL[x.region] || ''}</span></div></td><td><span class="chip ${x.setup === 'Breakout' ? 'brk' : 'pb'}">${x.setup}</span></td><td>${spark(x.spark, 72, 22)}</td><td class="mono r">${fmtCcy(x.price, x.currency)}</td><td class="mono r neg">${fmtCcy(x.stop, x.currency)}<small>−${x.riskPct.toFixed(1)}%</small></td><td class="mono r pos">${fmtCcy(x.target, x.currency)}<small>+${(2 * x.riskPct).toFixed(1)}%</small></td><td class="mono r">${bt.signals ? Math.round(bt.winRate) + '%' : '—'}<small>${bt.signals || 0} past</small></td><td class="r"><span class="score"><i style="width:${x.score}%"></i></span><span class="mono">${x.score}</span></td></tr>`; }).join('');
+  return panel('Swing setups', list.length ? `<div style="overflow-x:auto"><table class="tt setups"><colgroup><col style="width:21%"><col style="width:10%"><col style="width:11%"><col><col><col><col><col style="width:12%"></colgroup><thead><tr><th>Stock</th><th>Setup</th><th>60 days</th><th class="r">Price</th><th class="r">Stop</th><th class="r">Target</th><th class="r" title="How often this exact rule hit its target before its stop on this stock in the last 2 years">Hit rate</th><th class="r">Score</th></tr></thead><tbody>${rows}</tbody></table></div>` : `<div class="empty" style="padding:14px">No stocks match the rules right now — that's normal in choppy or falling markets.</div>`,
+    scan, '', 'SWNG').replace('</div></section>', `<div class="smuted setnote">Screened ${S.scanned} stocks ${ago(S.at)}. <b>Pullback</b>: uptrend (price above a rising 50-day average, 50-day above 200-day) dipping back to the 20-day average with RSI 38–58. <b>Breakout</b>: close above the 20-day high on 1.5× normal volume. Stop under the recent swing low; target = 2× the risk. Hit rate = how often the same rule reached its target before its stop on that stock over the past 2 years; only rules that made money overall on that stock are shown. A rules-based screen, not advice or a forecast — size positions so a stop-out is affordable.</div></div></section>`);
 }
-function saveLayout(l) { saveLocal({ prefs: { ...(D.local.prefs || {}), home: l.map(({ id, span, hidden }) => ({ id, span, hidden: !!hidden })) } }); }
+
+// ---------- Market movers (UK, Europe, US, India) ----------
+const MV_REG = [['uk', 'UK', 'LSE'], ['eu', 'Europe', 'XETRA'], ['us', 'US', 'NYSE'], ['in', 'India', 'NSE']];
+function marketMoversHtml() {
+  const m = D.cache.movers || {};
+  const reg = MV_REG.find((r) => r[0] === UI.mvR) || MV_REG[0];
+  const rows = m[reg[0]] || [];
+  const mine = new Set((D.cache.positions || []).map((p) => p.ysym));
+  const ups = rows.filter((x) => x.changePct > 0).sort((a, b) => b.changePct - a.changePct).slice(0, 5);
+  const downs = rows.filter((x) => x.changePct < 0).sort((a, b) => a.changePct - b.changePct).slice(0, 5);
+  const ex = exch(reg[2]); const s = session(ex);
+  const today = rows.some((x) => tradedToday(x, ex.tz));
+  const note = s.state === 'open' ? `${ex.name} open · live` : today ? `${ex.name} closed · today's moves` : `${ex.name} closed · last session's moves`;
+  const line = (x) => `<tr class="click" data-act="pickSym" data-arg="${esc(x.sym)}"><td><span class="row g8"><span class="t">${esc(x.name)}</span>${mine.has(x.sym) ? '<b class="mine">HELD</b>' : ''}</span></td><td>${spark(x.spark, 54, 16, x.prev)}</td><td class="mono r smuted">${fmtCcy(x.price, x.currency)}</td><td class="mono r ${chgCls(x.changePct)}">${pct(x.changePct)}</td></tr>`;
+  const tabs = `<div class="mini-seg">${MV_REG.map(([k, l]) => `<button class="${reg[0] === k ? 'on' : ''}" data-act="mvR" data-arg="${k}">${l}</button>`).join('')}</div>`;
+  const body = rows.length ? `<table class="tt"><colgroup><col style="width:44%"><col style="width:62px"><col><col></colgroup><tbody><tr class="grp"><td colspan="4">Risers</td></tr>${ups.length ? ups.map(line).join('') : '<tr><td colspan="4" class="smuted">None — everything is down</td></tr>'}<tr class="grp"><td colspan="4">Fallers</td></tr>${downs.length ? downs.map(line).join('') : '<tr><td colspan="4" class="smuted">None — everything is up</td></tr>'}</tbody></table><div class="smuted" style="padding:8px 12px"><i class="sdot ${s.state}"></i> ${note} · ${rows.length} largest companies · ${m.at ? ago(m.at) : ''}</div>` : '<div class="empty" style="padding:14px">Loading prices for the largest companies…</div>';
+  return panel('Market movers', body, tabs, '', 'MOV');
+}
+
+// ---------- Widget registry & customisable layout ----------
+const WIDGETS = {
+  hero: { name: 'Key numbers', html: () => heroHtml(), span: 12 },
+  tape: { name: 'Commodities, FX & crypto tape', html: () => tapeHtml(), span: 12 },
+  map: { name: 'World map', html: () => worldMapHtml(), span: 8 },
+  wei: { name: 'World indices', html: () => weiHtml(), span: 4 },
+  perf: { name: 'Performance vs S&P 500', html: () => perfHtml(), span: 4 },
+  contrib: { name: 'Today by holding', html: () => contribHtml(), span: 4 },
+  alloc: { name: 'Allocation', html: () => allocationHtml(), span: 4 },
+  setups: { name: 'Swing setups', html: () => setupsHtml(), span: 8 },
+  movers: { name: 'Market movers', html: () => marketMoversHtml(), span: 4 },
+  recent: { name: 'Recent trades', html: () => recentHtml(), span: 4 },
+  news: { name: 'Top news', html: () => newsHtml(), span: 4 },
+  goals: { name: 'Goals', html: () => goalsHtml(true), span: 4 },
+  verse: { name: 'Daily verse', html: () => verseStrip(), span: 12 },
+  agenda: { name: 'Calendar', html: () => dayHtml(), span: 4, off: true },
+  priorities: { name: 'Priorities', html: () => prioritiesHtml(), span: 4, off: true },
+  habits: { name: 'Habits & focus', html: () => habitsHtml(), span: 4, off: true },
+  spotify: { name: 'Now playing', html: () => spotifyHtml(), span: 4, off: true }
+};
+const LAYOUT_V = 2;
+const DEFAULT_LAYOUT = Object.entries(WIDGETS).map(([id, w]) => ({ id, span: w.span, hidden: !!w.off }));
+function homeLayout() {
+  const P = D.local.prefs || {};
+  const saved = (P.layoutV === LAYOUT_V ? P.home || [] : []).filter((w) => WIDGETS[w.id]);
+  const known = new Set(saved.map((w) => w.id));
+  return [...saved, ...DEFAULT_LAYOUT.filter((w) => !known.has(w.id))];
+}
+function saveLayout(l) { saveLocal({ prefs: { ...(D.local.prefs || {}), layoutV: LAYOUT_V, home: l.map(({ id, span, hidden }) => ({ id, span, hidden: !!hidden })) } }); }
 const SIZES = [[3, 'S'], [4, 'M'], [6, 'L'], [8, 'XL'], [12, 'Full']];
 function homeView() {
   const d = new Date();
@@ -528,20 +652,20 @@ function homeView() {
     try { inner = WIDGETS[w.id].html(); } catch (e) { inner = panel(WIDGETS[w.id].name, `<div class="empty" style="padding:14px">Couldn't show this: ${esc(e.message)}</div>`); }
     if (!inner && !edit) return '';
     if (!inner) inner = `<div class="wempty">${esc(WIDGETS[w.id].name)} · nothing to show right now</div>`;
-    return `<div class="w ${edit ? 'editing' : ''} ${w.hidden ? 'whidden' : ''}" style="grid-column:span ${w.span}" data-w="${w.id}" ${edit ? 'draggable="true"' : ''}>${edit ? `<div class="wbar"><span class="wgrip" title="Drag to move">⠿</span><b>${esc(WIDGETS[w.id].name)}</b><span class="wsizes">${SIZES.map(([n, l]) => `<button class="${w.span === n ? 'on' : ''}" data-act="wSize" data-arg="${w.id}:${n}" title="Width ${l}">${l}</button>`).join('')}</span><button class="wbtn" data-act="wMove" data-arg="${w.id}:-1" title="Move earlier" aria-label="Move ${esc(WIDGETS[w.id].name)} earlier">↑</button><button class="wbtn" data-act="wMove" data-arg="${w.id}:1" title="Move later" aria-label="Move ${esc(WIDGETS[w.id].name)} later">↓</button><button class="wbtn" data-act="wHide" data-arg="${w.id}" title="${w.hidden ? 'Show' : 'Hide'}">${w.hidden ? 'Show' : 'Hide'}</button></div>` : ''}${inner}</div>`;
+    return `<div class="w ${edit ? 'editing' : ''} ${w.hidden ? 'whidden' : ''}" style="grid-column:span ${w.span}" data-w="${w.id}" id="w_${w.id}" ${edit ? 'draggable="true"' : ''}>${edit ? `<div class="wbar"><span class="wgrip" title="Drag to move">⠿</span><b>${esc(WIDGETS[w.id].name)}</b><span class="wsizes">${SIZES.map(([n, l]) => `<button class="${w.span === n ? 'on' : ''}" data-act="wSize" data-arg="${w.id}:${n}" title="Width ${l}">${l}</button>`).join('')}</span><button class="wbtn" data-act="wMove" data-arg="${w.id}:-1" aria-label="Move ${esc(WIDGETS[w.id].name)} earlier">↑</button><button class="wbtn" data-act="wMove" data-arg="${w.id}:1" aria-label="Move ${esc(WIDGETS[w.id].name)} later">↓</button><button class="wbtn" data-act="wHide" data-arg="${w.id}">${w.hidden ? 'Show' : 'Hide'}</button></div>` : ''}${inner}</div>`;
   }).join('');
   return `<div class="term fade">
-    <div class="termhead"><div class="col g4"><span class="lbl">${d.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</span><h1>${greeting()}, ${esc(D.settings.name || 'Yash')}.</h1><p>${headline()} <button class="linkbtn" data-act="openAI">Briefing →</button></p></div>
-      <div class="row g16" style="align-items:center"><button class="btn sm ${edit ? 'primary' : ''}" data-act="editHome">${edit ? 'Done' : 'Customise'}</button><div class="col" style="align-items:flex-end"><span class="mono clockbig nb" id="bigclock">${hm(Date.now())}</span><span class="smuted">London</span></div></div></div>
-    ${edit ? `<div class="editbar"><span>Drag widgets to reorder, pick a width, hide what you don't need.${hidden.length ? ` Hidden: ${hidden.map((w) => esc(WIDGETS[w.id].name)).join(', ')}.` : ''}</span><button class="btn sm" data-act="resetLayout">Reset layout</button></div>` : ''}
+    <div class="cchead"><div class="row g12" style="align-items:baseline;min-width:0"><span class="lbl">${d.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</span><span class="ccgreet">${greeting()}, ${esc(D.settings.name || 'Yash')}</span></div>
+      <div class="row g8"><button class="btn sm" data-act="openAI">Briefing</button><button class="btn sm ${edit ? 'primary' : ''}" data-act="editHome">${edit ? 'Done' : 'Customise'}</button></div></div>
+    ${edit ? `<div class="editbar"><span>Drag panels to reorder, pick a width, hide what you don't need.${hidden.length ? ` Hidden: ${hidden.map((w) => esc(WIDGETS[w.id].name)).join(', ')} — press Show to bring one back.` : ''}</span><button class="btn sm" data-act="resetLayout">Reset layout</button></div>` : ''}
     <div class="wgrid ${edit ? 'editing' : ''}" id="wgrid">${cells}</div>
   </div>`;
 }
-// Pack widgets tightly (masonry): each widget spans as many 8px rows as its height needs.
+// Pack panels tightly: each spans as many 8px rows as its height needs.
 function packGrid() {
   const g = $('#wgrid'); if (!g) return;
-  const rowH = 8, gap = 12;
-  g.querySelectorAll('.w').forEach((el) => { const h = el.firstElementChild ? el.scrollHeight : 0; el.style.gridRowEnd = `span ${Math.max(1, Math.ceil((h + gap) / (rowH + gap)))}`; });
+  const rowH = 8, gap = 10;
+  g.querySelectorAll('.w').forEach((el) => { el.style.gridRowEnd = 'span 1'; const h = el.scrollHeight; el.style.gridRowEnd = `span ${Math.max(1, Math.ceil((h + gap) / (rowH + gap)))}`; });
 }
 let packObs = null;
 function wireGrid() {
@@ -549,7 +673,7 @@ function wireGrid() {
   packGrid();
   if (packObs) packObs.disconnect();
   packObs = new ResizeObserver(() => packGrid());
-  g.querySelectorAll('.w').forEach((el) => packObs.observe(el));
+  g.querySelectorAll('.w > *:last-child').forEach((el) => packObs.observe(el));
   if (!UI.editHome) return;
   let drag = null;
   g.addEventListener('dragstart', (e) => { const w = e.target.closest('.w'); if (!w) return; drag = w.dataset.w; w.classList.add('dragging'); e.dataTransfer.effectAllowed = 'move'; });
@@ -565,26 +689,6 @@ function wireGrid() {
 }
 
 // ---------------------------------------------------------------- Work
-function workView() {
-  const tabs = [['today', 'Today'], ['calendar', 'Calendar'], ['inbox', 'Inbox'], ['tasks', 'Tasks']];
-  let body = '';
-  if (UI.wtab2 === 'calendar') body = diaryView();
-  else if (UI.wtab2 === 'inbox') body = mailView();
-  else if (UI.wtab2 === 'tasks') body = tasksView();
-  else body = workToday();
-  return `<div class="col g16 fade">${pageHead('Work', 'Your day, your calendar, your inbox and everything you need to get done.')}${subTabs(UI.wtab2, 'wtab2', tabs)}${body}</div>`;
-}
-function workToday() {
-  const list = withClashes(dayEvents(0));
-  const now = Date.now();
-  const open = (D.local.tasks || []).filter((t) => !t.done).sort((a, b) => (b.key ? 1 : 0) - (a.key ? 1 : 0)).slice(0, 8);
-  return `<div class="bento">
-    <section class="card s5 col g12"><span class="lbl">Today's agenda</span>${list.length ? `<div class="tl">${list.map((e) => `<button class="tle ${e.important ? 'imp' : ''} ${e.end < now ? 'past' : ''}" data-act="openEvent" data-arg="${esc(e.id)}"><i style="background:${e.important ? '#D4B47B' : srcOf(e.src)[1]}"></i><span class="row g8"><span class="mono" style="font-size:11px;color:var(--muted)">${e.allDay ? 'All day' : hm(e.start) + '–' + hm(e.end)}</span>${e.important ? '<span class="chip gold">Priority</span>' : ''}${e.clash ? '<span class="chip neg">Clash</span>' : ''}</span><span style="font-size:14px">${esc(e.title)}</span></button>`).join('')}</div>` : '<span class="empty">Nothing in the diary today.</span>'}</section>
-    <div class="s3">${focusCard()}</div>
-    <section class="card s4 col g4"><div class="row between" style="margin-bottom:6px"><span class="lbl">Open tasks</span><button class="linkbtn" data-act="wtab2" data-arg="tasks" style="font-size:12px">All →</button></div>
-      ${open.map((t) => `<button class="item" data-act="toggleTask" data-arg="${t.id}" style="justify-content:flex-start"><span class="chk"></span><span class="t" style="font-size:13px">${esc(t.t)}</span>${t.area ? `<span class="chip muted" style="margin-left:auto">${esc(t.area)}</span>` : ''}${t.key ? '<span class="chip gold" style="margin-left:6px">Key</span>' : ''}</button>`).join('') || '<span class="empty">All clear.</span>'}</section>
-  </div>`;
-}
 const AREA_LIST = [['all', 'All'], ['university', 'University'], ['career', 'Career'], ['projects', 'Projects'], ['health', 'Health'], ['goals', 'Goals']];
 function tasksView() {
   const area = UI.area || 'all';
@@ -596,12 +700,30 @@ function tasksView() {
 }
 
 // ---------------------------------------------------------------- Investments (real performance vs S&P 500)
+const CRYPTO_ICONS = new Set('1inch aave ada algo ankr ape atom avax band bat bch bnb btc chz comp crv dai dash dgb doge dot enj eos etc eth fil grt gusd ht icp icx kcs leo link lrc ltc mana matic miota mkr neo nexo omg ont pax qtum rvn sand sc snx sol storj sushi theta trx tusd uni usdc usdt vet waves xem xlm xmr xrp xtz yfi zec zil'.split(' '));
+const CRYPTO_NAMES = { bitcoin: 'btc', ethereum: 'eth', ether: 'eth', solana: 'sol', ripple: 'xrp', xrp: 'xrp', dogecoin: 'doge', cardano: 'ada', litecoin: 'ltc', polkadot: 'dot', chainlink: 'link', avalanche: 'avax', polygon: 'matic', stellar: 'xlm', tron: 'trx', 'shiba inu': 'shib', uniswap: 'uni', cosmos: 'atom', 'bitcoin cash': 'bch', monero: 'xmr', tether: 'usdt', 'usd coin': 'usdc' };
+// Fund issuers' own sites, for ETF and fund logos.
+const ISSUERS = [[/vanguard/i, 'vanguard.co.uk'], [/ishares|blackrock/i, 'ishares.com'], [/invesco/i, 'invesco.com'], [/spdr|state street/i, 'ssga.com'], [/wisdomtree/i, 'wisdomtree.eu'], [/xtrackers/i, 'xtrackers.com'], [/amundi|lyxor/i, 'amundi.com'], [/hsbc/i, 'hsbc.co.uk'], [/l&g|legal & general|lgim/i, 'lgim.com'], [/fidelity/i, 'fidelity.co.uk'], [/vaneck/i, 'vaneck.com'], [/global x/i, 'globalxetfs.com'], [/jpm|jpmorgan|j\.p\. morgan/i, 'jpmorgan.com'], [/fundsmith/i, 'fundsmith.co.uk'], [/baillie gifford|scottish mortgage/i, 'bailliegifford.com'], [/royal london/i, 'royallondon.com'], [/franklin/i, 'franklintempleton.co.uk'], [/hargreaves/i, 'hl.co.uk']];
+function cryptoKey(p) {
+  const y = String(p.ysym || '').replace(/-(USD|GBP|EUR|USDT)$/, '').toLowerCase();
+  const t = String(p.ticker || '').replace(/[-_/].*$/, '').toLowerCase();
+  const n = CRYPTO_NAMES[String(p.name || '').toLowerCase()];
+  return [y, t, n].find((k) => k && CRYPTO_ICONS.has(k)) || null;
+}
 function holdingLogo(p, size = 32) {
   const ini = esc(initials(p.name || p.ticker));
-  const fb = `<span class="badge" style="width:${size}px;height:${size}px;background:rgba(128,228,255,.1);color:#80E4FF;font-size:${Math.max(9, Math.round(size / 3.2))}px">${ini}</span>`;
-  const id = /^[A-Z]{2}[A-Z0-9]{9}[0-9]$/.test(p.isin || '') ? `isin/${p.isin}` : (p.ysym && /^[A-Z.-]{1,10}$/.test(p.ysym) ? `symbol/${p.ysym.replace(/\..*$/, '')}` : '');
-  if (!id) return fb;
-  return `<span class="logo" style="width:${size}px;height:${size}px;border-radius:${Math.round(size * 0.28)}px"><img data-logo="1" data-ini="${ini}" data-tint="#80E4FF" src="https://assets.parqet.com/logos/${id}" alt="${esc(p.name || p.ticker)} logo"></span>`;
+  const box = (src, next = '') => `<span class="logo" style="width:${size}px;height:${size}px;border-radius:${Math.round(size * 0.28)}px"><img data-logo="1" data-ini="${ini}" data-tint="#7DD3FC" ${next ? `data-next="${esc(next)}"` : ''} src="${esc(src)}" alt="${esc(p.name || p.ticker)} logo"></span>`;
+  const fb = `<span class="badge" style="width:${size}px;height:${size}px;background:rgba(125,211,252,.1);color:#7DD3FC;font-size:${Math.max(9, Math.round(size / 3.2))}px">${ini}</span>`;
+  const isCrypto = p.kind === 'crypto' || /-(USD|GBP|EUR|USDT)$/.test(p.ysym || '');
+  const ck = cryptoKey(p);
+  if (ck) return `<span class="logo crypto" style="width:${size}px;height:${size}px;border-radius:50%"><img src="crypto/${ck}.svg" alt="${esc(p.name || p.ticker)} logo"></span>`;
+  if (isCrypto) return fb;
+  const iss = ISSUERS.find(([re]) => re.test(p.name || ''));
+  const issuer = iss ? `https://www.google.com/s2/favicons?domain=${iss[1]}&sz=128` : '';
+  const isin = /^[A-Z]{2}[A-Z0-9]{9}[0-9]$/.test(p.isin || '') ? `https://assets.parqet.com/logos/isin/${p.isin}` : '';
+  const sym = p.ysym && /^[A-Z][A-Z0-9-]{0,9}$/.test(p.ysym) ? `https://assets.parqet.com/logos/symbol/${p.ysym}` : '';
+  const chain = [issuer, isin, sym].filter(Boolean);
+  return chain.length ? box(chain[0], chain.slice(1).join(' ')) : fb;
 }
 const GKEYS_LONG = [['d1', 'Today'], ['w1', '1 week'], ['m1', '1 month'], ['ytd', 'Year to date'], ['y1', '1 year'], ['all', 'All time']];
 const PARQET = `<span class="help" style="font-size:12pt">Company logos by <a href="https://parqet.com" data-ext="1">Parqet</a></span>`;
@@ -908,7 +1030,7 @@ function balanceStrip(series) {
     return `<div class="perfcell"><span class="lbl">${label}</span>${c ? `<span class="mono ${cls}" style="font-size:20px">${sgn(c.abs)}</span><span class="pill ${cls}">${pct(c.pct)}</span>` : `<span class="mono muted" style="font-size:20px">—</span><span class="muted" style="font-size:11px">${first ? 'Builds up from ' + new Date(first.d).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : 'No data yet'}</span>`}</div>`;
   }).join('')}</div><span class="help">Balance change, including money in and out.</span>`;
 }
-const sgn = (v, dp = 0) => (v >= 0 ? '+' : '−') + gbp(Math.abs(v), dp).replace('−', '');
+const sgn = (v, dp = 0) => (v >= 0 || Math.abs(v) < 0.5 * Math.pow(10, -dp) ? '+' : '−') + gbp(Math.abs(v), dp).replace('−', '');
 const GKEYS = [['d1', 'Today'], ['w1', '1 week'], ['m1', '1 month'], ['ytd', 'YTD'], ['y1', '1 year'], ['all', 'All time']];
 // Investment gains from real trades: excludes money you added or withdrew.
 function gainsStrip(group) {
@@ -1298,21 +1420,21 @@ function mailView() {
 
 // ---------------------------------------------------------------- settings
 // ---------- Appearance ----------
-const ACCENTS = { Ice: '#7DD3FC', Violet: '#A78BFA', Emerald: '#34D399', Amber: '#FBBF24', Rose: '#FB7185', Silver: '#E5E7EB' };
+const ACCENTS = { Terminal: '#FF9F1C', Ice: '#7DD3FC', Violet: '#A78BFA', Emerald: '#34D399', Amber: '#FBBF24', Rose: '#FB7185', Silver: '#E5E7EB' };
 const BACKS = { Black: ['#000000', '#0A0A0C'], Graphite: ['#0C0D10', '#141519'], Midnight: ['#050814', '#0B1020'] };
-function look() { return { accent: 'Ice', back: 'Black', density: 'comfortable', scale: 100, corners: 'rounded', privacy: false, ...((D.local.prefs || {}).look || {}) }; }
+function look() { const P = D.local.prefs || {}; return { accent: 'Terminal', back: 'Black', density: 'comfortable', scale: 100, corners: 'square', privacy: false, ...(P.layoutV === LAYOUT_V ? P.look || {} : {}) }; }
 function applyLook() {
   const L = look(); const r = document.documentElement.style;
   r.setProperty('--ice', ACCENTS[L.accent] || ACCENTS.Ice);
   const b = BACKS[L.back] || BACKS.Black;
   r.setProperty('--bgc', b[0]); r.setProperty('--card', b[1]);
-  r.setProperty('--radius', L.corners === 'square' ? '8px' : '16px');
+  r.setProperty('--radius', L.corners === 'square' ? '6px' : '14px');
   document.body.classList.toggle('compact', L.density === 'compact');
   document.body.classList.toggle('privacy', !!L.privacy);
   document.body.classList.toggle('square', L.corners === 'square');
   document.body.style.zoom = String((Number(L.scale) || 100) / 100);
 }
-function setLook(patch) { saveLocal({ prefs: { ...(D.local.prefs || {}), look: { ...look(), ...patch } } }); applyLook(); render(); }
+function setLook(patch) { const P = D.local.prefs || {}; saveLocal({ prefs: { ...P, layoutV: LAYOUT_V, home: P.layoutV === LAYOUT_V ? P.home || [] : [], look: { ...look(), ...patch } } }); applyLook(); render(); }
 // ---------- Income & tax ----------
 const CGT_AEA = 3000, DIV_ALLOW = 500; // 2026/27 allowances (gov.uk)
 function incomeTaxHtml() {
@@ -1346,8 +1468,8 @@ function appearanceHtml() {
       <span class="lbl">Corners</span>${seg('corners', [['rounded', 'Rounded'], ['square', 'Square']])}</section>
     <section class="card col g16"><span class="lbl">Density</span>${seg('density', [['comfortable', 'Comfortable'], ['compact', 'Compact']])}
       <span class="lbl">Text size</span>${seg('scale', [[90, '90%'], [100, '100%'], [110, '110%'], [120, '120%']])}
-      <span class="lbl">Privacy</span><label class="row g10" style="font-size:14px"><input type="checkbox" ${L.privacy ? 'checked' : ''} data-act="look" data-arg="privacy:${L.privacy ? '' : '1'}"> Blur amounts (press <b>H</b> anywhere to toggle) — handy when sharing your screen</label></section>
-    <section class="card col g12"><span class="lbl">Command Centre layout</span><p class="help" style="margin:0">On the Command Centre press <b>Customise</b> to drag widgets around, change their width (S to Full), hide ones you don't use, and bring back allocation or dividend income panels.</p><div class="row g8"><button class="btn primary" data-act="customiseNow">Customise the Command Centre</button><button class="btn" data-act="resetLayout">Reset layout</button></div></section>
+      <span class="lbl">Privacy</span><label class="row g10" style="font-size:14px"><input type="checkbox" ${L.privacy ? 'checked' : ''} data-act="look" data-arg="privacy:${L.privacy ? '' : '1'}"><span>Blur amounts — press <b>H</b> anywhere to toggle. Handy when sharing your screen.</span></label></section>
+    <section class="card col g12"><span class="lbl">Command Centre layout</span><p class="help" style="margin:0">On the Command Centre press <b>Customise</b> to drag widgets around, change their width (S to Full), hide ones you don't use, and bring back the calendar, priorities, habits or Spotify panels.</p><div class="row g8"><button class="btn primary" data-act="customiseNow">Customise the Command Centre</button><button class="btn" data-act="resetLayout">Reset layout</button></div></section>
   </div>`;
 }
 
@@ -1512,12 +1634,6 @@ function commands() {
     ['Net Worth', 'All accounts', go('money', { wtab: 'accounts' })],
     ['Net Worth', 'Markets and headlines', go('money', { wtab: 'markets' })],
     ['Net Worth', 'Show my ISA contributions', go('money', { wtab: 'allowances' })],
-    ['Work', 'Show today', go('work', { wtab2: 'today' })],
-    ['Work', 'Show tomorrow’s diary', go('work', { wtab2: 'calendar', dview: 'day', dayOff: 1 })],
-    ['Work', 'Show this week', go('work', { wtab2: 'calendar', dview: 'week', dayOff: 0 })],
-    ['Work', 'Find important emails', go('work', { wtab2: 'inbox' })],
-    ['Work', 'All tasks', go('work', { wtab2: 'tasks', area: 'all' })],
-    ['Work', 'Start a 25-minute focus session', () => { closePal(); if (!UI.focusEnd) ACT.focusToggle(); }],
     ['AI', 'Open today’s briefing', () => { closePal(); openAI(); }],
     ['Dharma', 'Open today’s Bhagavad Gita verse', go('dharma', { verseOff: 0 })],
     ['Spotify', 'Play / pause music', () => { closePal(); spotify(UI.sp && UI.sp.playing ? 'pause' : 'play'); }],
@@ -1534,7 +1650,7 @@ function commands() {
     ['Money', 'Refresh broker data (HL, Robinhood)', () => { closePal(); ACT.refreshBrokers(); }],
     ['System', 'Check for updates', () => { closePal(); ACT.checkUpdates(); }],
     ['System', 'Toggle reduced motion', () => { closePal(); toggleSetting('reducedMotion'); }],
-    ...AREA_LIST.filter(([k]) => k !== 'all').map(([k, l]) => ['Tasks', l, go('work', { wtab2: 'tasks', area: k })])
+    ['Money', 'Swing setups (rescan)', () => { closePal(); ACT.runSetups(); }]
   ];
 }
 function filtered() {
@@ -1651,7 +1767,7 @@ async function pollSpotify() {
 const ACT = {
   go: (v) => {
     if (v === 'home') setTimeout(pollSpotify, 50);
-    const alias = { wealth: ['money', { wtab: 'overview' }], investments: ['money', { wtab: 'investments' }], markets: ['money', { wtab: 'markets' }], swing: ['money', { wtab: 'markets' }], diary: ['work', { wtab2: 'calendar' }], mail: ['work', { wtab2: 'inbox' }], university: ['work', { wtab2: 'tasks', area: 'university' }], career: ['work', { wtab2: 'tasks', area: 'career' }], projects: ['work', { wtab2: 'tasks', area: 'projects' }], health: ['work', { wtab2: 'tasks', area: 'health' }], goals: ['work', { wtab2: 'tasks', area: 'goals' }], command: ['home', {}] };
+    const alias = { wealth: ['money', { wtab: 'overview' }], investments: ['money', { wtab: 'investments' }], markets: ['money', { wtab: 'markets' }], swing: ['money', { wtab: 'markets' }], command: ['home', {}] };
     const [view, extra] = alias[v] || [v, {}];
     Object.assign(UI, { view, acct: null }, extra); render(); $('#main').scrollTop = 0;
   },
@@ -1669,7 +1785,9 @@ const ACT = {
   range: (k) => { UI.range = k; render(); },
   wtab: (k) => { UI.wtab = ({ holdings: 'investments', tax: 'allowances' })[k] || k; UI.acct = null; UI.view = 'money'; render(); },
   mtab: (k) => { UI.wtab = k; UI.acct = null; UI.view = 'money'; render(); $('#main').scrollTop = 0; },
-  wtab2: (k) => { UI.wtab2 = k; UI.view = 'work'; render(); },
+  mapMode: (k) => { UI.mapMode = k; if (UI.view !== 'home') UI.view = 'home'; render(); },
+  scrollTo: (id) => { const el = $('#w_' + id); if (el) el.scrollIntoView({ behavior: D.settings.reducedMotion ? 'auto' : 'smooth', block: 'center' }); },
+  runSetups: async () => { if (UI.scanning) return; UI.scanning = true; render(); toast('Screening about 100 stocks — takes a minute…'); const r = await window.yash.runSetups(); UI.scanning = false; if (r.ok) { const st = await window.yash.getState(); if (st.ok) D = st.data; toast(r.data); } else toast(r.error); render(); },
   area: (k) => { UI.area = k; render(); },
   prange: (k) => { UI.prange = k; render(); },
   theme: (k) => { UI.theme = k || null; render(); },
@@ -1690,7 +1808,7 @@ const ACT = {
   dview: (k) => { UI.dview = k; render(); },
   dayNav: (d) => { const n = Number(d); if (!n) UI.dayOff = 0; else UI.dayOff += n * (UI.dview === 'week' ? 7 : UI.dview === 'month' ? 30 : 1); render(); },
   openDay: (o) => { UI.dayOff = Number(o); UI.dview = 'day'; render(); },
-  openEvent: (id) => { const e = events().find((x) => x.id === id); UI.openEv = id; UI.view = 'work'; UI.wtab2 = 'calendar'; UI.dview = 'day'; if (e) UI.dayOff = Math.floor((e.start - dayStart()) / 86400000); render(); },
+  openEvent: (id) => { const e = events().find((x) => x.id === id); if (e) toast(`${e.title} · ${e.allDay ? 'all day' : hm(e.start) + '–' + hm(e.end)}${e.loc ? ' · ' + e.loc : ''}`); },
   verse: (d) => { UI.verseOff += Number(d); render(); },
   medi: () => {
     if (UI.mediOn) { clearInterval(UI.medT); UI.mediOn = false; render(); return; }
@@ -1711,7 +1829,7 @@ const ACT = {
   look: (a) => { const i = a.indexOf(':'); const k = a.slice(0, i), v = a.slice(i + 1); setLook({ [k]: k === 'scale' ? Number(v) : k === 'privacy' ? !!v : v }); },
   customiseNow: () => { UI.view = 'home'; UI.editHome = true; render(); },
   editHome: () => { UI.editHome = !UI.editHome; render(); },
-  resetLayout: () => { if (!confirm('Put every widget back where it started?')) return; saveLocal({ prefs: { ...(D.local.prefs || {}), home: [] } }); render(); },
+  resetLayout: () => { if (!confirm('Put every panel back where it started?')) return; saveLocal({ prefs: { ...(D.local.prefs || {}), layoutV: LAYOUT_V, home: [] } }); render(); },
   wSize: (a) => { const [id, n] = a.split(':'); const L = homeLayout(); const w = L.find((x) => x.id === id); if (w) { w.span = Number(n); saveLayout(L); render(); } },
   wHide: (id) => { const L = homeLayout(); const w = L.find((x) => x.id === id); if (w) { w.hidden = !w.hidden; saveLayout(L); render(); } },
   wMove: (a) => { const [id, d] = a.split(':'); const L = homeLayout(); const i = L.findIndex((x) => x.id === id); const j = Math.max(0, Math.min(L.length - 1, i + Number(d))); if (i >= 0 && i !== j) { const [it] = L.splice(i, 1); L.splice(j, 0, it); saveLayout(L); render(); } },
@@ -1850,7 +1968,7 @@ document.addEventListener('focusout', () => { setTimeout(flushPending, 0); });
 document.addEventListener('keydown', (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); UI.pal ? closePal() : openPal(); return; }
   const typing = /INPUT|TEXTAREA|SELECT/.test((e.target && e.target.tagName) || '') || (e.target && e.target.isContentEditable);
-  if (!typing && !e.ctrlKey && !e.metaKey && !e.altKey && /^[1-5]$/.test(e.key) && !UI.pal && !UI.ai) { ACT.go(SECTIONS[Number(e.key) - 1][0]); return; }
+  if (!typing && !e.ctrlKey && !e.metaKey && !e.altKey && /^[1-4]$/.test(e.key) && !UI.pal && !UI.ai) { ACT.go(SECTIONS[Number(e.key) - 1][0]); return; }
   if (!typing && e.key === '/' && !UI.pal) { e.preventDefault(); openPal(); return; }
   if (!typing && (e.key === 'h' || e.key === 'H') && !e.ctrlKey && !e.metaKey && !UI.pal) { setLook({ privacy: !look().privacy }); toast(look().privacy ? 'Amounts hidden · press H to show' : 'Amounts shown'); return; }
   if (e.key === 'Escape' && UI.upd) { closeUpdate(); return; }
@@ -1915,7 +2033,7 @@ function afterRender() {
   D = r.data;
   render();
   window.yash.onUpdate((s) => { const keepToast = s.toast; delete s.toast; D = s; if (keepToast) toast(keepToast); render(true); if (UI.ai && !$('#overlay').contains(document.activeElement)) renderOverlay(); });
-  setInterval(() => { const c = $('#clock'); if (c) c.textContent = `${new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })} · ${hm(Date.now())}`; const b = $('#bigclock'); if (b) b.textContent = hm(Date.now()); const ss = $('#sessions'); if (ss) ss.outerHTML = sessionsStrip(); }, 15000);
+  setInterval(() => { const c = $('#clock'); if (c) c.textContent = `${new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })} · ${hm(Date.now())}`; const ck = $('#clocks'); if (ck) ck.innerHTML = clocksHtml(); }, 15000);
   pollSpotify(); setInterval(pollSpotify, 15000);
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { pollSpotify(); render(true); } });
 })();

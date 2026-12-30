@@ -62,4 +62,19 @@ assert.deepStrictEqual(r.checks.a.incomplete, ['A'], 'a missing sell is flagged'
 r = run({ positions: [{ ticker: 'A', ysym: 'AAA', qty: 10, value: 1100 }] }, { benchmarks: { X: { name: 'X', bars: path, fx: fxBars } } });
 near(r.bench.X.m1, (1.1 * 1.25 / 1.30 - 1) * 100, 'benchmark converted to pounds');
 
+// ---- "Today" = previous close to now, as brokers show it ----
+const mid = new Date(2026, 11, 18).getTime();
+const Q = (price, prev, traded) => ({ price, prev, marketTime: traded ? now - 3600e3 : mid - 6 * 3600e3, at: now });
+const day = (quote, acct = {}) => compute({ accounts: [{ id: 'a', positions: [{ ticker: 'A', ysym: 'AAA', qty: 10, value: 1100 }], ...acct }], prices, fxFor: none, spx, now, quotes: { AAA: quote } });
+r = day(Q(110, 100, true)); near(r.groups.all.d1.abs, 100, 'today: up from 100 to 110'); near(r.holdings['a|A'].d1.pct, 10, 'today % per holding');
+r = day(Q(110, 110, false)); near(r.groups.all.d1.abs, 0, 'today: market not open yet → no change');
+r = day(Q(1.10, 100, true)); near(r.groups.all.d1.abs, 100, 'today: quote in pounds, previous close in pence');
+r = day(Q(110, 11, true)); near(r.groups.all.d1.abs, 0, 'today: impossible move ignored'); assert.deepStrictEqual(r.suspect, ['A'], 'impossible move is flagged');
+r = day(Q(110, 100, true), { fills: [{ id: 9, ticker: 'A', ysym: 'AAA', side: 'BUY', qty: 5, net: 540, at: now - 2 * 3600e3, kind: 'TRADE' }] });
+near(r.groups.all.d1.abs, 60, 'today: shares bought this morning count from their price');
+// Crypto bars start at midnight UTC: "today" must use yesterday's close, not today's half-finished bar.
+const cbars = path.map((b, i) => ({ t: new Date(2026, 11, 18).getTime() - (400 - i) * D, c: i === 400 ? 120 : 100 }));
+r = compute({ accounts: [{ id: 'a', positions: [{ ticker: 'B', ysym: 'BTC-USD', kind: 'crypto', qty: 1, value: 120 }] }], prices: { 'BTC-USD': { currency: 'GBP', bars: cbars } }, fxFor: none, spx, now });
+near(r.groups.all.d1.abs, 20, 'crypto today uses yesterday’s close');
+
 console.log('All gains tests passed');

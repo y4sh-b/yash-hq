@@ -121,6 +121,15 @@ Logos are each company's own website icon. Change or add one under Settings → 
 
 When the version number in `package.json` changes on `main`, `.github/workflows/release.yml` builds the Windows installer on GitHub and publishes it as a Release (v1.2.0, v1.3.0…). Installed copies of YASH HQ pick it up automatically.
 
+## What's new in 1.10.0
+- **Command Centre rebuilt as a terminal**: key-numbers band, commodities/FX/crypto tape, live **world map** (indices coloured by today's move, pulsing markers on open exchanges; switch to *My exposure* to see where your money is by country), world indices for the Americas, Europe and Asia-Pacific including India, performance vs the S&P 500, **today by holding**, allocation, market movers, recent trades, news, goals and the daily verse. Still fully customisable.
+- **Today's gain fixed**: now measured the way brokers do it — each holding from its previous close. Markets that haven't opened today count as unchanged; pence/pound mix-ups in Yahoo data are corrected; any impossible one-day move on a share is ignored and flagged.
+- **Market movers** for the UK, Europe, US and India, with intraday sparklines, correct risers/fallers, proper currency units (p, $, €, ₹) and whether the market is open.
+- **Swing setups**: a rules-based screen of ~100 large UK, European, US and Indian companies plus your own shares (pullbacks in uptrends and volume breakouts), with stop, target and each rule's own two-year hit rate on that stock. Not advice.
+- London and New York clocks with open/closed status in the top bar; Work tab removed.
+- Logos for crypto (bundled icons) and for funds by issuer, with fallbacks for missing company logos.
+- Bundled fonts: Inter and JetBrains Mono (SIL Open Font License). Crypto icons: cryptocurrency-icons (CC0). Map: Natural Earth via world-atlas (public domain).
+
 ## What's new in 1.9.0
 - **Customisable Command Centre** — press *Customise* to drag widgets around, set each one's width (S, M, L, XL, Full), hide what you don't use, or reset. Saved on your PC.
 - **Appearance** (Settings → Appearance) — accent colour, background, density, text size, square or rounded corners, and a privacy blur for amounts (press **H**).

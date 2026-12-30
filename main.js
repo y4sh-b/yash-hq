@@ -222,6 +222,11 @@ ipcMain.handle('broker:refresh', ok(async () => {
   setTimeout(() => { sync.syncFinance().then(() => sync.syncTrades()).then(push).catch(() => {}); }, 20000);
   return r.total ? `Asked ${r.ok} of ${r.total} broker connection(s) to refresh — new data arrives in a minute or two${r.errs.length ? ` (${r.errs[0]})` : ''}` : 'No brokers linked yet';
 }));
+ipcMain.handle('setups:run', ok(async () => {
+  await sync.syncSetups(); push();
+  const st = store.cache().setups || {};
+  return `Screened ${st.scanned || 0} stocks · ${(st.list || []).length} setup(s) found`;
+}));
 ipcMain.handle('broker:connect', ok(async () => {
   const url = await snap.connectUrl({ clientId: store.settings().snapClientId, consumerKey: store.secret('snapKey') });
   if (!/^https:\/\//.test(url || '')) throw new Error('SnapTrade did not return a connection link');
