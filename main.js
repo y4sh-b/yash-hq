@@ -150,7 +150,7 @@ ipcMain.handle('settings:set', ok((patch) => {
 }));
 ipcMain.handle('secret:set', ok((name, value) => { store.setSecret(name, value); push(); return true; }));
 ipcMain.handle('local:set', ok((patch) => {
-  const allowed = ['tasks', 'habits', 'habitLog', 'journal', 'manual', 'allowances', 'focusLog', 'themeOverrides', 'customThemes', 'imports', 'prefs', 'goals', 'businesses', 'goldJournal'];
+  const allowed = ['tasks', 'habits', 'habitLog', 'journal', 'manual', 'allowances', 'focusLog', 'themeOverrides', 'customThemes', 'imports', 'statements', 'prefs', 'goals', 'businesses', 'goldJournal'];
   const clean = {};
   for (const k of Object.keys(patch || {})) if (allowed.includes(k)) clean[k] = patch[k];
   store.setLocal(clean);
@@ -226,6 +226,15 @@ ipcMain.handle('broker:refresh', ok(async () => {
 }));
 // A CSV export for an account with no API. Trading 212's history export becomes trades, deposits and dividends;
 // anything else goes back to the window, which reads it as a money-in/money-out statement.
+// A statement PDF (Trading 212 SIPP, Nutmeg…): read locally; the screen shows what was found before anything is saved.
+ipcMain.handle('import:pdf', ok(async (id, bytes, name) => {
+  if (!bytes || !bytes.byteLength) throw new Error('That file is empty');
+  if (bytes.byteLength > 30e6) throw new Error('That PDF is too large for a statement');
+  const r = await require('./src/pdfstatement').readStatement(bytes);
+  if (r.value == null && !r.rows.length && !r.holdings.length) throw new Error(`Couldn't find a value, holdings or payments in ${name || 'this PDF'}. Try the provider's CSV export instead`);
+  return r;
+}));
+
 ipcMain.handle('import:csv', ok((id, text, name) => {
   if (String(text || '').length > 30e6) throw new Error('That file is too large');
   if (!(store.local().manual || []).some((a) => a.id === id)) throw new Error('Unknown account');

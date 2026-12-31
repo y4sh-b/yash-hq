@@ -121,6 +121,13 @@ Logos are each company's own website icon. Change or add one under Settings → 
 
 When the version number in `package.json` changes on `main`, `.github/workflows/release.yml` builds the Windows installer on GitHub and publishes it as a Release (v1.2.0, v1.3.0…). Installed copies of YASH HQ pick it up automatically.
 
+## What's new in 1.13.0
+
+- **PDF statements**: the Trading 212 SIPP, Mum's SIPP, Nutmeg ISA and Lifetime ISA rows now take a PDF as well as a CSV. The app reads the statement on your computer, shows the date, value, cash, holdings and payments it found, and updates the account only after you confirm.
+- **Mumbai clock** next to London and New York in the top bar.
+- **Fixed: amounts disappearing.** Privacy mode (press H) blurs every amount; it now shows an "Amounts hidden · Show" button in the top bar so it can't be on by accident without you knowing.
+- **Fixed:** your appearance settings (colour, background, size) were reset by the 1.12 layout update; they're kept again.
+
 ## What's new in 1.12.0
 
 - **Command Centre redesigned** into clear rows that line up: key numbers → top news, your positions today and recent trades → markets tape → world map with world indices beside it → performance, market movers and crypto → swing setups and gold desk → daily verse.

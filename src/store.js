@@ -80,6 +80,7 @@ const DEFAULTS = {
     themeOverrides: {},
     customThemes: [],
     imports: {},
+    statements: {},   // latest PDF statement per account: date, value, cash, holdings
     prefs: {},
     goals: [],
     businesses: [],

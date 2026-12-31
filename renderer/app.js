@@ -125,7 +125,7 @@ function topbarHtml() {
   return `<header class="topbar">
     <button class="brandbtn" data-act="go" data-arg="home" aria-label="Yash's Command Centre">${MARK(34)}<span class="wm"><b>YASH</b><small>Command Centre</small></span></button>
     <nav class="sections" aria-label="Sections">${SECTIONS.map(([id, l], i) => `<button class="${UI.view === id ? 'on' : ''}" data-act="go" data-arg="${id}" title="${l} · press ${i + 1}"${UI.view === id ? ' aria-current="page"' : ''}>${l}</button>`).join('')}</nav>
-    <div class="tbr"><div class="clocks" id="clocks">${clocksHtml()}</div>${u.state === 'ready' ? `<button class="updpill" data-act="installUpdate">Update ${esc(u.version)} · Restart</button>` : ''}
+    <div class="tbr"><div class="clocks" id="clocks">${clocksHtml()}</div>${look().privacy ? `<button class="privpill" data-act="look" data-arg="privacy:" title="Amounts are blurred (privacy mode). Click or press H to show them">Amounts hidden · Show</button>` : ''}${u.state === 'ready' ? `<button class="updpill" data-act="installUpdate">Update ${esc(u.version)} · Restart</button>` : ''}
       <button class="iconbtn2" data-act="syncNow" title="${esc(tip)}" aria-label="${esc(tip)}"><span class="dot ${D.syncing ? 'pulse' : ''}" style="background:${health};box-shadow:0 0 8px ${health};margin:0"></span></button>
       <button class="iconbtn2" data-act="openPal" aria-label="Search and commands, Ctrl K" title="Search and commands · Ctrl K">${svgIcon('M11 4a7 7 0 1 0 0 14a7 7 0 1 0 0-14M20 20l-3.5-3.5', 17, 1.8)}</button>
       <button class="orb sm ${UI.orb}" data-act="openAI" aria-label="Open YASH AI"><span class="r1"></span><span class="r2"></span><span class="core"></span></button></div>
@@ -423,7 +423,7 @@ const exch = (id) => EXCH.find((m) => m.id === id);
 // Did this quote trade today in its exchange's own calendar?
 const tradedToday = (q, tz) => !!(q && q.marketTime && zoned(tz, q.marketTime).key === zoned(tz).key);
 function clocksHtml() {
-  return [['LDN', 'LSE'], ['NYC', 'NYSE']].map(([l, id]) => { const m = exch(id); const s = session(m); return `<span class="clk ${s.state}" title="${esc(m.name)} · ${esc(s.label)}${s.sub ? ' · ' + esc(s.sub) : ''}"><i></i><b>${l}</b><span class="mono nb">${s.local}</span></span>`; }).join('');
+  return [['LDN', 'LSE'], ['NYC', 'NYSE'], ['MUM', 'NSE']].map(([l, id]) => { const m = exch(id); const s = session(m); return `<span class="clk ${s.state}" title="${esc(m.name)} · ${esc(s.label)}${s.sub ? ' · ' + esc(s.sub) : ''}"><i></i><b>${l}</b><span class="mono nb">${s.local}</span></span>`; }).join('');
 }
 
 // Panels: a function code (terminal style) and a title.
@@ -938,6 +938,38 @@ async function importStatement(id, file) {
     render();
   } catch (e) { toast('Import failed: ' + e.message); }
 }
+// PDF statement: the main process reads it; we show what was found and save only after you confirm.
+async function importPdf(id, file) {
+  const a = (D.local.manual || []).find((x) => x.id === id); if (!a) return;
+  if (file.size > 30e6) { toast('That PDF is too large'); return; }
+  toast('Reading ' + file.name + '…');
+  const r = await window.yash.importPdf(id, await file.arrayBuffer(), file.name);
+  if (!r.ok) { toast('Import failed: ' + r.error); return; }
+  const s = r.data; const day = (t) => new Date(t).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
+  const imp = (D.local.imports || {})[id]; const csvBacked = imp && imp.kind === 't212';
+  const payments = s.rows.filter((x) => x.kind !== 'other');
+  const lines = [`${file.name}${s.provider ? ' · ' + s.provider : ''}`, `Statement date: ${s.date ? day(s.date) : 'not found'}`, `Value: ${s.value != null ? gbp(s.value, 2) : 'not found'}${s.cash != null ? ` (cash ${gbp(s.cash, 2)})` : ''}`,
+    `Holdings: ${s.holdings.length ? s.holdings.length + ' — ' + s.holdings.slice(0, 4).map((h) => `${h.name} ${gbp(h.value)}`).join(', ') + (s.holdings.length > 4 ? '…' : '') : 'none listed'}`, `Payments, bonus, dividends and fees: ${payments.length}`, '',
+    csvBacked ? `This account already uses your Trading 212 CSV for its value and gains, so the PDF is kept as a check against it.` : `Update ${a.name} · ${a.type} with this statement?`];
+  if (!confirm(lines.join('\n'))) return;
+  const prevSt = (D.local.statements || {})[id];
+  const newer = !prevSt || !prevSt.at || (s.date || 0) >= prevSt.at;
+  const statements = { ...(D.local.statements || {}), [id]: newer ? { at: s.date, value: s.value, cash: s.cash, holdings: s.holdings, provider: s.provider, file: file.name, read: Date.now() } : prevSt };
+  const patch = { statements };
+  if (!csvBacked && payments.length) {
+    const prev = imp && imp.rows ? imp : { rows: [], files: [] };
+    const key = (x) => `${x.at}|${x.amt}|${x.desc}`; const m = new Map(prev.rows.map((x) => [key(x), x]));
+    for (const x of payments) if (!m.has(key(x))) m.set(key(x), x);
+    patch.imports = { ...(D.local.imports || {}), [id]: { rows: [...m.values()].sort((x, y) => x.at - y.at), files: [...(prev.files || []), file.name].slice(-12), at: Date.now() } };
+  }
+  let moved = false;
+  if (!csvBacked && s.value != null && s.date && (!a.updated || s.date >= a.updated - 864e5)) {
+    patch.manual = (D.local.manual || []).map((x) => x.id === id ? { ...x, bal: Math.round(s.value * 100) / 100, updated: s.date, confirmed: Date.now() } : x); moved = true;
+  }
+  saveLocal(patch);
+  toast(moved ? `${a.name} · ${a.type} set to ${gbp(s.value)} as at ${day(s.date)}${payments.length ? ` · ${payments.length} payments added` : ''}` : csvBacked ? 'Statement saved as a check against your CSV' : s.date && a.updated && s.date < a.updated ? 'Older than the balance you already have — payments added, balance unchanged' : 'Statement saved');
+  render();
+}
 // CSV imports for accounts with no API: one row per account, with what has been imported.
 function importsCard() {
   const seen = new Set(); const list = (D.local.manual || []).filter((a) => /Investments|Pension/.test(a.cat || '') && !seen.has(a.id) && seen.add(a.id));
@@ -948,12 +980,15 @@ function importsCard() {
     const imp = imps[a.id]; const live = (D.cache.accounts || []).find((x) => x.csv === a.id);
     let status = 'Nothing imported yet';
     if (imp && imp.kind === 't212') { const last = Math.max(0, ...[...imp.fills, ...imp.deposits].map((x) => x.at)); status = `${imp.fills.length} trades · ${imp.deposits.length} payments in or out · ${imp.dividends.length} dividends · up to ${last ? day(last) : '—'}${live ? ` · ${(D.cache.positions || []).filter((p) => p.acct === live.id).length} holdings worth ${gbp(live.invested)} + ${gbp(live.cash)} cash` : ''}${live && live.unpriced && live.unpriced.length ? ` · waiting for prices: ${esc(live.unpriced.slice(0, 3).join(', '))}` : ''}`; }
-    else if (imp && imp.rows) { const t = importTotals(imp); status = `${imp.rows.length} statement rows · paid in ${gbp(t.net)}${t.bonus ? ' · bonus ' + gbp(t.bonus) : ''} · up to ${day(t.last)}`; }
+    else if (imp && imp.rows && imp.rows.length) { const t = importTotals(imp); status = `${imp.rows.length} statement rows · paid in ${gbp(t.net)}${t.bonus ? ' · bonus ' + gbp(t.bonus) : ''} · up to ${day(t.last)}`; }
+    const st = (D.local.statements || {})[a.id];
+    if (st) status += `${imp ? '<br>' : ''}PDF statement ${st.at ? day(st.at) : ''}: ${st.value != null ? gbp(st.value) : 'no total found'}${st.cash != null ? ` incl. ${gbp(st.cash)} cash` : ''}${st.holdings && st.holdings.length ? ` · ${st.holdings.length} holdings (${esc(st.holdings.slice().sort((x, y) => y.value - x.value).slice(0, 3).map((h) => h.name).join(', '))}${st.holdings.length > 3 ? '…' : ''})` : ''}`;
+    if (st && !imp) status = status.replace('Nothing imported yet', '');
     return `<div class="improw">${logo(a, 32)}<div class="col" style="flex:1;min-width:0"><b>${esc(a.name)} · ${esc(a.type)}</b>${a.excludeNW ? '<span class="smuted">Family — shown on its own, not counted in your net worth</span>' : ''}<span class="smuted">${status}</span></div>
-      <div class="row g8"><button class="btn sm primary" data-act="importCsv" data-arg="${esc(a.id)}">${imp ? 'Add a newer CSV' : 'Import CSV'}</button>${imp ? `<button class="btn sm" data-act="removeImport" data-arg="${esc(a.id)}">Remove</button>` : ''}</div></div>`;
+      <div class="row g8"><button class="btn sm primary" data-act="importCsv" data-arg="${esc(a.id)}">${imp || st ? 'Add a newer CSV or PDF' : 'Import CSV or PDF'}</button>${imp || st ? `<button class="btn sm" data-act="removeImport" data-arg="${esc(a.id)}">Remove</button>` : ''}</div></div>`;
   };
-  return `<section class="card col g12"><span class="lbl">CSV imports · accounts with no API</span>${list.map(row).join('')}
-    <div class="help"><b>Trading 212 SIPP (yours and Mum's):</b> in Trading 212 switch to that account, open History, tap Export, pick the whole period since it opened and import the CSV on its row. Its holdings, gains and dividends then work like your other Trading 212 accounts. Export again whenever you like — rows already imported are only counted once.<br><b>Nutmeg ISA and Lifetime ISA:</b> download your transactions or a statement from Nutmeg as CSV and import it on the matching row. The payments in are used to work out your real gain; keep the current balance up to date in Settings → Accounts.</div></section>`;
+  return `<section class="card col g12"><span class="lbl">CSV and PDF imports · accounts with no API</span>${list.map(row).join('')}
+    <div class="help"><b>Trading 212 SIPP (yours and Mum's):</b> in Trading 212 switch to that account, open History, tap Export, pick the whole period since it opened and import the CSV on its row. Its holdings, gains and dividends then work like your other Trading 212 accounts. Export again whenever you like — rows already imported are only counted once. A <b>PDF statement</b> also works: it updates the balance, holdings and payments in, but only the CSV gives full gains over time.<br><b>Nutmeg ISA and Lifetime ISA:</b> import a statement PDF (or a CSV of transactions) on the matching row. The value on the statement updates the balance, and the payments in and the Lifetime ISA bonus are used to work out your real gain. PDFs are read on this computer only.</div></section>`;
 }
 function importGains(a, imp) {
   const t = importTotals(imp);
@@ -1501,7 +1536,7 @@ function mailView() {
 // ---------- Appearance ----------
 const ACCENTS = { Terminal: '#FF9F1C', Ice: '#7DD3FC', Violet: '#A78BFA', Emerald: '#34D399', Amber: '#FBBF24', Rose: '#FB7185', Silver: '#E5E7EB' };
 const BACKS = { Black: ['#000000', '#0A0A0C'], Graphite: ['#0C0D10', '#141519'], Midnight: ['#050814', '#0B1020'] };
-function look() { const P = D.local.prefs || {}; return { accent: 'Terminal', back: 'Black', density: 'comfortable', scale: 100, corners: 'square', privacy: false, ...(P.layoutV === LAYOUT_V ? P.look || {} : {}) }; }
+function look() { const P = D.local.prefs || {}; const L = P.look || {}; return { accent: 'Terminal', back: 'Black', density: 'comfortable', scale: 100, corners: 'square', ...L, privacy: P.layoutV === LAYOUT_V && !!L.privacy }; }
 function applyLook() {
   const L = look(); const r = document.documentElement.style;
   r.setProperty('--ice', ACCENTS[L.accent] || ACCENTS.Ice);
@@ -1932,8 +1967,9 @@ const ACT = {
   hdir: () => { const st = hsortState(); saveLocal({ prefs: { ...(D.local.prefs || {}), hsort: { ...st, dir: -st.dir } } }); render(); },
   hshow: (k) => { UI.hshow = k; render(); },
   hclear: () => { UI.hshow = 'all'; UI.hq = ''; UI.theme = null; render(); },
-  importCsv: (id) => { const f = document.createElement('input'); f.type = 'file'; f.accept = '.csv,text/csv'; f.onchange = async () => {
+  importCsv: (id) => { const f = document.createElement('input'); f.type = 'file'; f.accept = '.csv,.pdf,text/csv,application/pdf'; f.onchange = async () => {
     const file = f.files[0]; if (!file) return;
+    if (/\.pdf$/i.test(file.name) || file.type === 'application/pdf') { importPdf(id, file); return; }
     if (file.size > 30e6) { toast('That file is too large'); return; }
     toast('Reading ' + file.name + '…');
     const r = await window.yash.importCsv(id, await file.text(), file.name);
@@ -1941,8 +1977,8 @@ const ACT = {
     if (r.data.kind === 'other') { importStatement(id, file); return; }
     toast(`Imported ${r.data.trades} trades, ${r.data.deposits} payments and ${r.data.dividends} dividends · ${r.data.holdings} holdings · prices updating`);
     const st = await window.yash.getState(); if (st.ok) D = st.data; render(); }; f.click(); },
-  importStmt: (id) => { const f = document.createElement('input'); f.type = 'file'; f.accept = '.csv,text/csv'; f.onchange = () => { if (f.files[0]) importStatement(id, f.files[0]); }; f.click(); },
-  removeImport: (id) => { const imports = { ...(D.local.imports || {}) }; delete imports[id]; saveLocal({ imports }); toast('Statement data removed'); render(); },
+  importStmt: (id) => { const f = document.createElement('input'); f.type = 'file'; f.accept = '.csv,.pdf,text/csv,application/pdf'; f.onchange = () => { const x = f.files[0]; if (!x) return; if (/\.pdf$/i.test(x.name) || x.type === 'application/pdf') importPdf(id, x); else importStatement(id, x); }; f.click(); },
+  removeImport: (id) => { const imports = { ...(D.local.imports || {}) }; delete imports[id]; const statements = { ...(D.local.statements || {}) }; delete statements[id]; saveLocal({ imports, statements }); toast('Statement data removed'); render(); },
   spLists: async () => {
     if (UI.spLists) { UI.spLists = null; render(); return; }
     const r = await window.yash.spotifyPlaylists();

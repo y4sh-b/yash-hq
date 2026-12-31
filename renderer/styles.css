@@ -625,3 +625,7 @@ input[type=date],input[type=datetime-local]{background:#0E0E11;border:1px solid 
 .wgrid>.w>.tp>.tpb{flex:1;display:flex;flex-direction:column}
 .wgrid>.w[data-w=map] .tpb{justify-content:space-between}
 .wgrid>.w>.wbar{flex:none}
+
+/* 1.13: privacy mode is always visible when on */
+.privpill{height:30px;padding:0 12px;border-radius:15px;border:1px solid color-mix(in srgb,var(--ice) 60%,transparent);background:color-mix(in srgb,var(--ice) 14%,transparent);color:var(--ice);font:600 12px var(--sans,inherit);cursor:pointer;white-space:nowrap}
+.privpill:hover{background:color-mix(in srgb,var(--ice) 24%,transparent)}

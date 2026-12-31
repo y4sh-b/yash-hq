@@ -21,6 +21,7 @@ contextBridge.exposeInMainWorld('yash', {
   brokerRefresh: () => call('broker:refresh'),
   runSetups: () => call('setups:run'),
   importCsv: (id, text, name) => call('import:csv', id, text, name),
+  importPdf: (id, bytes, name) => call('import:pdf', id, bytes, name),
   bizConnect: (id, platform, fields) => call('biz:connect', id, platform, fields),
   bizSync: (id) => call('biz:sync', id),
   bizDisconnect: (id) => call('biz:disconnect', id),
