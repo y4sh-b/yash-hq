@@ -100,4 +100,77 @@ async function profile(q, preferSymbol) {
   throw lastErr || new Error('Yahoo search unavailable');
 }
 
-module.exports = { intraday, unitFix, chart, quote, profile, fromT212, NAMES };
+// ---- Company research (earnings dates, analyst views, valuation). Yahoo's quote endpoints need a session cookie and "crumb",
+// fetched the same way a browser does. If Yahoo refuses (it sometimes does outside the US), callers fall back to other sources.
+let session = null;
+async function crumb(force) {
+  if (!force && session && Date.now() - session.at < 6 * 3600e3) return session;
+  const r1 = await fetch('https://fc.yahoo.com/', { headers: { 'User-Agent': UA }, redirect: 'manual' });
+  const set = typeof r1.headers.getSetCookie === 'function' ? r1.headers.getSetCookie() : [r1.headers.get('set-cookie')].filter(Boolean);
+  const cookie = set.map((c) => String(c).split(';')[0]).filter((c) => /=/.test(c)).join('; ');
+  if (!cookie) throw new Error('Yahoo did not start a session (no cookie)');
+  let lastErr;
+  for (const host of HOSTS) {
+    try {
+      const r2 = await fetch(`${host}/v1/test/getcrumb`, { headers: { 'User-Agent': UA, Cookie: cookie } });
+      const t = (await r2.text()).trim();
+      if (r2.ok && t && t.length < 40 && !/[<{\s]/.test(t)) { session = { crumb: t, cookie, at: Date.now() }; return session; }
+      lastErr = new Error(`Yahoo crumb HTTP ${r2.status}`);
+    } catch (e) { lastErr = e; }
+  }
+  throw lastErr || new Error('Yahoo crumb unavailable');
+}
+async function authedJson(path) {
+  let lastErr;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const sess = await crumb(attempt > 0);
+    for (const host of HOSTS) {
+      try {
+        const res = await fetch(`${host}${path}${path.includes('?') ? '&' : '?'}crumb=${encodeURIComponent(sess.crumb)}`, { headers: { 'User-Agent': UA, Accept: 'application/json', Cookie: sess.cookie } });
+        if (res.status === 401 || res.status === 403) { lastErr = new Error(`Yahoo HTTP ${res.status}`); break; }   // stale session: refresh once
+        if (!res.ok) { lastErr = new Error(`Yahoo HTTP ${res.status}`); continue; }
+        return await res.json();
+      } catch (e) { lastErr = e; }
+    }
+  }
+  throw lastErr || new Error('Yahoo unavailable');
+}
+const raw = (v) => (v && typeof v === 'object' && 'raw' in v ? v.raw : v);
+const num = (v) => { v = raw(v); return typeof v === 'number' && isFinite(v) ? v : null; };
+// Next earnings date (ms) from Yahoo's fields, ignoring dates already past.
+function nextEarnings(q, now = Date.now()) {
+  const c = [q.earningsTimestampStart, q.earningsTimestamp, q.earningsTimestampEnd].map(num).filter((v) => v && v * 1000 > now - 864e5).map((v) => v * 1000);
+  if (!c.length) return null;
+  return { at: Math.min(...c), estimated: num(q.earningsTimestampStart) != null && num(q.earningsTimestampEnd) != null && num(q.earningsTimestampStart) !== num(q.earningsTimestampEnd) };
+}
+// Key facts for many symbols at once (batches of 40).
+async function quoteBatch(symbols, now = Date.now()) {
+  const out = {};
+  const list = Array.from(new Set(symbols.filter(Boolean)));
+  for (let i = 0; i < list.length; i += 40) {
+    const chunk = list.slice(i, i + 40);
+    const j = await authedJson(`/v7/finance/quote?symbols=${encodeURIComponent(chunk.join(','))}`);
+    for (const q of ((j && j.quoteResponse && j.quoteResponse.result) || [])) {
+      const e = nextEarnings(q, now);
+      let price = num(q.regularMarketPrice);
+      const fix = (v) => (v != null && price ? v * unitFix(v, price) : v);
+      out[q.symbol] = {
+        name: q.longName || q.shortName || q.symbol, currency: q.currency || '', price, type: q.quoteType || '',
+        earnings: e ? e.at : null, earningsEstimated: e ? e.estimated : false,
+        pe: num(q.trailingPE), fpe: num(q.forwardPE), mcap: num(q.marketCap), hi52: fix(num(q.fiftyTwoWeekHigh)), lo52: fix(num(q.fiftyTwoWeekLow)),
+        divYield: num(q.dividendYield) != null ? num(q.dividendYield) : (num(q.trailingAnnualDividendYield) != null ? num(q.trailingAnnualDividendYield) * 100 : null),
+        rating: typeof q.averageAnalystRating === 'string' ? q.averageAnalystRating : null
+      };
+    }
+  }
+  return out;
+}
+// Analyst price targets for one symbol.
+async function targets(symbol) {
+  const j = await authedJson(`/v10/finance/quoteSummary/${encodeURIComponent(symbol)}?modules=financialData`);
+  const f = (((j || {}).quoteSummary || {}).result || [])[0];
+  const d = (f && f.financialData) || {};
+  return { target: num(d.targetMeanPrice), targetHigh: num(d.targetHighPrice), targetLow: num(d.targetLowPrice), analysts: num(d.numberOfAnalystOpinions), recKey: d.recommendationKey || null, price: num(d.currentPrice) };
+}
+
+module.exports = { intraday, unitFix, chart, quote, profile, fromT212, NAMES, quoteBatch, targets, nextEarnings, crumb };

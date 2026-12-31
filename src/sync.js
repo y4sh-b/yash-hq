@@ -12,6 +12,8 @@ const perf = require('./perf');
 const setups = require('./setups');
 const imports = require('./imports');
 const shops = require('./connectors/shops');
+const research = require('./connectors/research');
+const { UNIVERSE } = require('./universe');
 const spotify = require('./connectors/spotify');
 const claude = require('./connectors/claude');
 const eb = require('./connectors/enablebanking');
@@ -251,24 +253,94 @@ async function syncMovers() {
   store.setCache({ movers: out });
 }
 
-// Swing setups across the regions' largest companies and your own shares (refreshed twice a day).
+// Swing setups across ~270 large UK, European, US and Indian companies, gold and your own shares (twice a day, or on Rescan).
 async function syncSetups() {
   const c = store.cache();
   const uni = {};
-  for (const [r, list] of Object.entries(MOVERS)) for (const [s, n] of Object.entries(list)) uni[s] = { sym: s, name: n, region: r };
+  for (const [r, list] of Object.entries(UNIVERSE)) for (const [s, n] of Object.entries(list)) uni[s] = { sym: s, name: n, region: r };
   for (const p of c.positions || []) { const y = p.ysym; if (y && p.kind !== 'crypto' && !/-(USD|GBP|EUR)$/.test(y) && !uni[y]) uni[y] = { sym: y, name: p.name, region: regionOf(y) }; }
-  const idx = {};
-  for (const s of Object.values(REGION_INDEX)) { try { idx[s] = (await yahoo.chart(s, { range: '2y', interval: '1d' })).bars; } catch (e) { /* screen without relative strength */ } }
+  const idx = {}, regimes = {};
+  for (const [r, s] of Object.entries(REGION_INDEX)) { try { idx[s] = (await yahoo.chart(s, { range: '5y', interval: '1d' })).bars; regimes[r] = setups.regime(idx[s]); } catch (e) { /* screen without relative strength */ } }
   const list = Object.values(uni);
   const held = new Set((c.positions || []).map((p) => p.ysym));
-  const res = await pool(list, 3, async (u) => {
-    const ch = await yahoo.chart(u.sym, { range: '2y', interval: '1d' });
+  let done = 0;
+  const res = await pool(list, 4, async (u) => {
+    const ch = await yahoo.chart(u.sym, { range: '5y', interval: '1d' });
     const a = setups.analyse(ch.bars, idx[REGION_INDEX[u.region]]);
+    if (++done % 40 === 0) setStatus('setups', true, `Scanning… ${done} of ${list.length}`);
     return a ? { ...u, ...a, currency: ch.currency, held: held.has(u.sym) } : null;
   });
-  // Keep only rules with a positive track record on that stock (or too little history to judge).
-  const hits = res.filter(Boolean).filter((x) => x.backtest.signals < 3 || x.backtest.avgR > 0).sort((a, b) => b.score - a.score);
-  store.setCache({ setups: { at: Date.now(), scanned: list.length, list: hits.slice(0, 16) } });
+  const ok = res.filter(Boolean);
+  if (!ok.length) throw new Error('No price data came back for the scan');
+  // Earnings dates for today's candidates, so a trade isn't held through results.
+  const cands = ok.filter((x) => x.today.length).map((x) => x.sym);
+  const earnings = await earningsFor(cands);
+  const { ideas, base } = setups.rank(ok, { regimes, earnings });
+  const prevHigh = new Set((((c.setups || {}).list) || []).filter((x) => x.tier === 'High').map((x) => x.sym));
+  const list2 = ideas.slice(0, 30);
+  store.setCache({ setups: { at: Date.now(), scanned: ok.length, tried: list.length, regimes, base, earningsChecked: Object.keys(earnings).length, list: list2 } });
+  setStatus('setups', true, `${ok.length} stocks · ${list2.filter((x) => x.tier === 'High').length} high-probability`);
+  const fresh = list2.filter((x) => x.tier === 'High' && !prevHigh.has(x.sym));
+  if (fresh.length && c.setups) notify('New swing setups', fresh.slice(0, 3).map((x) => `${x.name} · ${x.setup} · ${Math.round(x.prob)}% · ~${x.hold.med}d`).join('\n'), 'notifySetups');
+}
+
+// ---------------- Company research: earnings dates, analyst views, valuation ----------------
+// Earnings dates for symbols, from fresh research if we have it, else Yahoo, else Nasdaq (US only).
+async function earningsFor(syms) {
+  const out = {}; const R = store.cache().research;
+  const fresh = R && Date.now() - R.at < 24 * 3600e3 ? R.bySym || {} : {};
+  const missing = [];
+  for (const s of syms) { if (fresh[s] && 'earnings' in fresh[s]) { if (fresh[s].earnings) out[s] = fresh[s].earnings; } else missing.push(s); }
+  if (!missing.length) return out;
+  try { const q = await yahoo.quoteBatch(missing); for (const s of missing) if (q[s] && q[s].earnings) out[s] = q[s].earnings; return out; } catch (e) { /* fall back */ }
+  try { Object.assign(out, await research.nasdaqEarnings(missing.filter((s) => regionOf(s) === 'us'))); } catch (e) { /* none */ }
+  return out;
+}
+
+async function syncResearch() {
+  const c = store.cache();
+  const holdings = Array.from(new Set((c.positions || []).filter((p) => p.ysym && p.kind !== 'crypto' && !/-(USD|GBP|EUR)$/.test(p.ysym)).map((p) => p.ysym)));
+  const watch = (store.settings().watchlist || []).filter((s) => /^[A-Z0-9.&-]+$/.test(s) && !/=|\^/.test(s));
+  const ideas = (((c.setups || {}).list) || []).map((x) => x.sym);
+  const syms = Array.from(new Set([...holdings, ...watch, ...ideas])).slice(0, 160);
+  if (!syms.length) { store.setCache({ research: { at: Date.now(), bySym: {}, source: '' } }); return; }
+  let bySym = {}, source = 'Yahoo Finance', error = '';
+  try {
+    bySym = await yahoo.quoteBatch(syms);
+    for (const s of syms) if (!bySym[s]) bySym[s] = { earnings: null };
+    await pool(holdings.slice(0, 50), 3, async (s) => { try { Object.assign(bySym[s] || (bySym[s] = {}), await yahoo.targets(s)); } catch (e) { /* no analyst cover */ } });
+  } catch (e) {
+    error = e.message; source = 'Nasdaq (US earnings only)';
+    try { const n = await research.nasdaqEarnings(syms.filter((s) => regionOf(s) === 'us')); for (const s of syms) bySym[s] = { earnings: n[s] || null }; } catch (e2) { error += ' · ' + e2.message; }
+  }
+  store.setCache({ research: { at: Date.now(), bySym, source, error, holdings } });
+  setStatus('research', !error, error ? `Limited: ${error}` : `${Object.keys(bySym).length} companies`);
+  // A reminder the evening before a holding reports.
+  const tomorrow = new Date(); tomorrow.setDate(tomorrow.getDate() + 1); const key = tomorrow.toDateString();
+  const due = holdings.filter((s) => bySym[s] && bySym[s].earnings && new Date(bySym[s].earnings).toDateString() === key);
+  const notified = { ...(store.local().notified || {}) };
+  const newDue = due.filter((s) => !notified['earn:' + s + key]);
+  if (newDue.length) { notify('Results tomorrow', newDue.map((s) => (bySym[s].name || s)).join(', ') + ' report tomorrow — expect a bigger move than usual.', 'notifyEarnings'); for (const s of newDue) notified['earn:' + s + key] = Date.now(); store.setLocal({ notified }); }
+}
+
+// ---------------- Sectors (US sector funds as the market's map) and UK rates ----------------
+const SECTORS = { XLK: 'Technology', XLC: 'Communication', XLY: 'Consumer discretionary', XLF: 'Financials', XLI: 'Industrials', XLV: 'Health care', XLE: 'Energy', XLB: 'Materials', XLP: 'Consumer staples', XLU: 'Utilities', XLRE: 'Real estate' };
+async function syncSectors() {
+  const syms = [...Object.keys(SECTORS), 'SPY'];
+  const res = await pool(syms, 4, (s) => yahoo.chart(s, { range: '6mo', interval: '1d' }));
+  const perf = (bars, n) => (bars.length > n ? (bars[bars.length - 1].c / bars[bars.length - 1 - n].c - 1) * 100 : null);
+  const rows = res.map((ch, k) => {
+    if (!ch || ch.bars.length < 30) return null;
+    const b = ch.bars; const price = ch.price || b[b.length - 1].c;
+    const d1 = ch.prevClose ? (price / ch.prevClose - 1) * 100 : perf(b, 1);
+    return { sym: syms[k], name: SECTORS[syms[k]] || 'S&P 500', price, d1, w1: perf(b, 5), m1: perf(b, 21), m3: perf(b, 63), spark: b.slice(-60).map((x) => Math.round(x.c * 100) / 100), marketTime: ch.marketTime };
+  }).filter(Boolean);
+  if (!rows.length) throw new Error('No sector data');
+  store.setCache({ sectors: { at: Date.now(), list: rows.filter((r) => r.sym !== 'SPY'), spy: rows.find((r) => r.sym === 'SPY') || null } });
+}
+async function syncRates() {
+  const uk = await research.boeRates();
+  store.setCache({ rates: { at: Date.now(), uk } });
 }
 
 // ---------------- Businesses: sales from each connected shop ----------------
@@ -325,7 +397,7 @@ async function syncEconCalendar() {
   const r = await fetch('https://nfs.faireconomy.media/ff_calendar_thisweek.json', { signal: AbortSignal.timeout(15000) });
   if (!r.ok) throw new Error('Calendar ' + r.status);
   const list = await r.json();
-  const events = (Array.isArray(list) ? list : []).filter((e) => e && (e.impact === 'High' || (e.impact === 'Medium' && e.country === 'USD')))
+  const events = (Array.isArray(list) ? list : []).filter((e) => e && (e.impact === 'High' || (e.impact === 'Medium' && ['USD', 'GBP', 'EUR'].includes(e.country))))
     .map((e) => ({ t: Date.parse(e.date), title: String(e.title || '').slice(0, 80), ccy: String(e.country || ''), impact: e.impact, forecast: String(e.forecast || ''), previous: String(e.previous || '') }))
     .filter((e) => isFinite(e.t)).sort((a, b) => a.t - b.t);
   store.setCache({ econ: { at: Date.now(), events } });
@@ -389,7 +461,7 @@ function buildRecent() {
   store.setCache({ recent: out.slice(0, 40).map((x) => ({ ...x, acctLabel: (label[x.acct] || {}).name || '', logo: (label[x.acct] || {}).logo || '' })) });
 }
 
-const MONITOR = ['^FTSE', '^FTMC', '^GSPC', '^IXIC', '^DJI', '^GDAXI', '^FCHI', '^STOXX50E', '^NSEI', '^BSESN', '^N225', '^HSI', '000001.SS', '^AXJO', '^GSPTSE', '^BVSP', 'GC=F', 'SI=F', 'BZ=F', 'BTC-USD', 'ETH-USD', 'SOL-USD', 'XRP-USD', 'GBPUSD=X', 'GBPEUR=X', 'GBPINR=X', '^TNX', '^VIX'];
+const MONITOR = ['^FTSE', '^FTMC', '^GSPC', '^IXIC', '^DJI', '^GDAXI', '^FCHI', '^STOXX50E', '^NSEI', '^BSESN', '^N225', '^HSI', '000001.SS', '^AXJO', '^GSPTSE', '^BVSP', 'GC=F', 'SI=F', 'BZ=F', 'BTC-USD', 'ETH-USD', 'SOL-USD', 'XRP-USD', 'GBPUSD=X', 'GBPEUR=X', 'GBPINR=X', '^TNX', '^VIX', '^IRX', '^FVX', '^TYX', 'DX-Y.NYB'];
 
 // Every symbol we need: holdings (including ones sold in the last year), S&P 500 and currency rates.
 function neededSymbols() {
@@ -649,6 +721,11 @@ async function maybeBriefing() {
 }
 
 // ---------------- Reminders ----------------
+function notify(title, body, kind) {
+  const s = store.settings();
+  if (!s.notifications || (kind && s[kind] === false) || !Notification.isSupported()) return;
+  try { new Notification({ title, body: String(body).slice(0, 250) }).show(); } catch (e) { /* ignore */ }
+}
 function notifyUpcoming() {
   if (!store.settings().notifications || !Notification.isSupported()) return;
   const now = Date.now();
@@ -677,12 +754,15 @@ async function tick(force = false) {
   if (force || now - last.movers > 10 * 60000) { last.movers = now; jobs.push(guarded('movers', syncMovers)); }
   if (force || now - last.gold > 10 * 60000) { last.gold = now; jobs.push(guarded('gold', syncGold)); }
   if (force || now - last.econ > 3 * 3600000) { last.econ = now; jobs.push(guarded('econ', syncEconCalendar)); }
+  if (force || now - (last.sectors || 0) > 30 * 60000) { last.sectors = now; jobs.push(guarded('sectors', syncSectors)); }
+  if (force || now - (last.rates || 0) > 6 * 3600000) { last.rates = now; jobs.push(guarded('rates', syncRates)); }
   if (Object.keys(store.settings().bizConn || {}).length && (force || now - last.biz > 60 * 60000)) { last.biz = now; jobs.push(guarded('biz', () => syncBusinesses())); }
   if (jobs.length) {
     emit({ syncing: true });
     await Promise.allSettled(jobs);
     if (force || now - last.trades > 6 * 3600000) { last.trades = now; guarded('trades', syncTrades).catch(() => {}).then(() => emit({})); } // runs alongside — the first download can take a few minutes
     if (now - last.setups > 12 * 3600000 && (!store.cache().setups || now - store.cache().setups.at > 12 * 3600000)) { last.setups = now; guarded('setups', syncSetups).catch(() => {}).then(() => emit({})); }
+    if (now - (last.research || 0) > 12 * 3600000) { last.research = now; guarded('research', syncResearch).catch(() => {}).then(() => emit({})); }
     if (force || now - last.hist > 60 * 60000) { last.hist = now; await guarded('profiles', syncProfiles); await guarded('hist', () => syncHistory(false)); }
     store.setCache({ lastSync: Date.now() });
   }
@@ -699,7 +779,7 @@ function start(onUpdate) {
 }
 
 module.exports = {
-  MONITOR, BENCHMARKS, MOVERS, syncMovers, syncSetups, regionOf, applyImports, syncBusinesses, syncGold, syncEconCalendar, buildRecent, buildIncomeTax, taxYearStart, replacedByLive, logoFor, ebLinks,
+  MONITOR, BENCHMARKS, MOVERS, syncMovers, syncSetups, syncResearch, syncSectors, syncRates, earningsFor, SECTORS, regionOf, applyImports, syncBusinesses, syncGold, syncEconCalendar, buildRecent, buildIncomeTax, taxYearStart, replacedByLive, logoFor, ebLinks,
   start, tick, syncTrades, syncProfiles, syncCalendars, syncFinance, syncQuotes, syncNews, syncHistory, computePerf, getSeries, makeBriefing, recordNetWorth, netWorth,
   googleCreds, spotifyCreds, running: () => running.size > 0, stop: () => clearInterval(timer)
 };

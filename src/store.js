@@ -21,6 +21,10 @@ const DEFAULTS = {
     startWithWindows: true,
     closeToTray: true,
     notifications: true,
+    notifySetups: true,     // new high-probability swing setups
+    notifyEarnings: true,   // a holding reports results tomorrow
+    swingAccount: 0,        // for the position-size calculator on swing setups (0 = use invested total)
+    swingRiskPct: 1,
     reducedMotion: false,
     syncMinutes: 15,
     briefingTime: '07:00',

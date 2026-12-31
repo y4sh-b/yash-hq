@@ -292,6 +292,7 @@ ipcMain.handle('biz:disconnect', ok((id) => {
 }));
 ipcMain.handle('setups:run', ok(async () => {
   await sync.syncSetups(); push();
+  sync.syncResearch().then(push).catch(() => {});   // earnings and analyst views for the new ideas
   const st = store.cache().setups || {};
   return `Screened ${st.scanned || 0} stocks · ${(st.list || []).length} setup(s) found`;
 }));
