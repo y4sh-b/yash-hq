@@ -121,6 +121,15 @@ Logos are each company's own website icon. Change or add one under Settings → 
 
 When the version number in `package.json` changes on `main`, `.github/workflows/release.yml` builds the Windows installer on GitHub and publishes it as a Release (v1.2.0, v1.3.0…). Installed copies of YASH HQ pick it up automatically.
 
+## What's new in 1.19.0
+
+- **Sector deep-dive** — click any sector on the Command Centre. It ranks the sector's large UK, European and US companies (nothing else), with a **Refresh with latest data** button:
+  - **Sector falling → best turnaround candidates**: good businesses, cheap against their peers, starting to recover. Likely value traps (losses, heavy debt with cash burn, shrinking sales) are flagged and ranked down.
+  - **Sector rising → strongest companies**: leaders with solid finances at reasonable prices.
+  - **Value vs peers** (Undervalued / Fair / Overvalued) from forward and trailing P/E, EV/EBITDA, price/book, free-cash-flow and dividend yields, each ranked against the sector; quality (return on equity, margins, debt, cash flow), growth and analyst targets from company reports via Yahoo Finance.
+  - **Themes & economy**: defence spending, power grids & electrification, AI & chips, drug innovation — judged from recent news — and interest rates, oil and the yield curve from market data, shown as tailwinds or headwinds with the stories behind them.
+  - Click a company for the reasons, its key report figures next to the sector median, recent headlines and links to TradingView.
+
 ## What's new in 1.18.0
 
 - **Sectors, rebuilt** (full width on the Command Centre). For each of the 11 sectors: return over your chosen period, 3-month and 12-month (excluding the latest month) strength against the S&P 500, trend (200-day average), valuation and a signal — Favour, Hold (leading but stretched), Watch (weak but turning or oversold), Neutral (including fading leaders) or Avoid.

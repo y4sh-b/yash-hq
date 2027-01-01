@@ -182,4 +182,38 @@ async function fundSectors(symbol) {
   return { weights, stock: num(t.stockPosition), bond: num(t.bondPosition), cash: num(t.cashPosition) };
 }
 
-module.exports = { intraday, unitFix, chart, quote, profile, fromT212, NAMES, quoteBatch, targets, nextEarnings, crumb, fundSectors };
+// Recent news for a company or a topic (Yahoo's public search; no sign-in needed).
+async function news(q, count = 10) {
+  let lastErr;
+  for (const host of HOSTS) {
+    try {
+      const res = await fetch(`${host}/v1/finance/search?q=${encodeURIComponent(q)}&quotesCount=0&newsCount=${count}&listsCount=0`, { headers: { 'User-Agent': UA, Accept: 'application/json' } });
+      if (!res.ok) throw new Error(`Yahoo news HTTP ${res.status}`);
+      const j = await res.json();
+      return (j.news || []).filter((n) => n.title).map((n) => ({ title: n.title, source: n.publisher || '', link: /^https:\/\//.test(n.link || '') ? n.link : '', at: (n.providerPublishTime || 0) * 1000, tickers: n.relatedTickers || [] }));
+    } catch (e) { lastErr = e; }
+  }
+  throw lastErr || new Error('Yahoo news unavailable');
+}
+
+// The figures from a company's financial reports that matter for valuation, quality and growth.
+async function fundamentals(symbol) {
+  const j = await authedJson(`/v10/finance/quoteSummary/${encodeURIComponent(symbol)}?modules=financialData,defaultKeyStatistics,summaryDetail,price,calendarEvents`);
+  const r = (((j || {}).quoteSummary || {}).result || [])[0];
+  if (!r) throw new Error('No financial data for ' + symbol);
+  const f = r.financialData || {}, k = r.defaultKeyStatistics || {}, d = r.summaryDetail || {}, p = r.price || {}, c = r.calendarEvents || {};
+  const e = ((c.earnings || {}).earningsDate || []).map(num).filter((v) => v && v * 1000 > Date.now() - 864e5);
+  return {
+    price: num(p.regularMarketPrice) ?? num(f.currentPrice), currency: p.currency || '', finCurrency: f.financialCurrency || '', mcap: num(p.marketCap) ?? num(d.marketCap),
+    pe: num(d.trailingPE), fpe: num(k.forwardPE) ?? num(d.forwardPE), peg: num(k.pegRatio), evEbitda: num(k.enterpriseToEbitda), pb: num(k.priceToBook), ps: num(d.priceToSalesTrailing12Months),
+    divYield: num(d.dividendYield) != null ? num(d.dividendYield) * 100 : null, payout: num(d.payoutRatio),
+    revGrowth: num(f.revenueGrowth) != null ? num(f.revenueGrowth) * 100 : null, epsGrowth: num(f.earningsGrowth) != null ? num(f.earningsGrowth) * 100 : null,
+    grossMargin: num(f.grossMargins) != null ? num(f.grossMargins) * 100 : null, opMargin: num(f.operatingMargins) != null ? num(f.operatingMargins) * 100 : null, netMargin: num(f.profitMargins) != null ? num(f.profitMargins) * 100 : null,
+    roe: num(f.returnOnEquity) != null ? num(f.returnOnEquity) * 100 : null, roa: num(f.returnOnAssets) != null ? num(f.returnOnAssets) * 100 : null,
+    de: num(f.debtToEquity), currentRatio: num(f.currentRatio), fcf: num(f.freeCashflow), ocf: num(f.operatingCashflow), cash: num(f.totalCash), debt: num(f.totalDebt), revenue: num(f.totalRevenue),
+    target: num(f.targetMeanPrice), targetLow: num(f.targetLowPrice), targetHigh: num(f.targetHighPrice), recMean: num(f.recommendationMean), analysts: num(f.numberOfAnalystOpinions),
+    beta: num(d.beta) ?? num(k.beta), hi52: num(d.fiftyTwoWeekHigh), lo52: num(d.fiftyTwoWeekLow), earnings: e.length ? Math.min(...e) * 1000 : null
+  };
+}
+
+module.exports = { intraday, unitFix, chart, quote, profile, fromT212, NAMES, quoteBatch, targets, nextEarnings, crumb, fundSectors, news, fundamentals };

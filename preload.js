@@ -23,6 +23,7 @@ contextBridge.exposeInMainWorld('yash', {
   importCsv: (id, text, name) => call('import:csv', id, text, name),
   importPdf: (id, bytes, name) => call('import:pdf', id, bytes, name),
   restoreAccounts: () => call('accounts:restore'),
+  analyseSector: (key) => call('sector:analyse', key),
   bizConnect: (id, platform, fields) => call('biz:connect', id, platform, fields),
   bizSync: (id) => call('biz:sync', id),
   bizDisconnect: (id) => call('biz:disconnect', id),

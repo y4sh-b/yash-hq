@@ -791,7 +791,7 @@ function sectorsHtml() {
   const valChip = (g) => (g && g.val ? `<span class="valc ${g.val.replace(/\s/g, '').toLowerCase()}" title="${esc(g.valWhy)}">${g.val}${g.pe ? ` <small>${g.pe.toFixed(0)}×</small>` : ''}</span>` : '<span class="muted" title="P/E not available">—</span>');
   const gapBar = (d) => { if (d == null) return '<span class="muted">—</span>'; const wdt = Math.min(50, Math.abs(d) * 2.5); return `<span class="gapbar" title="${d >= 0 ? 'Overweight' : 'Underweight'} by ${Math.abs(d).toFixed(1)} points vs the S&P 500"><i style="${d >= 0 ? `left:50%;width:${wdt}%;background:var(--ice)` : `right:50%;width:${wdt}%;background:var(--fam)`}"></i></span><span class="mono" style="font-size:11px">${Math.round(d) === 0 ? '0' : (d >= 0 ? '+' : '−') + Math.abs(d).toFixed(0)}</span>`; };
   const rows = list.map((x) => { const g = x.sig; const yv = you(x.key), mv = mkt(x.key); const gap = yv != null && mv != null ? yv - mv : null;
-    return `<tr class="click" data-act="pickSym" data-arg="${esc(x.sym)}"><td><span class="row g8"><i class="tdot" style="background:${heat((x[p] || 0) / 2)}"></i><span class="t">${esc(x.name)}</span><span class="smuted mono" style="font-size:10px">${esc(x.sym)}</span></span></td>
+    return `<tr class="click" data-act="openSector" data-arg="${esc(x.key)}" title="Open ${esc(x.name)}: best stocks, valuations and themes"><td><span class="row g8"><i class="tdot" style="background:${heat((x[p] || 0) / 2)}"></i><span class="t">${esc(x.name)}</span><span class="smuted mono" style="font-size:10px">${esc(x.sym)}</span></span></td>
     <td class="mono r ${chgCls(x[p])}">${pctOr(x[p])}</td><td class="mono r" title="3-month return minus the S&P 500's, in percentage points">${rel(g && g.rs3)}</td><td class="mono r" title="12-month return excluding the latest month, minus the S&P 500's">${rel(g && g.rs12)}</td>
     <td class="r" title="${x.vs200 != null ? `${x.vs200 >= 0 ? 'Above' : 'Below'} its 200-day average by ${Math.abs(x.vs200).toFixed(1)}%` : ''}">${g ? (g.trendUp ? '<span class="pos">▲ Up</span>' : '<span class="neg">▼ Down</span>') : '—'}</td>
     <td>${valChip(g)}</td><td>${sigChip(g)}</td>
@@ -2152,6 +2152,7 @@ function renderOverlay() {
   }
   if (UI.upd) h += updateHtml();
   if (UI.setup) h += setupModalHtml();
+  if (UI.sector) h += sectorModalHtml();
   o.innerHTML = h;
   const m = $('#msgs'); if (m) m.scrollTop = m.scrollHeight;
 }
@@ -2199,6 +2200,12 @@ const ACT = {
   scrollTo: (id) => { const el = $('#w_' + id); if (el) el.scrollIntoView({ behavior: D.settings.reducedMotion ? 'auto' : 'smooth', block: 'center' }); },
   setF: (k) => { UI.setF = k; render(); },
   aumAll: () => { UI.aumAll = !UI.aumAll; render(); },
+  openSector: (k) => { UI.sector = k; UI.deepOpen = null; UI.deepAll = false; renderOverlay(); const R = (D.cache.sectorDeep || {})[k]; const now = ((D.cache.sectors || {}).list || []).find((x) => x.key === k); const changed = R && now && now.sig && (!R.sig || R.sig.stance !== now.sig.stance || R.sig.trendUp !== now.sig.trendUp); if (!R || changed || Date.now() - R.at > 24 * 3600e3) ACT.analyseSector(k); },
+  closeSector: () => { UI.sector = null; renderOverlay(); },
+  sectorScrim: (a, el, e) => { if (e.target === el) { UI.sector = null; renderOverlay(); } },
+  deepOpen: (sym) => { UI.deepOpen = UI.deepOpen === sym ? null : sym; renderOverlay(); },
+  deepAll: () => { UI.deepAll = !UI.deepAll; renderOverlay(); },
+  analyseSector: async (k) => { if (UI.deepBusy) return; UI.deepBusy = k; renderOverlay(); const poll = setInterval(async () => { const st = await window.yash.getState(); if (st.ok) { D.cache.status = st.data.cache.status; if (UI.sector) renderOverlay(); } }, 3000); const r = await window.yash.analyseSector(k); clearInterval(poll); UI.deepBusy = null; if (r.ok) { const st = await window.yash.getState(); if (st.ok) D = st.data; toast(`${r.data.count} companies analysed`); } else toast('Couldn\'t analyse: ' + r.error); renderOverlay(); render(); },
   openSetup: (sym) => { UI.setup = sym; UI.swAcct = null; UI.swRisk = null; renderOverlay(); },
   closeSetup: () => { UI.setup = null; renderOverlay(); },
   setupScrim: (a, el, e) => { if (e.target === el) { UI.setup = null; renderOverlay(); } },
@@ -2410,6 +2417,7 @@ document.addEventListener('keydown', (e) => {
   if (!typing && (e.key === 'h' || e.key === 'H') && !e.ctrlKey && !e.metaKey && !UI.pal) { setLook({ privacy: !look().privacy }); toast(look().privacy ? 'Amounts hidden · press H to show' : 'Amounts shown'); return; }
   if (e.key === 'Escape' && UI.upd) { closeUpdate(); return; }
   if (e.key === 'Escape' && UI.setup) { UI.setup = null; renderOverlay(); return; }
+  if (e.key === 'Escape' && UI.sector) { UI.sector = null; renderOverlay(); return; }
   if (e.key === 'Enter' && UI.upd && e.target && e.target.closest && e.target.closest('#updform')) { saveUpdate(); return; }
   if (e.key === 'Escape') { if (UI.pal) closePal(); else if (UI.acct) { UI.acct = null; render(); } else if (UI.ai) { UI.ai = false; renderOverlay(); } return; }
   if (e.target.id === 'palq') {
@@ -2926,4 +2934,51 @@ function aumView() {
     <tr class="total"><td><b>= Your net worth</b></td><td class="mono r"><b>${gbp(M.nw.total)}</b></td></tr></tbody></table>
     <span class="help">${same ? '<span class="pos">✓</span> Matches the Net Worth page exactly.' : `<span class="neg">Differs from the Net Worth page (${gbp(M.page)}) by ${gbp(M.nw.total - M.page)}.</span>`} ${Math.abs(M.total - fam - M.nw.aum) < 0.5 ? '' : 'Some of your investment accounts have a negative balance and are counted under debts.'}</span></section>`;
   return `<div class="col g16 fade">${pageHead('AUM', 'Assets under management — every account you look after, including Mum\'s SIPP')}${hero}${acctTable}<div class="grid2">${typeCard}${nwCard}</div>${hCard}</div>`;
+}
+
+// ---------- Sector deep-dive (click a sector) ----------
+const REGION_FLAG = { uk: 'UK', eu: 'Europe', us: 'US' };
+function sectorModalHtml() {
+  const key = UI.sector; const S = D.cache.sectors || {}; const row = (S.list || []).find((x) => x.key === key); if (!row) return '';
+  const R = (D.cache.sectorDeep || {})[key]; const busy = UI.deepBusy === key; const g = row.sig || {};
+  const X = sectorExposure(); const w = S.weights || {}; const wsum = Object.values(w).reduce((a, b) => a + b, 0);
+  const you = X.inSectors ? (X.by[key] || 0) / X.inSectors * 100 : null, mkt = wsum && w[key] != null ? w[key] / wsum * 100 : null;
+  const f1 = (v, d = 1) => (v == null || !isFinite(v) ? '—' : v.toFixed(d));
+  const kv = (l, v, sub = '') => `<div class="col"><span class="lbl">${l}</span><span class="mono" style="font-size:16px">${v}</span>${sub ? `<span class="smuted" style="font-size:11px">${sub}</span>` : ''}</div>`;
+  const head = `<div class="kvgrid">${kv('Signal', `<span class="sig ${String(g.stance || 'neutral').toLowerCase()}">${esc(g.stance || '—')}</span>`)}${kv('3M vs S&P', g.rs3 != null ? `${g.rs3 >= 0 ? '+' : '−'}${Math.abs(g.rs3).toFixed(1)} pts` : '—')}${kv('12M vs S&P', g.rs12 != null ? `${g.rs12 >= 0 ? '+' : '−'}${Math.abs(g.rs12).toFixed(1)} pts` : '—', 'excluding the last month')}${kv('Trend', g.trendUp ? '<span class="pos">▲ Up</span>' : '<span class="neg">▼ Down</span>', row.vs200 != null ? `${row.vs200 >= 0 ? '+' : '−'}${Math.abs(row.vs200).toFixed(1)}% vs 200-day` : '')}${kv('Valuation', esc(g.val || '—'), g.pe ? `P/E ${g.pe.toFixed(1)}` : '')}${kv('You vs market', you != null && mkt != null ? `${you.toFixed(1)}% / ${mkt.toFixed(1)}%` : '—', 'your holdings / S&P 500')}</div>${g.why ? `<div class="help" style="margin-top:-4px">${esc(g.why)}.${g.valWhy ? ' ' + esc(g.valWhy) + '.' : ''}</div>` : ''}`;
+  let body;
+  if (!R) body = `<div class="empty" style="padding:24px;text-align:center">${busy ? `<b>Analysing ${esc(row.name)}…</b><br><span class="smuted">${esc(((D.cache.status || {}).sectorDeep || {}).info || 'Loading prices, company reports and news')}</span>` : `<button class="btn primary" data-act="analyseSector" data-arg="${esc(key)}">Find the best UK, European and US stocks in ${esc(row.name)}</button><br><span class="smuted">Checks each company's financial reports, price trend and news — takes about a minute.</span>`}</div>`;
+  else {
+    const mode = R.mode === 'turnaround';
+    const themes = (R.themes || []).length ? `<div class="themegrid2">${R.themes.map((t) => `<div class="card col g8 thm"><div class="row between"><b>${esc(t.name)}</b><span class="sig ${t.effect > 0 ? 'favour' : t.effect < 0 ? 'avoid' : 'neutral'}">${t.effect > 0 ? 'Tailwind' : t.effect < 0 ? 'Headwind' : 'Quiet'}</span></div><span class="smuted" style="font-size:12px">${esc(t.detail)}</span>${(t.stories || []).slice(0, 3).map((n) => `<a class="story" ${n.link ? `data-act="openExt" data-arg="${esc(n.link)}"` : ''}>${esc(n.title)}<small>${esc(n.source || '')}${n.at ? ' · ' + ago(n.at) : ''}</small></a>`).join('')}</div>`).join('')}</div>` : '';
+    const chip = (l) => `<span class="valc ${String(l).replace(/\s/g, '').toLowerCase()}">${esc(l)}</span>`;
+    const bar = (v) => (v == null ? '<span class="muted">—</span>' : `<span class="scorebar"><i style="width:${v}%;background:${v >= 65 ? 'var(--pos)' : v <= 35 ? 'var(--neg)' : 'var(--txt2)'}"></i></span><small class="mono">${v}</small>`);
+    const rows = R.list.slice(0, UI.deepAll ? 60 : 12).map((x, i) => {
+      const f = x.f || {}; const open = UI.deepOpen === x.sym;
+      const flags = [...(x.trap || []).map((t) => '⚠ ' + t), x.earningsIn != null && x.earningsIn <= 14 ? `Results in ${x.earningsIn}d` : ''].filter(Boolean);
+      const detail = open ? `<tr class="deepdet"><td colspan="9"><div class="grid2"><div class="col g8"><span class="lbl">Why it ranks here</span>${x.reasons.length ? `<ul class="rsn">${x.reasons.map((r) => `<li>${esc(r)}</li>`).join('')}</ul>` : '<span class="smuted">No standout strengths — ranked on the figures available.</span>'}
+        ${(x.trap || []).length ? `<div class="warnbox">Possible value trap: ${esc(x.trap.join(', '))}. Cheap shares can stay cheap when the business is shrinking.</div>` : ''}
+        <span class="lbl" style="margin-top:6px">Recent news</span>${(x.news || []).length ? x.news.map((n) => `<a class="story" ${n.link ? `data-act="openExt" data-arg="${esc(n.link)}"` : ''}>${esc(n.title)}<small>${esc(n.source || '')}${n.at ? ' · ' + ago(n.at) : ''}</small></a>`).join('') : '<span class="smuted">No recent headlines found.</span>'}</div>
+        <div class="col g8"><span class="lbl">From its financial reports</span><table class="tt fin"><tbody>
+          <tr><td>Forward P/E</td><td class="mono r">${f1(f.fpe)}</td><td class="smuted r">median ${f1(R.medians && R.medians.fpe)}</td></tr><tr><td>P/E (last 12 months)</td><td class="mono r">${f1(f.pe)}</td><td class="smuted r">median ${f1(R.medians && R.medians.pe)}</td></tr>
+          <tr><td>EV / EBITDA</td><td class="mono r">${f1(f.evEbitda)}</td><td class="smuted r">median ${f1(R.medians && R.medians.ev)}</td></tr><tr><td>Price / book</td><td class="mono r">${f1(f.pb)}</td><td></td></tr>
+          <tr><td>Dividend yield</td><td class="mono r">${f.divYield != null ? f1(f.divYield) + '%' : '—'}</td><td></td></tr><tr><td>Return on equity</td><td class="mono r">${f.roe != null ? f1(f.roe, 0) + '%' : '—'}</td><td></td></tr>
+          <tr><td>Operating margin</td><td class="mono r">${f.opMargin != null ? f1(f.opMargin, 0) + '%' : '—'}</td><td></td></tr><tr><td>Debt / equity</td><td class="mono r">${f.de != null ? f1(f.de, 0) + '%' : '—'}</td><td></td></tr>
+          <tr><td>Free cash flow</td><td class="mono r ${f.fcf != null ? chgCls(f.fcf) : ''}">${f.fcf != null ? (f.fcf >= 0 ? '' : '−') + (Math.abs(f.fcf) / 1e9).toFixed(2) + 'bn ' + esc(f.finCurrency || '') : '—'}</td><td></td></tr>
+          <tr><td>Sales growth (yr)</td><td class="mono r ${chgCls(f.revGrowth)}">${f.revGrowth != null ? pct(f.revGrowth) : '—'}</td><td></td></tr><tr><td>Earnings growth (yr)</td><td class="mono r ${chgCls(f.epsGrowth)}">${f.epsGrowth != null ? pct(f.epsGrowth) : '—'}</td><td></td></tr>
+          <tr><td>From 1-year high</td><td class="mono r">${x.t ? pct(x.t.fromHigh) : '—'}</td><td></td></tr><tr><td>1 month vs sector</td><td class="mono r ${x.t ? chgCls(x.t.rs1m) : ''}">${x.t && x.t.rs1m != null ? `${x.t.rs1m >= 0 ? '+' : '−'}${Math.abs(x.t.rs1m).toFixed(1)} pts` : '—'}</td><td></td></tr></tbody></table>
+        <div class="row g8 wrap"><button class="btn sm primary" data-act="openExt" data-arg="${esc(tvUrl(x.sym))}">Chart in TradingView</button><button class="btn sm" data-act="pickSym" data-arg="${esc(x.sym)}">Chart in YASH</button><button class="btn sm" data-act="watchAdd" data-arg="${esc(x.sym)}">${(D.settings.watchlist || []).includes(x.sym) ? 'On watchlist' : 'Add to watchlist'}</button></div></div></div></td></tr>` : '';
+      return `<tr class="click${open ? ' on' : ''}" data-act="deepOpen" data-arg="${esc(x.sym)}"><td class="mono smuted">${i + 1}</td><td><div class="col" style="min-width:0"><span class="row g8"><span class="t">${esc(x.name)}</span>${x.held ? '<b class="mine">HELD</b>' : ''}</span><span class="smuted" style="font-size:11px">${esc(x.sym)} · ${REGION_FLAG[x.region] || ''}${x.industry ? ' · ' + esc(x.industry) : ''}</span></div></td>
+        <td class="mono r"><b style="font-size:15px">${x.score}</b></td><td>${chip(x.valueLabel)}<small class="mono">${f.fpe > 0 ? 'fwd P/E ' + f1(f.fpe) : f.evEbitda > 0 ? 'EV/EBITDA ' + f1(f.evEbitda) : ''}</small></td><td>${bar(x.quality)}</td><td>${bar(x.growth)}</td><td>${bar(mode ? x.turn : x.momentum)}</td>
+        <td class="mono r ${chgCls(x.upside)}">${x.upside != null ? pct(x.upside) : '—'}</td><td class="flagcell">${flags.length ? `<span class="flag" title="${esc(flags.join(' · '))}">${esc(flags[0])}${flags.length > 1 ? ' +' + (flags.length - 1) : ''}</span>` : '<span class="smuted">—</span>'}</td></tr>${detail}`;
+    }).join('');
+    body = `${themes ? `<span class="lbl">Themes &amp; economy</span>${themes}` : ''}
+      <div class="row between wrap g8"><div class="col g4"><span class="lbl">${mode ? 'Best turnaround candidates' : 'Strongest companies'} · ${R.count} UK, European &amp; US companies</span><span class="smuted" style="font-size:12px">${R.sig ? `Based on the sector's signal when checked (${esc(R.sig.stance)}, trend ${R.sig.trendUp ? 'up' : 'down'}). ` : ''}${mode ? 'The sector is weak, so this looks for good businesses that are cheap against their peers and starting to recover — and marks likely value traps.' : 'The sector is strong, so this favours companies leading it, with solid finances and reasonable prices.'} Click a company for the details.</span></div>${R.list.length > 12 ? `<button class="btn sm" data-act="deepAll">${UI.deepAll ? 'Top 12' : `All ${R.list.length}`}</button>` : ''}</div>
+      <div style="overflow-x:auto"><table class="tt deeptab"><colgroup><col style="width:3%"><col style="width:27%"><col style="width:6%"><col style="width:14%"><col style="width:10%"><col style="width:10%"><col style="width:10%"><col style="width:8%"><col style="width:12%"></colgroup><thead><tr><th></th><th>Company</th><th class="r" title="Overall score out of 100">Score</th><th title="Valuation against the other companies in this sector: forward and trailing P/E, EV/EBITDA, price/book, free-cash-flow and dividend yields">Value vs peers</th><th title="Return on equity, operating margin, debt, free cash flow — against peers">Quality</th><th title="Sales and earnings growth against peers">Growth</th><th title="${mode ? 'Signs of a turn: back above the 50-day average, beating the sector this month, rising 20-day average, higher low' : '12-month strength against the sector, above the 200-day average'}">${mode ? 'Turning' : 'Momentum'}</th><th class="r" title="Analysts' average target vs the price">Analysts</th><th>Watch out</th></tr></thead><tbody>${rows}</tbody></table></div>
+      <div class="help">${R.fundNote ? `<b>${esc(R.fundNote)}.</b> ` : ''}Financial figures: Yahoo Finance (from company reports) for ${R.fundOk} of ${R.count} companies · news: Yahoo Finance and your news feeds · themes: recent news coverage and market data (US yields, Brent crude). Scores compare each company with its sector peers; checked ${ago(R.at)}. A research aid, not advice — read the company's own results before investing.</div>`;
+  }
+  return `<div class="scrim" data-act="sectorScrim"><div class="modal fade secmodal" role="dialog" aria-label="${esc(row.name)} sector">
+    <div class="row between" style="padding:16px 20px;border-bottom:1px solid var(--line)"><div class="col g4"><span style="font:500 20px var(--head)">${esc(row.name)}</span><span class="smuted mono">${esc(row.sym)} · US sector fund · companies from the UK, Europe and the US</span></div>
+    <div class="row g8">${R || busy ? `<button class="btn sm" data-act="analyseSector" data-arg="${esc(key)}" ${busy ? 'disabled' : ''}>${busy ? 'Checking…' : '↻ Refresh with latest data'}</button>` : ''}<button class="btn sm" data-act="pickSym" data-arg="${esc(row.sym)}">Sector chart</button><button class="btn iconbtn" data-act="closeSector" aria-label="Close">✕</button></div></div>
+    <div class="col" style="padding:16px 20px;overflow:auto;gap:14px">${head}${body}</div></div></div>`;
 }

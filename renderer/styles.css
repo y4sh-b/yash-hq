@@ -698,3 +698,14 @@ tr.improw-ro td{background:color-mix(in srgb,var(--ice) 4%,transparent)}
 .gapbar::after{content:'';position:absolute;left:50%;top:-2px;width:1px;height:10px;background:var(--line)}
 .gapbar i{position:absolute;top:0;height:100%;border-radius:3px}
 .tdot{display:inline-block;width:9px;height:9px;border-radius:2px}
+
+/* 1.19: sector deep-dive */
+.secmodal{width:min(1180px,96vw);max-height:92vh;display:flex;flex-direction:column}
+.themegrid2{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:10px}
+.thm{padding:12px 14px}.story{display:block;font-size:12.5px;line-height:1.35;color:var(--txt);cursor:pointer;text-decoration:none;padding:3px 0}.story:hover{color:var(--ice)}.story small{display:block;font-size:10.5px;color:var(--muted)}
+.deeptab td small{display:block;font-size:10px;color:var(--muted)}
+.deeptab tr.on td{background:rgba(255,255,255,.03)}.deepdet td{background:rgba(255,255,255,.02);padding:14px 16px!important}
+.scorebar{display:inline-block;width:56px;height:5px;border-radius:3px;background:rgba(255,255,255,.07);vertical-align:middle;margin-right:6px;position:relative;overflow:hidden}.scorebar i{position:absolute;left:0;top:0;height:100%}
+.rsn{margin:0;padding-left:18px;font-size:13px;line-height:1.5}.rsn li{margin:2px 0}
+.tt.fin td{padding-top:5px;padding-bottom:5px;font-size:12.5px}
+.valc.undervalued{color:var(--pos)}.valc.overvalued{color:var(--amber)}.valc.notenoughdata{color:var(--muted)}

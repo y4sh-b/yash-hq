@@ -227,6 +227,8 @@ ipcMain.handle('broker:refresh', ok(async () => {
 // A CSV export for an account with no API. Trading 212's history export becomes trades, deposits and dividends;
 // anything else goes back to the window, which reads it as a money-in/money-out statement.
 // A statement PDF (Trading 212 SIPP, Nutmeg…): read locally; the screen shows what was found before anything is saved.
+ipcMain.handle('sector:analyse', ok(async (key) => { const r = await sync.analyseSector(String(key)); push(); return { count: r.count, fundOk: r.fundOk }; }));
+
 ipcMain.handle('accounts:restore', ok(() => {
   const L = store.local(); const manual = JSON.parse(JSON.stringify(L.manual || []));
   const added = store.restoreImportAccounts({ manual, imports: L.imports, statements: L.statements });

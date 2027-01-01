@@ -360,6 +360,66 @@ async function syncSectors() {
   const list = Object.keys(SECTORS).filter((x) => M[x]).map((x) => ({ ...row(x), sig: sectorsLib.signal(M[x].m, M.SPY.m, { pe: pe[x], spyPe: pe.SPY, pePct: sectorsLib.percentile(histOf(x), pe[x]) }) }));
   store.setCache({ sectors: { at: Date.now(), list, spy: { ...spy, pe: pe.SPY || null }, weights, weightsAt, proxies, peHist, peDays: Object.keys(peHist).length } });
 }
+// ---------------- Sector deep-dive (UK, Europe and US companies only) ----------------
+const deep = require('./sectordeep');
+const DEEP_REGIONS = ['uk', 'eu', 'us'];
+// Which sector each company in the universe belongs to (Yahoo's public company profiles), refreshed monthly.
+async function buildUniverseSectors(force) {
+  const prev = store.cache().univSectors || {};
+  const out = { ...prev }; let changed = 0;
+  for (const r of DEEP_REGIONS) for (const sym of Object.keys(UNIVERSE[r])) {
+    if (!force && out[sym] && Date.now() - out[sym].at < 30 * 864e5) continue;
+    try { const pr = await yahoo.profile(sym, sym); out[sym] = { sector: (pr && pr.sector) || '', industry: (pr && pr.industry) || '', type: (pr && pr.quoteType) || '', at: Date.now() }; changed++; } catch (e) { /* next time */ }
+    await wait(250);
+    if (changed && changed % 25 === 0) store.setCache({ univSectors: out });
+  }
+  if (changed) store.setCache({ univSectors: out });
+  return out;
+}
+async function analyseSector(key) {
+  if (!sectorsLib.KEYS[key]) throw new Error('Unknown sector');
+  let U = store.cache().univSectors || {};
+  if (Object.keys(U).length < 50) { setStatus('sectorDeep', true, 'Finding which companies are in each sector (first time only, about a minute)…'); U = await buildUniverseSectors(false); }
+  const members = [];
+  for (const r of DEEP_REGIONS) for (const [sym, name] of Object.entries(UNIVERSE[r])) { const u = U[sym]; if (u && !/ETF|MUTUALFUND/i.test(u.type || '') && sectorsLib.keyOfProfileSector(u.sector) === key) members.push({ sym, name, region: r, industry: u.industry }); }
+  if (members.length < 3) throw new Error('Not enough companies found for this sector yet — try again in a minute');
+  const etfSym = Object.keys(sectorsLib.ETF_KEY).find((x) => sectorsLib.ETF_KEY[x] === key);
+  const closesOf = (ch) => ((ch && ch.bars) || []).map((b) => b.c);
+  let etf = []; try { etf = closesOf(await yahoo.chart(etfSym, { range: '2y', interval: '1d' })); } catch (e) { /* relative figures blank */ }
+  const held = new Set((store.cache().positions || []).map((p) => p.ysym));
+  let fundOk = 0, fundFail = 0, done = 0;
+  const rows = await pool(members, 3, async (m) => {
+    const x = { ...m, held: held.has(m.sym), f: null, t: null, news: [], upside: null };
+    try { const ch = await yahoo.chart(m.sym, { range: '2y', interval: '1d' }); x.t = deep.technicals(closesOf(ch), etf); x.currency = ch.currency; x.price = ch.price; x.spark = ch.bars.slice(-60).map((b) => Math.round(b.c * 100) / 100); } catch (e) { /* no price */ }
+    if (fundFail < 3 || fundOk > 0) { try { x.f = await yahoo.fundamentals(m.sym); fundOk++; } catch (e) { fundFail++; } }
+    if (x.f && x.f.target && x.f.price) x.upside = (x.f.target / x.f.price - 1) * 100;
+    try { x.news = (await yahoo.news(m.sym, 6)).filter((n) => Date.now() - n.at < 45 * 864e5).slice(0, 4); } catch (e) { /* none */ }
+    if (++done % 5 === 0) setStatus('sectorDeep', true, `Analysing ${sectorsLib.KEYS[key]}… ${done} of ${members.length}`);
+    return x;
+  });
+  // Themes: news on each theme plus market indicators.
+  const newsByTheme = {};
+  for (const th of deep.THEMES.filter((t) => t.sectors.includes(key) && t.queries)) {
+    const all = []; for (const q of th.queries) { try { all.push(...await yahoo.news(q, 12)); } catch (e) { /* skip */ } }
+    newsByTheme[th.id] = all;
+  }
+  const macro = {};
+  for (const [k2, sym] of [['y10', '^TNX'], ['y3m', '^IRX'], ['brent', 'BZ=F']]) { try { const c = closesOf(await yahoo.chart(sym, { range: '3mo', interval: '1d' })); macro[k2] = c.map((v) => (sym.startsWith('^') && v > 20 ? v / 10 : v)); } catch (e) { /* skip */ } }
+  const themes = deep.themeReadings(key, { newsByTheme, headlines: store.cache().news || [], macro });
+  const secRow = (((store.cache().sectors || {}).list) || []).find((x) => x.key === key);
+  const sig = secRow && secRow.sig;
+  const mode = sig && (['Avoid', 'Watch'].includes(sig.stance) || !sig.trendUp) ? 'turnaround' : 'leaders';
+  const ranked = deep.rank(rows.filter(Boolean), { mode, themes });
+  const result = {
+    at: Date.now(), key, name: sectorsLib.KEYS[key], etf: etfSym, mode, sig: sig || null, medians: ranked.medians, count: members.length, fundOk, fundNote: fundOk ? '' : 'Company financials could not be loaded from Yahoo right now — ranked on price trend only',
+    themes: themes.map((t) => ({ id: t.id, name: t.name, effect: t.effect, detail: t.detail, stories: t.stories })),
+    list: ranked.list.map((x) => ({ sym: x.sym, name: x.name, region: x.region, industry: x.industry, held: x.held, currency: x.currency || (x.f && x.f.currency) || '', price: x.price || (x.f && x.f.price), spark: x.spark, f: x.f, t: x.t, news: x.news, upside: x.upside, value: x.value, valueLabel: x.valueLabel, vsMedian: x.vsMedian, quality: x.quality, growth: x.growth, turn: x.turn, momentum: x.momentum, trap: x.trap, themes: x.themes, score: x.score, reasons: x.reasons, earningsIn: x.earningsIn, dataCoverage: x.dataCoverage }))
+  };
+  store.setCache({ sectorDeep: { ...(store.cache().sectorDeep || {}), [key]: result } });
+  setStatus('sectorDeep', true, `${result.name}: ${members.length} companies analysed`);
+  return result;
+}
+
 async function syncRates() {
   const uk = await research.boeRates();
   store.setCache({ rates: { at: Date.now(), uk } });
@@ -778,6 +838,7 @@ async function tick(force = false) {
   if (force || now - last.econ > 3 * 3600000) { last.econ = now; jobs.push(guarded('econ', syncEconCalendar)); }
   if (force || now - (last.sectors || 0) > 30 * 60000) { last.sectors = now; jobs.push(guarded('sectors', syncSectors)); }
   if (force || now - (last.rates || 0) > 6 * 3600000) { last.rates = now; jobs.push(guarded('rates', syncRates)); }
+  if (!last.univ && Object.keys(store.cache().univSectors || {}).length < 150) { last.univ = now; buildUniverseSectors(false).catch(() => {}); }
   if (Object.keys(store.settings().bizConn || {}).length && (force || now - last.biz > 60 * 60000)) { last.biz = now; jobs.push(guarded('biz', () => syncBusinesses())); }
   if (jobs.length) {
     emit({ syncing: true });
@@ -801,7 +862,7 @@ function start(onUpdate) {
 }
 
 module.exports = {
-  MONITOR, BENCHMARKS, MOVERS, syncMovers, syncSetups, syncResearch, syncSectors, syncRates, earningsFor, SECTORS, regionOf, applyImports, syncBusinesses, syncGold, syncEconCalendar, buildRecent, buildIncomeTax, taxYearStart, replacedByLive, logoFor, ebLinks,
+  MONITOR, BENCHMARKS, MOVERS, syncMovers, syncSetups, syncResearch, analyseSector, buildUniverseSectors, syncSectors, syncRates, earningsFor, SECTORS, regionOf, applyImports, syncBusinesses, syncGold, syncEconCalendar, buildRecent, buildIncomeTax, taxYearStart, replacedByLive, logoFor, ebLinks,
   start, tick, syncTrades, syncProfiles, syncCalendars, syncFinance, syncQuotes, syncNews, syncHistory, computePerf, getSeries, makeBriefing, recordNetWorth, netWorth,
   googleCreds, spotifyCreds, running: () => running.size > 0, stop: () => clearInterval(timer)
 };
