@@ -157,6 +157,25 @@ function migrate() {
     if (!L.manual.some((a) => a.id === 't212sipp-mum')) L.manual.push({ id: 't212sipp-mum', name: 'Trading 212', type: 'Mum SIPP', cat: 'Pension', bal: 0, logo: 'trading212.com', owner: 'Mum', excludeNW: true });
     L.migrated = 4;
   }
+  if ((L.migrated || 0) < 5) { restoreImportAccounts(L); L.migrated = 5; }   // 1.15: bring back a SIPP row removed by mistake
+}
+
+// Re-adds the Trading 212 SIPP (and Mum's) if their rows were removed. Imported history is never deleted with the row,
+// so the SIPP comes back under its old id and its trades, payments and holdings reconnect by themselves.
+function restoreImportAccounts(L) {
+  L.manual = L.manual || []; const added = [];
+  const ids = new Set(L.manual.map((a) => a.id));
+  const label = (a) => `${a.name || ''} ${a.type || ''}`;
+  const orphans = Array.from(new Set([...Object.keys(L.imports || {}), ...Object.keys(L.statements || {})])).filter((id) => !ids.has(id));
+  const hasOwn = L.manual.some((a) => a.cat === 'Pension' && /sipp|pension/i.test(label(a)) && !/mum/i.test(label(a)) && !a.excludeNW);
+  if (!hasOwn) {
+    const id = orphans.find((x) => x !== 't212sipp-mum' && ((L.imports || {})[x] || {}).kind === 't212') || (orphans.includes('t212sipp') ? 't212sipp' : null) || (ids.has('t212sipp') ? 't212sipp-' + Date.now().toString(36) : 't212sipp');
+    const st = (L.statements || {})[id];
+    L.manual.push({ id, name: 'Trading 212', type: 'SIPP', cat: 'Pension', bal: st && st.value != null ? st.value : 0, logo: 'trading212.com' });
+    added.push('Trading 212 SIPP');
+  }
+  if (!L.manual.some((a) => a.id === 't212sipp-mum')) { L.manual.push({ id: 't212sipp-mum', name: 'Trading 212', type: 'Mum SIPP', cat: 'Pension', bal: 0, logo: 'trading212.com', owner: 'Mum', excludeNW: true }); added.push('Mum\'s SIPP'); }
+  return added;
 }
 
 let saveTimer = null;
@@ -192,6 +211,7 @@ module.exports = {
   save,
   flush,
   get data() { return load(); },
+  restoreImportAccounts,
   settings() { return load().settings; },
   setSettings(patch) { Object.assign(load().settings, patch); save(); },
   cache() { return load().cache; },

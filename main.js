@@ -227,6 +227,13 @@ ipcMain.handle('broker:refresh', ok(async () => {
 // A CSV export for an account with no API. Trading 212's history export becomes trades, deposits and dividends;
 // anything else goes back to the window, which reads it as a money-in/money-out statement.
 // A statement PDF (Trading 212 SIPP, Nutmeg…): read locally; the screen shows what was found before anything is saved.
+ipcMain.handle('accounts:restore', ok(() => {
+  const L = store.local(); const manual = JSON.parse(JSON.stringify(L.manual || []));
+  const added = store.restoreImportAccounts({ manual, imports: L.imports, statements: L.statements });
+  if (added.length) { store.setLocal({ manual }); sync.applyImports(); sync.computePerf(); push(); }
+  return added;
+}));
+
 ipcMain.handle('import:pdf', ok(async (id, bytes, name) => {
   if (!bytes || !bytes.byteLength) throw new Error('That file is empty');
   if (bytes.byteLength > 30e6) throw new Error('That PDF is too large for a statement');

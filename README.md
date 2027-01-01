@@ -121,6 +121,13 @@ Logos are each company's own website icon. Change or add one under Settings → 
 
 When the version number in `package.json` changes on `main`, `.github/workflows/release.yml` builds the Windows installer on GitHub and publishes it as a Release (v1.2.0, v1.3.0…). Installed copies of YASH HQ pick it up automatically.
 
+## What's new in 1.15.0
+
+- **Trading 212 SIPP restored** if its row was removed — under its old id, so everything imported for it reconnects. A Restore button appears in Settings → Accounts if it's ever missing again.
+- **Clearer Accounts tab**: the Trading 212 SIPPs are marked "Updated from spreadsheet", show their value from your CSV and can't be removed by accident. Removing any other account, or clearing imports, now asks first.
+- **VIX** at the top of World indices, labelled calm / normal / nervous / stressed.
+- **More markets on the map**: Dow Jones and Nasdaq beside the S&P in New York, Sensex beside the Nifty in Mumbai, plus Zurich (SMI), Madrid (IBEX 35), Amsterdam (AEX) and Seoul (KOSPI). World indices lists them too.
+
 ## What's new in 1.14.0
 
 - **Swing setups rebuilt.** About 270 large UK, European, US and Indian companies plus gold (and your own shares), four setups (Pullback, Breakout, Squeeze, RSI-2 dip), each replayed over five years as it would really have been traded: bought at the next open, stop counted first, gaps filled at the open. Every idea now shows win odds (the stock's record blended with the rule across all stocks), average R per trade, an estimated holding period, and warnings for results due inside the holding window, a market below its 200-day average or a wide stop. Filters for high probability, short holds, region and your own shares.

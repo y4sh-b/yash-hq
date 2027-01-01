@@ -660,3 +660,11 @@ input[type=date],input[type=datetime-local]{background:#0E0E11;border:1px solid 
 .curve{height:66px;max-width:300px}
 .setups .tierhi{margin-left:0}
 td small{font-size:10px;color:var(--muted)}
+
+/* 1.15 */
+.srcbadge{display:inline-block;padding:2px 7px;border-radius:10px;font:600 10px var(--sans,inherit);letter-spacing:.02em;background:color-mix(in srgb,var(--ice) 14%,transparent);color:var(--ice);border:1px solid color-mix(in srgb,var(--ice) 40%,transparent);white-space:nowrap}
+.srcbadge.alt{background:rgba(255,255,255,.05);color:var(--txt2);border-color:var(--line)}
+tr.improw-ro td{background:color-mix(in srgb,var(--ice) 4%,transparent)}
+.vixrow td{background:color-mix(in srgb,var(--amber) 6%,transparent);border-bottom:1px solid var(--line)}
+.vixlvl{font:600 10px var(--mono);padding:1px 6px;border-radius:8px;background:rgba(255,255,255,.06)}.vixlvl.amber{color:var(--amber)}
+.wmap .mk tspan[dy]{font-size:inherit}

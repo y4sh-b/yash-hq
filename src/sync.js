@@ -461,7 +461,7 @@ function buildRecent() {
   store.setCache({ recent: out.slice(0, 40).map((x) => ({ ...x, acctLabel: (label[x.acct] || {}).name || '', logo: (label[x.acct] || {}).logo || '' })) });
 }
 
-const MONITOR = ['^FTSE', '^FTMC', '^GSPC', '^IXIC', '^DJI', '^GDAXI', '^FCHI', '^STOXX50E', '^NSEI', '^BSESN', '^N225', '^HSI', '000001.SS', '^AXJO', '^GSPTSE', '^BVSP', 'GC=F', 'SI=F', 'BZ=F', 'BTC-USD', 'ETH-USD', 'SOL-USD', 'XRP-USD', 'GBPUSD=X', 'GBPEUR=X', 'GBPINR=X', '^TNX', '^VIX', '^IRX', '^FVX', '^TYX', 'DX-Y.NYB'];
+const MONITOR = ['^FTSE', '^FTMC', '^GSPC', '^IXIC', '^DJI', '^GDAXI', '^FCHI', '^STOXX50E', '^NSEI', '^BSESN', '^N225', '^HSI', '000001.SS', '^AXJO', '^GSPTSE', '^BVSP', 'GC=F', 'SI=F', 'BZ=F', 'BTC-USD', 'ETH-USD', 'SOL-USD', 'XRP-USD', 'GBPUSD=X', 'GBPEUR=X', 'GBPINR=X', '^TNX', '^VIX', '^IRX', '^FVX', '^TYX', 'DX-Y.NYB', '^SSMI', '^IBEX', '^KS11', '^AEX'];
 
 // Every symbol we need: holdings (including ones sold in the last year), S&P 500 and currency rates.
 function neededSymbols() {

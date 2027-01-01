@@ -408,16 +408,20 @@ const pctOr = (v) => (v == null || !isFinite(v) ? '—' : pct(v));
 // Exchanges: trading hours in their own time zones (used for the clocks, the map and "open now").
 const EXCH = [
   { id: 'LSE', name: 'London', city: 'London', tz: 'Europe/London', open: 480, close: 990, hol: 'LSE', idx: '^FTSE', short: 'FTSE' },
-  { id: 'NYSE', name: 'New York', city: 'New York', tz: 'America/New_York', open: 570, close: 960, pre: 240, post: 1200, hol: 'US', idx: '^GSPC', short: 'S&P' },
+  { id: 'NYSE', name: 'New York', city: 'New York', tz: 'America/New_York', open: 570, close: 960, pre: 240, post: 1200, hol: 'US', idx: '^GSPC', short: 'S&P', more: [['^DJI', 'Dow'], ['^IXIC', 'Nasdaq']] },
   { id: 'XETRA', name: 'Frankfurt', city: 'Frankfurt', tz: 'Europe/Berlin', open: 540, close: 1050, idx: '^GDAXI', short: 'DAX' },
   { id: 'EPA', name: 'Paris', city: 'Paris', tz: 'Europe/Paris', open: 540, close: 1050, idx: '^FCHI', short: 'CAC' },
-  { id: 'NSE', name: 'Mumbai', city: 'Mumbai', tz: 'Asia/Kolkata', open: 555, close: 930, idx: '^NSEI', short: 'Nifty' },
+  { id: 'NSE', name: 'Mumbai', city: 'Mumbai', tz: 'Asia/Kolkata', open: 555, close: 930, idx: '^NSEI', short: 'Nifty', more: [['^BSESN', 'Sensex']] },
   { id: 'TSE', name: 'Tokyo', city: 'Tokyo', tz: 'Asia/Tokyo', open: 540, close: 930, idx: '^N225', short: 'Nikkei' },
   { id: 'HKEX', name: 'Hong Kong', city: 'Hong Kong', tz: 'Asia/Hong_Kong', open: 570, close: 960, idx: '^HSI', short: 'HSI' },
   { id: 'SSE', name: 'Shanghai', city: 'Shanghai', tz: 'Asia/Shanghai', open: 570, close: 900, idx: '000001.SS', short: 'SSE' },
   { id: 'ASX', name: 'Sydney', city: 'Sydney', tz: 'Australia/Sydney', open: 600, close: 960, idx: '^AXJO', short: 'ASX' },
   { id: 'TSX', name: 'Toronto', city: 'Toronto', tz: 'America/Toronto', open: 570, close: 960, idx: '^GSPTSE', short: 'TSX' },
-  { id: 'B3', name: 'São Paulo', city: 'São Paulo', tz: 'America/Sao_Paulo', open: 600, close: 1020, idx: '^BVSP', short: 'Bovespa' }
+  { id: 'B3', name: 'São Paulo', city: 'São Paulo', tz: 'America/Sao_Paulo', open: 600, close: 1020, idx: '^BVSP', short: 'Bovespa' },
+  { id: 'SIX', name: 'Zurich', city: 'Zurich', tz: 'Europe/Zurich', open: 540, close: 1050, idx: '^SSMI', short: 'SMI' },
+  { id: 'BME', name: 'Madrid', city: 'Madrid', tz: 'Europe/Madrid', open: 540, close: 1050, idx: '^IBEX', short: 'IBEX' },
+  { id: 'AEX', name: 'Amsterdam', city: 'Amsterdam', tz: 'Europe/Amsterdam', open: 540, close: 1050, idx: '^AEX', short: 'AEX', noLabel: true },
+  { id: 'KRX', name: 'Seoul', city: 'Seoul', tz: 'Asia/Seoul', open: 540, close: 930, idx: '^KS11', short: 'KOSPI' }
 ];
 const exch = (id) => EXCH.find((m) => m.id === id);
 // Did this quote trade today in its exchange's own calendar?
@@ -466,13 +470,20 @@ function tapeHtml() {
 
 // ---------- World indices ----------
 const WEI = [['Americas', [['^GSPC', 'S&P 500', 'NYSE'], ['^IXIC', 'Nasdaq', 'NYSE'], ['^DJI', 'Dow Jones', 'NYSE'], ['^GSPTSE', 'S&P/TSX', 'TSX'], ['^BVSP', 'Bovespa', 'B3']]],
-  ['Europe', [['^FTSE', 'FTSE 100', 'LSE'], ['^FTMC', 'FTSE 250', 'LSE'], ['^STOXX50E', 'Euro Stoxx 50', 'XETRA'], ['^GDAXI', 'DAX', 'XETRA'], ['^FCHI', 'CAC 40', 'EPA']]],
-  ['Asia-Pacific', [['^NSEI', 'Nifty 50', 'NSE'], ['^BSESN', 'Sensex', 'NSE'], ['^N225', 'Nikkei 225', 'TSE'], ['^HSI', 'Hang Seng', 'HKEX'], ['000001.SS', 'Shanghai', 'SSE'], ['^AXJO', 'ASX 200', 'ASX']]]];
+  ['Europe', [['^FTSE', 'FTSE 100', 'LSE'], ['^FTMC', 'FTSE 250', 'LSE'], ['^STOXX50E', 'Euro Stoxx 50', 'XETRA'], ['^GDAXI', 'DAX', 'XETRA'], ['^FCHI', 'CAC 40', 'EPA'], ['^AEX', 'AEX', 'AEX'], ['^IBEX', 'IBEX 35', 'BME'], ['^SSMI', 'SMI', 'SIX']]],
+  ['Asia-Pacific', [['^NSEI', 'Nifty 50', 'NSE'], ['^BSESN', 'Sensex', 'NSE'], ['^N225', 'Nikkei 225', 'TSE'], ['^HSI', 'Hang Seng', 'HKEX'], ['000001.SS', 'Shanghai', 'SSE'], ['^KS11', 'KOSPI', 'KRX'], ['^AXJO', 'ASX 200', 'ASX']]]];
+// VIX: the market's expected volatility for the next 30 days, read as a fear gauge.
+function vixLevel(v) { return v == null ? ['', ''] : v < 15 ? ['Calm', 'pos'] : v < 20 ? ['Normal', 'muted'] : v < 30 ? ['Nervous', 'amber'] : ['Stressed', 'neg']; }
+function vixRow() {
+  const q = (D.cache.quotes || {})['^VIX']; if (!q || !q.price) return '';
+  const [lvl, cls] = vixLevel(q.price); const pts = q.prev ? q.price - q.prev : null;
+  return `<tr class="vixrow click" data-act="pickSym" data-arg="^VIX" title="VIX: the volatility the options market expects for the S&P 500 over the next 30 days. Under 15 calm, 15–20 normal, 20–30 nervous, above 30 stressed. It usually rises when shares fall."><td><span class="row g8"><b>VIX</b><span class="vixlvl ${cls}">${lvl}</span></span></td><td class="mono r" style="font-size:15px">${q.price.toFixed(2)}</td><td class="mono r ${chgCls(-(q.changePct || 0))}" title="${pts != null ? (pts >= 0 ? '+' : '−') + Math.abs(pts).toFixed(2) + ' points' : ''}">${pct(q.changePct || 0)}</td></tr>`;
+}
 function weiHtml() {
   const Q = D.cache.quotes || {};
   const rows = WEI.map(([grp, list]) => `<tr class="grp"><td colspan="3">${grp}</td></tr>` + list.map(([s, n, ex]) => { const q = Q[s]; const st = session(exch(ex)).state; return `<tr class="click" data-act="pickSym" data-arg="${esc(s)}"><td><span class="row g8"><i class="sdot ${st}" title="${st === 'open' ? 'Open now' : st === 'pre' ? 'Pre-market' : 'Closed'}"></i>${n}</span></td><td class="mono r">${q ? fmtPrice(q.price) : '—'}</td><td class="mono r ${chgCls(q && q.changePct)}">${q ? pct(q.changePct) : ''}</td></tr>`; }).join('')).join('');
   const at = Object.values(Q).reduce((m, q) => Math.max(m, q.at || 0), 0);
-  return panel('World indices', `<table class="tt"><colgroup><col style="width:52%"><col><col style="width:22%"></colgroup><tbody>${rows}</tbody></table>`, `<span class="tpr">${at ? ago(at) : 'Loading…'}</span>`, '', 'WEI');
+  return panel('World indices', `<table class="tt"><colgroup><col style="width:52%"><col><col style="width:22%"></colgroup><tbody>${vixRow()}${rows}</tbody></table>`, `<span class="tpr">${at ? ago(at) : 'Loading…'}</span>`, '', 'WEI');
 }
 
 // ---------- Where your money is (exposure) ----------
@@ -518,8 +529,8 @@ function exposure() {
 }
 
 // ---------- World map ----------
-const IDX_BY_COUNTRY = { 'United Kingdom': '^FTSE', 'United States of America': '^GSPC', Germany: '^GDAXI', France: '^FCHI', Netherlands: '^STOXX50E', Spain: '^STOXX50E', Italy: '^STOXX50E', Belgium: '^STOXX50E', Austria: '^STOXX50E', Finland: '^STOXX50E', Portugal: '^STOXX50E', Ireland: '^STOXX50E', India: '^NSEI', Japan: '^N225', China: '000001.SS', Australia: '^AXJO', Canada: '^GSPTSE', Brazil: '^BVSP' };
-const LBL = { London: [-9, -7, 'end'], Paris: [-9, 14, 'end'], Frankfurt: [9, -8, 'start'], 'New York': [9, 12, 'start'], Toronto: [-9, -6, 'end'], Mumbai: [-9, 10, 'end'], Shanghai: [-9, -6, 'end'], 'Hong Kong': [9, 14, 'start'], Tokyo: [9, 2, 'start'], Sydney: [9, 4, 'start'], 'São Paulo': [9, 4, 'start'] };
+const IDX_BY_COUNTRY = { 'United Kingdom': '^FTSE', 'United States of America': '^GSPC', Germany: '^GDAXI', France: '^FCHI', Netherlands: '^AEX', Spain: '^IBEX', Switzerland: '^SSMI', 'South Korea': '^KS11', Italy: '^STOXX50E', Belgium: '^STOXX50E', Austria: '^STOXX50E', Finland: '^STOXX50E', Portugal: '^STOXX50E', Ireland: '^STOXX50E', India: '^NSEI', Japan: '^N225', China: '000001.SS', Australia: '^AXJO', Canada: '^GSPTSE', Brazil: '^BVSP' };
+const LBL = { London: [-9, -7, 'end'], Paris: [-9, 14, 'end'], Frankfurt: [9, -8, 'start'], 'New York': [9, 12, 'start'], Toronto: [-9, -6, 'end'], Mumbai: [-9, 10, 'end'], Zurich: [9, 11, 'start'], Madrid: [-9, 12, 'end'], Seoul: [-9, -9, 'end'], Shanghai: [-9, -6, 'end'], 'Hong Kong': [9, 14, 'start'], Tokyo: [9, 2, 'start'], Sydney: [9, 4, 'start'], 'São Paulo': [9, 4, 'start'] };
 function heat(v, scale = 2) {
   if (v == null || !isFinite(v)) return '#1A1A1F';
   const a = (0.18 + 0.7 * Math.min(1, Math.abs(v) / scale)).toFixed(2);
@@ -542,7 +553,7 @@ function worldMapHtml() {
     legend = ex.list.length ? `<table class="tt expo"><thead><tr><th>Region</th><th></th><th class="r">Share</th><th class="r">Value</th><th class="r">Today</th></tr></thead><tbody>${ex.list.slice(0, 8).map((x) => `<tr><td>${esc(x.k)}</td><td><div class="gbar"><i style="width:${(x.w / mx * 100).toFixed(0)}%;background:var(--ice)"></i></div></td><td class="mono r">${x.w.toFixed(1)}%</td><td class="mono r">${gbp(x.v)}</td><td class="mono r ${chgCls(x.d1)}">${pctOr(x.d1)}</td></tr>`).join('')}</tbody></table><div class="smuted" style="padding:6px 12px 10px">Funds are split by what they track (a global fund is spread across countries roughly like the FTSE All-World)${ex.approx ? `; ${gbp(ex.approx)} in managed accounts without a holdings list is assumed global` : ''}${ex.crypto ? `; crypto (${gbp(ex.crypto)}) has no country` : ''}.</div>` : '<div class="empty" style="padding:14px">Appears once your holdings have synced.</div>';
   }
   const paths = W.c.map(([n, d]) => { const f = fill[n]; return `<path d="${d}" fill="${f ? f[0] : '#141418'}"${f ? ' class="hot"' : ''}><title>${esc(f ? f[1] : n)}</title></path>`; }).join('');
-  const marks = mode === 'markets' ? EXCH.map((m) => { const pt = W.pts[m.city]; if (!pt) return ''; const s = session(m); const q = Q[m.idx]; const [dx, dy, an] = LBL[m.city] || [9, 4, 'start']; return `<g class="mk ${s.state}" transform="translate(${pt[0]} ${pt[1]})"><title>${esc(m.name)} · ${esc(s.label)}${s.sub ? ' · ' + esc(s.sub) : ''}</title>${s.state === 'open' ? '<circle class="pulse" r="4"/>' : ''}<circle class="dot" r="3.4"/><text x="${dx}" y="${dy}" text-anchor="${an}"><tspan class="mkn">${esc(m.short)} </tspan><tspan class="${chgCls(q && q.changePct)}">${q ? pct(q.changePct) : ''}</tspan></text></g>`; }).join('') : '';
+  const marks = mode === 'markets' ? EXCH.map((m) => { const pt = W.pts[m.city]; if (!pt) return ''; const s = session(m); const q = Q[m.idx]; const [dx, dy, an] = LBL[m.city] || [9, 4, 'start']; return `<g class="mk ${s.state}" transform="translate(${pt[0]} ${pt[1]})"><title>${esc(m.name)} · ${esc(s.label)}${s.sub ? ' · ' + esc(s.sub) : ''}${[[m.idx, m.short], ...(m.more || [])].map(([sym, l]) => Q[sym] ? `\n${l} ${pct(Q[sym].changePct)}` : '').join('')}</title>${s.state === 'open' ? '<circle class="pulse" r="4"/>' : ''}<circle class="dot" r="3.4"/>${m.noLabel ? '' : `<text x="${dx}" y="${dy}" text-anchor="${an}"><tspan class="mkn">${esc(m.short)} </tspan><tspan class="${chgCls(q && q.changePct)}">${q ? pct(q.changePct) : ''}</tspan>${(m.more || []).map(([sym, l]) => { const q2 = Q[sym]; return `<tspan x="${dx}" dy="11" class="mkn">${esc(l)} </tspan><tspan class="${chgCls(q2 && q2.changePct)}">${q2 ? pct(q2.changePct) : ''}</tspan>`; }).join('')}</text>`}</g>`; }).join('') : '';
   return panel('World', `<div class="mapwrap"><svg viewBox="0 40 1000 430" class="wmap" role="img" aria-label="${mode === 'markets' ? 'World markets today' : 'Where your investments are'}">${paths}${marks}</svg></div>${legend}`, seg, '', 'WMAP');
 }
 
@@ -1102,9 +1113,13 @@ async function importPdf(id, file) {
   render();
 }
 // CSV imports for accounts with no API: one row per account, with what has been imported.
+// Accounts whose value comes from a Trading 212 CSV (spreadsheet) export, not a typed balance.
+const importManaged = (a) => a.id === 't212sipp' || a.id === 't212sipp-mum' || ((D.local.imports || {})[a.id] || {}).kind === 't212' || (/^trading ?212$/i.test(a.name || '') && /sipp/i.test(a.type || ''));
+const ownSippMissing = () => !(D.local.manual || []).some((a) => a.cat === 'Pension' && /sipp|pension/i.test(`${a.name} ${a.type}`) && !/mum/i.test(`${a.name} ${a.type}`) && !a.excludeNW);
 function importsCard() {
   const seen = new Set(); const list = (D.local.manual || []).filter((a) => /Investments|Pension/.test(a.cat || '') && !seen.has(a.id) && seen.add(a.id));
-  if (!list.length) return '';
+  const missing = ownSippMissing() || !(D.local.manual || []).some((a) => a.id === 't212sipp-mum');
+  if (!list.length && !missing) return '';
   const imps = D.local.imports || {};
   const day = (t) => new Date(t).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
   const row = (a) => {
@@ -1115,10 +1130,10 @@ function importsCard() {
     const st = (D.local.statements || {})[a.id];
     if (st) status += `${imp ? '<br>' : ''}PDF statement ${st.at ? day(st.at) : ''}: ${st.value != null ? gbp(st.value) : 'no total found'}${st.cash != null ? ` incl. ${gbp(st.cash)} cash` : ''}${st.holdings && st.holdings.length ? ` · ${st.holdings.length} holdings (${esc(st.holdings.slice().sort((x, y) => y.value - x.value).slice(0, 3).map((h) => h.name).join(', '))}${st.holdings.length > 3 ? '…' : ''})` : ''}`;
     if (st && !imp) status = status.replace('Nothing imported yet', '');
-    return `<div class="improw">${logo(a, 32)}<div class="col" style="flex:1;min-width:0"><b>${esc(a.name)} · ${esc(a.type)}</b>${a.excludeNW ? '<span class="smuted">Family — shown on its own, not counted in your net worth</span>' : ''}<span class="smuted">${status}</span></div>
-      <div class="row g8"><button class="btn sm primary" data-act="importCsv" data-arg="${esc(a.id)}">${imp || st ? 'Add a newer CSV or PDF' : 'Import CSV or PDF'}</button>${imp || st ? `<button class="btn sm" data-act="removeImport" data-arg="${esc(a.id)}">Remove</button>` : ''}</div></div>`;
+    return `<div class="improw" id="imp-${esc(a.id)}">${logo(a, 32)}<div class="col" style="flex:1;min-width:0"><b class="row g8">${esc(a.name)} · ${esc(a.type)}${importManaged(a) ? '<span class="srcbadge">Updated from spreadsheet</span>' : imp || st ? '<span class="srcbadge alt">Statements + balance</span>' : ''}</b>${a.excludeNW ? '<span class="smuted">Family — shown on its own, not counted in your net worth</span>' : ''}<span class="smuted">${status}</span></div>
+      <div class="row g8"><button class="btn sm primary" data-act="importCsv" data-arg="${esc(a.id)}">${imp || st ? 'Add a newer CSV or PDF' : 'Import CSV or PDF'}</button>${imp || st ? `<button class="btn sm" data-act="removeImport" data-arg="${esc(a.id)}" title="Deletes the imported trades and statements for this account (the account itself stays)">Clear imports</button>` : ''}</div></div>`;
   };
-  return `<section class="card col g12"><span class="lbl">CSV and PDF imports · accounts with no API</span>${list.map(row).join('')}
+  return `<section class="card col g12" id="importsCard"><div class="row between"><span class="lbl">Updated from spreadsheets · CSV and PDF imports</span>${missing ? `<button class="btn sm primary" data-act="restoreAccounts">${ownSippMissing() ? 'Restore Trading 212 SIPP' : 'Restore Mum\'s SIPP'}</button>` : ''}</div>${missing && ownSippMissing() ? '<div class="warnbox">Your Trading 212 SIPP row is missing. Restore it — anything you imported before comes back with it.</div>' : ''}${list.map(row).join('')}
     <div class="help"><b>Trading 212 SIPP (yours and Mum's):</b> in Trading 212 switch to that account, open History, tap Export, pick the whole period since it opened and import the CSV on its row. Its holdings, gains and dividends then work like your other Trading 212 accounts. Export again whenever you like — rows already imported are only counted once. A <b>PDF statement</b> also works: it updates the balance, holdings and payments in, but only the CSV gives full gains over time.<br><b>Nutmeg ISA and Lifetime ISA:</b> import a statement PDF (or a CSV of transactions) on the matching row. The value on the statement updates the balance, and the payments in and the Lifetime ISA bonus are used to work out your real gain. PDFs are read on this computer only.</div></section>`;
 }
 function importGains(a, imp) {
@@ -1819,9 +1834,10 @@ function t212Card() {
 
 function accountsHtml() {
   const al = D.local.allowances || {};
-  return `${importsCard()}<div class="help">Banks and cards (HSBC, Chase, Amex) connect automatically under Connections → Banks &amp; cards, and Hargreaves Lansdown and Robinhood under Connections → Brokers. Once connected, the matching row below is ignored so nothing is counted twice. Keep typing balances here only for providers with no connection — Nutmeg ISA and Lifetime ISA, your Trading 212 CFD account and the Crypto.com App. Credit cards go in as negative numbers.</div>
+  return `${importsCard()}<div class="help"><b>Rows marked “Updated from spreadsheet”</b> (your Trading 212 SIPP and Mum's) take their value from the Trading 212 CSV you import above — there's nothing to type for them. Everything else below is a balance you enter by hand. Banks and cards (HSBC, Chase, Amex) connect automatically under Connections → Banks &amp; cards, and Hargreaves Lansdown and Robinhood under Connections → Brokers. Once connected, the matching row below is ignored so nothing is counted twice. Keep typing balances here only for providers with no connection — Nutmeg ISA and Lifetime ISA, your Trading 212 CFD account and the Crypto.com App. Credit cards go in as negative numbers.</div>
   <section class="card col g12"><table class="t"><thead><tr><th scope="col"></th><th scope="col">Account</th><th scope="col">Type</th><th scope="col">Logo website</th><th scope="col" class="r">Balance (£)</th><th scope="col" class="r">Interest % / CFD notional</th><th scope="col"></th></tr></thead><tbody>
-    ${(D.local.manual || []).map((a) => `<tr data-man="${esc(a.id)}"${replacedByLive(a, D.cache.accounts || []) ? ' style="opacity:.45" title="Connected live — this manual balance is ignored"' : ''}><td>${logo(a, 30)}</td><td><input type="text" data-mf="name" value="${esc(a.name)}"></td><td><input type="text" data-mf="type" value="${esc(a.type)}"></td><td><input type="text" data-mf="logo" value="${esc(a.logo || '')}" placeholder="e.g. hsbc.co.uk"></td><td class="r"><input type="number" step="0.01" data-mf="bal" value="${Number(a.bal) || 0}" style="text-align:right"></td><td class="r">${a.cat === 'Leveraged' ? `<input type="number" step="1" data-mf="notional" value="${Number(a.notional) || 0}" style="text-align:right" aria-label="CFD notional">` : a.cat === 'Cash' ? `<input type="number" step="0.01" data-mf="rate" value="${Number(a.rate) || ''}" placeholder="AER %" style="text-align:right" aria-label="Interest rate">` : '<span class="muted">—</span>'}</td><td><button class="btn danger" data-act="delManual" data-arg="${esc(a.id)}" style="min-height:32px;font-size:11px;padding:0 10px">Remove</button></td></tr>`).join('')}
+    ${(D.local.manual || []).filter((a, i, arr) => arr.findIndex((x) => x.id === a.id) === i).filter(importManaged).map((a) => { const live = (D.cache.accounts || []).find((x) => x.csv === a.id); return `<tr class="improw-ro" title="Updated from Trading 212 CSV exports — import a newer file to update it"><td>${logo(a, 30)}</td><td><b>${esc(a.name)}</b></td><td>${esc(a.type)}</td><td colspan="2"><span class="srcbadge">Updated from spreadsheet</span> <span class="smuted">${live ? gbp(live.bal) + ' from your CSV' : 'No CSV imported yet'}</span></td><td></td><td><button class="btn sm primary" data-act="importCsv" data-arg="${esc(a.id)}" style="min-height:32px;font-size:11px;white-space:nowrap">Import CSV</button></td></tr>`; }).join('')}
+    ${(D.local.manual || []).filter((a) => !importManaged(a)).map((a) => `<tr data-man="${esc(a.id)}"${replacedByLive(a, D.cache.accounts || []) ? ' style="opacity:.45" title="Connected live — this manual balance is ignored"' : ''}><td>${logo(a, 30)}</td><td><input type="text" data-mf="name" value="${esc(a.name)}"></td><td><input type="text" data-mf="type" value="${esc(a.type)}"></td><td><input type="text" data-mf="logo" value="${esc(a.logo || '')}" placeholder="e.g. hsbc.co.uk"></td><td class="r"><input type="number" step="0.01" data-mf="bal" value="${Number(a.bal) || 0}" style="text-align:right"></td><td class="r">${a.cat === 'Leveraged' ? `<input type="number" step="1" data-mf="notional" value="${Number(a.notional) || 0}" style="text-align:right" aria-label="CFD notional">` : a.cat === 'Cash' ? `<input type="number" step="0.01" data-mf="rate" value="${Number(a.rate) || ''}" placeholder="AER %" style="text-align:right" aria-label="Interest rate">` : '<span class="muted">—</span>'}</td><td><button class="btn danger" data-act="delManual" data-arg="${esc(a.id)}" style="min-height:32px;font-size:11px;padding:0 10px">Remove</button></td></tr>`).join('')}
   </tbody></table>
   <div class="row g8 wrap"><button class="btn primary" data-act="saveManual">Save balances</button><select id="newCat" style="width:auto"><option>Cash</option><option>Investments</option><option>Pension</option><option>Crypto</option><option>Liability</option><option>Leveraged</option></select><button class="btn" data-act="addManual">Add account</button></div></section>
   <section class="card col g12"><span class="lbl">Contributions this tax year</span><div class="grid3">
@@ -2118,7 +2134,7 @@ const ACT = {
     toast(`Imported ${r.data.trades} trades, ${r.data.deposits} payments and ${r.data.dividends} dividends · ${r.data.holdings} holdings · prices updating`);
     const st = await window.yash.getState(); if (st.ok) D = st.data; render(); }; f.click(); },
   importStmt: (id) => { const f = document.createElement('input'); f.type = 'file'; f.accept = '.csv,.pdf,text/csv,application/pdf'; f.onchange = () => { const x = f.files[0]; if (!x) return; if (/\.pdf$/i.test(x.name) || x.type === 'application/pdf') importPdf(id, x); else importStatement(id, x); }; f.click(); },
-  removeImport: (id) => { const imports = { ...(D.local.imports || {}) }; delete imports[id]; const statements = { ...(D.local.statements || {}) }; delete statements[id]; saveLocal({ imports, statements }); toast('Statement data removed'); render(); },
+  removeImport: (id) => { if (!confirm('Clear everything imported for this account?\n\nThe account stays, but its imported trades, payments and statements are deleted. You can import the files again afterwards.')) return; const imports = { ...(D.local.imports || {}) }; delete imports[id]; const statements = { ...(D.local.statements || {}) }; delete statements[id]; saveLocal({ imports, statements }); toast('Statement data removed'); render(); },
   spLists: async () => {
     if (UI.spLists) { UI.spLists = null; render(); return; }
     const r = await window.yash.spotifyPlaylists();
@@ -2149,7 +2165,8 @@ const ACT = {
     await saveLocal({ manual }); toast('Balances saved'); render();
   },
   addManual: async () => { const cat = $('#newCat').value; const manual = [...(D.local.manual || []), { id: uid(), name: 'New account', type: cat, cat, bal: 0, logo: '' }]; await saveLocal({ manual }); render(); },
-  delManual: async (id) => { await saveLocal({ manual: (D.local.manual || []).filter((a) => a.id !== id) }); render(); },
+  delManual: async (id) => { const a = (D.local.manual || []).find((x) => x.id === id); if (!a) return; if (importManaged(a)) { toast('This account is updated from spreadsheet imports and can\'t be removed here'); return; } if (!confirm(`Remove ${a.name} · ${a.type}?\n\nIts balance is taken out of your net worth. Anything imported for it is kept, so you can add it back later.`)) return; await saveLocal({ manual: (D.local.manual || []).filter((x) => x.id !== id) }); toast(`${a.name} · ${a.type} removed`); render(); },
+  restoreAccounts: async () => { const r = await window.yash.restoreAccounts(); if (!r.ok) { toast('Couldn\'t restore: ' + r.error); return; } toast(r.data.length ? r.data.join(' and ') + ' restored' : 'Nothing to restore'); const st = await window.yash.getState(); if (st.ok) D = st.data; render(); },
   saveAllow: async () => { const allowances = {}; document.querySelectorAll('[data-al]').forEach((i) => { allowances[i.dataset.al] = Number(i.value) || 0; }); await saveLocal({ allowances }); toast('Contributions saved'); render(); },
   openData: () => window.yash.openDataFolder(),
   makeBankKey: async () => {
