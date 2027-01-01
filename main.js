@@ -150,7 +150,7 @@ ipcMain.handle('settings:set', ok((patch) => {
 }));
 ipcMain.handle('secret:set', ok((name, value) => { store.setSecret(name, value); push(); return true; }));
 ipcMain.handle('local:set', ok((patch) => {
-  const allowed = ['tasks', 'habits', 'habitLog', 'journal', 'manual', 'allowances', 'focusLog', 'themeOverrides', 'customThemes', 'imports', 'statements', 'prefs', 'goals', 'businesses', 'goldJournal'];
+  const allowed = ['tasks', 'habits', 'habitLog', 'journal', 'manual', 'allowances', 'focusLog', 'themeOverrides', 'customThemes', 'imports', 'statements', 'prefs', 'goals', 'businesses', 'goldJournal', 'tracked'];
   const clean = {};
   for (const k of Object.keys(patch || {})) if (allowed.includes(k)) clean[k] = patch[k];
   store.setLocal(clean);
@@ -228,6 +228,9 @@ ipcMain.handle('broker:refresh', ok(async () => {
 // anything else goes back to the window, which reads it as a money-in/money-out statement.
 // A statement PDF (Trading 212 SIPP, Nutmeg…): read locally; the screen shows what was found before anything is saved.
 ipcMain.handle('sector:analyse', ok(async (key) => { const r = await sync.analyseSector(String(key)); push(); return { count: r.count, fundOk: r.fundOk }; }));
+
+ipcMain.handle('stock:research', ok(async (sym, force) => { const r = await sync.stockResearch(String(sym), !!force); push(); return { ok: true, errors: r.errors }; }));
+ipcMain.handle('tracked:quotes', ok(async () => { await sync.syncQuotes(); push(); return true; }));
 
 ipcMain.handle('accounts:restore', ok(() => {
   const L = store.local(); const manual = JSON.parse(JSON.stringify(L.manual || []));

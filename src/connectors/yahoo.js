@@ -216,4 +216,52 @@ async function fundamentals(symbol) {
   };
 }
 
-module.exports = { intraday, unitFix, chart, quote, profile, fromT212, NAMES, quoteBatch, targets, nextEarnings, crumb, fundSectors, news, fundamentals };
+// Who owns the company and what the analysts expect, from Yahoo's public filings summary:
+// big holders (institutions = banks, hedge funds, asset managers; from quarterly 13F / regulatory filings, so up to ~3 months old),
+// insider buying and selling (company directors, last 6 months), the analysts' rating spread, EPS and revenue forecasts, and recent rating changes.
+function parseStreet(r, now = Date.now()) {
+  r = r || {};
+  const mh = r.majorHoldersBreakdown || {};
+  const holders = (list, kind) => ((list || {}).ownershipList || []).map((o) => ({
+    name: o.organization || '', kind, pct: num(o.pctHeld) != null ? num(o.pctHeld) * 100 : null, shares: num(o.position), value: num(o.value),
+    change: num(o.pctChange) != null ? num(o.pctChange) * 100 : null, asOf: num(o.reportDate) ? num(o.reportDate) * 1000 : null
+  })).filter((h) => h.name);
+  const inst = holders(r.institutionOwnership, 'Institution'), funds = holders(r.fundOwnership, 'Fund');
+  const np = r.netSharePurchaseActivity || {};
+  const trades = ((r.insiderTransactions || {}).transactions || []).map((t) => {
+    const text = String(t.transactionText || ''), at = num(t.startDate) ? num(t.startDate) * 1000 : null;
+    const kind = /\b(purchase|buy|bought)\b/i.test(text) ? 'Buy' : /\b(sale|sell|sold)\b/i.test(text) ? 'Sell' : /award|grant|option|gift|conversion/i.test(text) ? 'Award' : 'Other';
+    return { who: t.filerName || '', role: t.filerRelation || '', kind, shares: num(t.shares), value: num(t.value), at, text };
+  }).filter((t) => t.who && t.at && now - t.at < 190 * 864e5).slice(0, 12);
+  const rt = (((r.recommendationTrend || {}).trend) || []).find((t) => t.period === '0m') || null;
+  const ratings = rt ? { strongBuy: num(rt.strongBuy) || 0, buy: num(rt.buy) || 0, hold: num(rt.hold) || 0, sell: num(rt.sell) || 0, strongSell: num(rt.strongSell) || 0 } : null;
+  if (ratings) ratings.total = ratings.strongBuy + ratings.buy + ratings.hold + ratings.sell + ratings.strongSell;
+  const est = (((r.earningsTrend || {}).trend) || []).filter((t) => ['0q', '+1q', '0y', '+1y'].includes(t.period)).map((t) => {
+    const e = t.earningsEstimate || {}, v = t.revenueEstimate || {}, rv = t.epsRevisions || {};
+    return { period: t.period, end: t.endDate || '', eps: num(e.avg), epsLow: num(e.low), epsHigh: num(e.high), epsAnalysts: num(e.numberOfAnalysts), epsYearAgo: num(e.yearAgoEps),
+      epsGrowth: num(e.growth) != null ? num(e.growth) * 100 : (num(t.growth) != null ? num(t.growth) * 100 : null),
+      rev: num(v.avg), revGrowth: num(v.growth) != null ? num(v.growth) * 100 : null, up30: num(rv.upLast30days), down30: num(rv.downLast30days) };
+  });
+  const changes = (((r.upgradeDowngradeHistory || {}).history) || []).map((h) => ({ firm: h.firm || '', from: h.fromGrade || '', to: h.toGrade || '', action: h.action || '', at: num(h.epochGradeDate) ? num(h.epochGradeDate) * 1000 : null }))
+    .filter((h) => h.firm && h.at && now - h.at < 120 * 864e5).sort((a, b) => b.at - a.at).slice(0, 8);
+  const past = (((r.earningsHistory || {}).history) || []).map((h) => ({ actual: num(h.epsActual), est: num(h.epsEstimate), surprise: num(h.surprisePercent) != null ? num(h.surprisePercent) * 100 : null, at: num(h.quarter) ? num(h.quarter) * 1000 : null })).filter((h) => h.actual != null && h.est != null);
+  const top = inst.concat(funds);
+  const instChange = top.filter((h) => h.change != null);
+  return {
+    instPct: num(mh.institutionsPercentHeld) != null ? num(mh.institutionsPercentHeld) * 100 : null, insiderPct: num(mh.insidersPercentHeld) != null ? num(mh.insidersPercentHeld) * 100 : null,
+    instCount: num(mh.institutionsCount), institutions: inst.slice(0, 10), funds: funds.slice(0, 8),
+    holdersAdding: instChange.filter((h) => h.change > 0.5).length, holdersCutting: instChange.filter((h) => h.change < -0.5).length,
+    insiderNet: { period: np.period || '6m', buyShares: num(np.buyInfoShares), buys: num(np.buyInfoCount), sellShares: num(np.sellInfoShares), sells: num(np.sellInfoCount), net: num(np.netInfoShares), netPct: num(np.netPercentInsiderShares) != null ? num(np.netPercentInsiderShares) * 100 : null },
+    insiderTrades: trades, ratings, estimates: est, changes, beats: past.length ? { beat: past.filter((h) => h.actual > h.est).length, of: past.length, avgSurprise: past.reduce((a, h) => a + (h.surprise || 0), 0) / past.length } : null,
+    at: now
+  };
+}
+async function street(symbol) {
+  const mods = 'majorHoldersBreakdown,institutionOwnership,fundOwnership,insiderTransactions,netSharePurchaseActivity,recommendationTrend,earningsTrend,upgradeDowngradeHistory,earningsHistory';
+  const j = await authedJson(`/v10/finance/quoteSummary/${encodeURIComponent(symbol)}?modules=${mods}`);
+  const r = (((j || {}).quoteSummary || {}).result || [])[0];
+  if (!r) throw new Error('No ownership or analyst data for ' + symbol);
+  return parseStreet(r);
+}
+
+module.exports = { street, parseStreet, intraday, unitFix, chart, quote, profile, fromT212, NAMES, quoteBatch, targets, nextEarnings, crumb, fundSectors, news, fundamentals };

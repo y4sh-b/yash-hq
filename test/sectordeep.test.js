@@ -59,3 +59,13 @@ assert.ok(tt.rs1m > 0 && tt.above50 && tt.above200 && tt.rs12x1 > 0);
   const o = X.rank(L2, { mode: 'turnaround' }).list; if (o[0].valueLabel === 'Overvalued') throw new Error('overvalued share leads a turnaround list');
 }
 console.log('All sector deep-dive tests passed');
+// 1.20 themes: news-only themes are "in the news" but never counted as a tailwind; metals read copper and gold.
+{
+  const now = Date.now(); const st = (t) => ({ title: t, at: now - 864e5, link: '', source: '' });
+  const re = X.themeReadings('realestate', { newsByTheme: { property: [st('UK commercial property values rise'), st('REIT takeover bid for landlord'), st('House prices climb'), st('Office vacancy falls')] }, macro: {} });
+  const p = re.find((t) => t.id === 'property'); assert.strictEqual(p.effect, 0); assert.strictEqual(p.focus, true);
+  const mats = X.themeReadings('basic_materials', { macro: { copper: Array.from({ length: 30 }, (_, i) => 4 + i * 0.02), gold: Array.from({ length: 30 }, () => 2000) } });
+  const m = mats.find((t) => t.id === 'metals'); assert.strictEqual(m.effect, 1, 'copper +12% lifts miners'); assert.ok(/copper/.test(m.detail));
+  assert.ok(X.themeReadings('realestate', { macro: { y10: Array.from({ length: 30 }, (_, i) => 4.5 - i * 0.01) } }).some((t) => t.id === 'mortgage' && t.effect === 1 && /property/.test(t.detail)));
+  console.log('1.20 theme tests passed');
+}

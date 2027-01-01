@@ -709,3 +709,13 @@ tr.improw-ro td{background:color-mix(in srgb,var(--ice) 4%,transparent)}
 .rsn{margin:0;padding-left:18px;font-size:13px;line-height:1.5}.rsn li{margin:2px 0}
 .tt.fin td{padding-top:5px;padding-bottom:5px;font-size:12.5px}
 .valc.undervalued{color:var(--pos)}.valc.overvalued{color:var(--amber)}.valc.notenoughdata{color:var(--muted)}
+
+/* 1.20 research, invest prompt, tracked trades */
+.ratebar { display: flex; height: 8px; border-radius: 4px; overflow: hidden; gap: 2px; }
+.ratebar i { display: block; min-width: 4px; }
+.invbox { border-left: 3px solid var(--ice); }
+.invbox input { min-width: 130px; }
+.trktab td { vertical-align: top; }
+.trktab small { font-size: 10.5px; }
+.trkclosed { margin-top: 8px; }
+.trkclosed summary { cursor: pointer; padding: 4px 0; }

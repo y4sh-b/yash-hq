@@ -1,3 +1,4 @@
+/* global PJ */
 /* YASH HQ — interface. Runs sandboxed; talks to the system only through window.yash (preload.js). */
 'use strict';
 
@@ -691,6 +692,7 @@ function setupModalHtml() {
       ${chart}
       <div class="kvgrid">${kv('Entry', fmtCcy(x.entry, x.currency), 'next open near this')}${kv('Stop', fmtCcy(x.stop, x.currency), '−' + x.riskPct.toFixed(1) + '%')}${kv(x.exit === 'ma5' ? 'Exit' : 'Target', fmtCcy(x.target, x.currency), x.exit === 'ma5' ? 'first close above the 5-day average' : '+' + (x.rr * x.riskPct).toFixed(1) + '% · 2R')}${kv('Win odds', Math.round(x.prob) + '%', 'blended record')}${kv('Avg per trade', (x.expR >= 0 ? '+' : '') + x.expR.toFixed(2) + 'R', 'after losers')}${kv('Hold', x.hold.med + ' days', `usually ${x.hold.lo}–${x.hold.hi}, at most ${x.hold.max}`)}</div>
       ${x.flags.length ? `<div class="warnbox">⚠ ${x.flags.map(esc).join(' · ')}</div>` : ''}
+      ${investHtml(swingInvestCtx(x))}
       <div class="grid2">
         <section class="card col g8"><span class="lbl">Track record · ${esc(x.setup)}</span><table class="tt trk"><thead><tr><th></th><th class="r">Trades</th><th class="r">Won</th><th class="r">Avg R</th></tr></thead><tbody>
           <tr><td>This stock</td><td class="mono r">${x.backtest.signals}</td><td class="mono r">${x.backtest.winRate != null ? Math.round(x.backtest.winRate) + '%' : '—'}</td><td class="mono r">${x.backtest.avgR != null ? (x.backtest.avgR >= 0 ? '+' : '') + x.backtest.avgR.toFixed(2) : '—'}</td></tr>
@@ -702,7 +704,8 @@ function setupModalHtml() {
           <span class="help">If the stop is hit you lose about the risk amount (more if the price gaps through it).</span></section>
       </div>
       <div class="kvgrid">${kv('Trend vs market', x.rsPct != null ? x.rsPct + 'th pct' : '—', '3-month strength vs its index')}${kv('RSI 14 · RSI 2', `${x.rsi != null ? Math.round(x.rsi) : '—'} · ${x.rsi2 != null ? Math.round(x.rsi2) : '—'}`)}${kv('Volume', x.volRatio ? x.volRatio.toFixed(1) + '× usual' : '—')}${kv('Daily range', x.atrPct ? x.atrPct.toFixed(1) + '%' : '—', 'average true range')}${kv('From 1-year high', x.fromHigh != null ? x.fromHigh.toFixed(1) + '%' : '—')}${kv('Next results', x.earnings ? new Date(x.earnings).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : '—', eDays != null ? `in ${eDays} days${info.earningsEstimated ? ' (estimated)' : ''}` : '')}</div>
-      ${info.rating || info.target ? `<div class="smuted">Analysts: ${esc(info.rating || '')}${info.target ? ` · average target ${fmtCcy(info.target, x.currency)} (${pct((info.target / x.price - 1) * 100)}) from ${info.analysts || '?'} analysts` : ''}</div>` : ''}
+      ${!stockInfo(x.sym) && (info.rating || info.target) ? `<div class="smuted">Analysts: ${esc(info.rating || '')}${info.target ? ` · average target ${fmtCcy(info.target, x.currency)} (${pct((info.target / x.price - 1) * 100)}) from ${info.analysts || '?'} analysts` : ''}</div>` : ''}
+      ${streetHtml(x.sym, { days: x.hold.hi || x.hold.med, currency: x.currency })}
       <div class="row g8 wrap"><button class="btn primary" data-act="openExt" data-arg="${esc(tvUrl(x.sym))}">Open chart in TradingView</button><button class="btn" data-act="pickSym" data-arg="${esc(x.sym)}">Chart in YASH</button><button class="btn" data-act="watchAdd" data-arg="${esc(x.sym)}">${(D.settings.watchlist || []).includes(x.sym) ? 'On your watchlist' : 'Add to watchlist'}</button></div>
       <span class="help">A rules-based screen from past prices, not advice or a forecast. Past win rates don't guarantee future ones.</span>
     </div></div></div>`;
@@ -718,11 +721,11 @@ function researchHtml() {
   const soon = rows.filter((x) => x.i.earnings && x.i.earnings > now - 864e5 && x.i.earnings - now < 21 * 864e5).sort((a, b) => a.i.earnings - b.i.earnings);
   const ratingCls = (s) => { const n = parseFloat(s); return !isFinite(n) ? 'muted' : n <= 2.2 ? 'pos' : n >= 3.3 ? 'neg' : 'muted'; };
   const range = (i, price) => { if (!i.hi52 || !i.lo52 || !price || i.hi52 <= i.lo52) return '<span class="smuted">—</span>'; const f = Math.max(0, Math.min(1, (price - i.lo52) / (i.hi52 - i.lo52))); return `<span class="rangebar" title="52-week low ${fmtCcy(i.lo52, i.currency)} · high ${fmtCcy(i.hi52, i.currency)}"><i style="left:${(f * 100).toFixed(0)}%"></i></span>`; };
-  const tbl = rows.filter((x) => x.i.name || x.i.rating || x.i.pe).sort((a, b) => b.p.value - a.p.value).slice(0, 8).map(({ p, i }) => { const q = (D.cache.quotes || {})[p.ysym] || {}; const price = q.price || i.price; const up = i.target && price ? (i.target / price - 1) * 100 : null; return `<tr class="click" data-act="pickSym" data-arg="${esc(p.ysym)}"><td><span class="row g8">${holdingLogo(p, 18)}<span class="t">${esc(p.name)}</span></span></td><td class="mono r ${ratingCls(i.rating)}" title="${i.rating ? esc(i.rating) + ' · ' : ''}average analyst rating, 1 = strong buy, 5 = sell">${i.rating ? esc(String(parseFloat(i.rating).toFixed(1))) + ' <small>' + esc((i.rating.split('-')[1] || '').trim().replace('Strong ', 'S.').replace('Underperform', 'Under')) + '</small>' : '—'}</td><td class="mono r ${chgCls(up)}" title="${i.target ? `Average target ${fmtCcy(i.target, i.currency)} from ${i.analysts || '?'} analysts` : ''}">${up != null ? pct(up) : '—'}</td><td class="mono r">${i.pe ? i.pe.toFixed(1) : '—'}</td><td>${range(i, price)}</td></tr>`; }).join('');
+  const tbl = rows.filter((x) => x.i.name || x.i.rating || x.i.pe).sort((a, b) => b.p.value - a.p.value).slice(0, 8).map(({ p, i }) => { const q = (D.cache.quotes || {})[p.ysym] || {}; const price = q.price || i.price; const up = i.target && price ? (i.target / price - 1) * 100 : null; return `<tr class="click" data-act="pickSym" data-arg="${esc(p.ysym)}"><td><div class="col" style="min-width:0"><span class="row g8">${holdingLogo(p, 18)}<span class="t">${esc(p.name)}</span></span>${streetChip(i.street)}</div></td><td class="mono r ${ratingCls(i.rating)}" title="${i.rating ? esc(i.rating) + ' · ' : ''}average analyst rating, 1 = strong buy, 5 = sell">${i.rating ? esc(String(parseFloat(i.rating).toFixed(1))) + ' <small>' + esc((i.rating.split('-')[1] || '').trim().replace('Strong ', 'S.').replace('Underperform', 'Under')) + '</small>' : '—'}</td><td class="mono r ${chgCls(up)}" title="${i.target ? `Average target ${fmtCcy(i.target, i.currency)} from ${i.analysts || '?'} analysts` : ''}">${up != null ? pct(up) : '—'}</td><td class="mono r">${i.pe ? i.pe.toFixed(1) : '—'}</td><td>${range(i, price)}</td></tr>`; }).join('');
   const day = (t) => { const d = Math.ceil((t - now) / 864e5); return d <= 0 ? 'today' : d === 1 ? 'tomorrow' : new Date(t).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }); };
   return panel('Your holdings · research', `${soon.length ? `<div class="earnrow"><span class="lbl">Results in the next 3 weeks</span>${soon.map(({ p, i }) => `<span class="earnchip${i.earnings - now < 2 * 864e5 ? ' soon' : ''}" title="${i.earningsEstimated ? 'Estimated date' : 'Confirmed date'}">${esc(p.name)} · ${day(i.earnings)}${i.earningsEstimated ? '*' : ''}</span>`).join('')}</div>` : '<div class="smuted" style="padding:8px 12px">No results due from your holdings in the next 3 weeks.</div>'}
     ${tbl ? `<table class="tt"><colgroup><col style="width:40%"><col><col><col><col style="width:18%"></colgroup><thead><tr><th>Holding</th><th class="r">Analysts</th><th class="r">To target</th><th class="r">P/E</th><th>1-year range</th></tr></thead><tbody>${tbl}</tbody></table>` : ''}
-    <div class="smuted" style="padding:8px 12px">${esc(R.source || '')} · ${ago(R.at)}${R.error ? ' · some data unavailable' : ''}. Funds and ETFs have no analyst ratings.</div>`, '', '', 'RSCH');
+    <div class="smuted" style="padding:8px 12px">${esc(R.source || '')} · ${ago(R.at)}${R.error ? ' · some data unavailable' : ''}. Funds and ETFs have no analyst ratings. Institution stakes come from quarterly filings and can be up to 3 months old.</div>`, '', '', 'RSCH');
 }
 
 // ---------- Economic calendar ----------
@@ -864,6 +867,7 @@ const WIDGETS = {
   crypto: { name: 'Crypto', html: () => cryptoHtml(), span: 4 },
   setups: { name: 'Swing setups', html: () => setupsHtml(), span: 8 },
   gold: { name: 'Gold desk', html: () => goldWidgetHtml(), span: 4 },
+  tracked: { name: 'Tracked trades', html: () => trackedHtml(), span: 12 },
   research: { name: 'Your holdings · research', html: () => researchHtml(), span: 4 },
   econ: { name: 'Economic calendar', html: () => econWidgetHtml(), span: 4 },
   macro: { name: 'Macro check', html: () => macroHtml(), span: 4 },
@@ -2950,13 +2954,13 @@ function sectorModalHtml() {
   if (!R) body = `<div class="empty" style="padding:24px;text-align:center">${busy ? `<b>Analysing ${esc(row.name)}…</b><br><span class="smuted">${esc(((D.cache.status || {}).sectorDeep || {}).info || 'Loading prices, company reports and news')}</span>` : `<button class="btn primary" data-act="analyseSector" data-arg="${esc(key)}">Find the best UK, European and US stocks in ${esc(row.name)}</button><br><span class="smuted">Checks each company's financial reports, price trend and news — takes about a minute.</span>`}</div>`;
   else {
     const mode = R.mode === 'turnaround';
-    const themes = (R.themes || []).length ? `<div class="themegrid2">${R.themes.map((t) => `<div class="card col g8 thm"><div class="row between"><b>${esc(t.name)}</b><span class="sig ${t.effect > 0 ? 'favour' : t.effect < 0 ? 'avoid' : 'neutral'}">${t.effect > 0 ? 'Tailwind' : t.effect < 0 ? 'Headwind' : 'Quiet'}</span></div><span class="smuted" style="font-size:12px">${esc(t.detail)}</span>${(t.stories || []).slice(0, 3).map((n) => `<a class="story" ${n.link ? `data-act="openExt" data-arg="${esc(n.link)}"` : ''}>${esc(n.title)}<small>${esc(n.source || '')}${n.at ? ' · ' + ago(n.at) : ''}</small></a>`).join('')}</div>`).join('')}</div>` : '';
+    const themes = (R.themes || []).length ? `<div class="themegrid2">${R.themes.map((t) => `<div class="card col g8 thm"><div class="row between"><b>${esc(t.name)}</b><span class="sig ${t.effect > 0 ? 'favour' : t.effect < 0 ? 'avoid' : t.focus ? 'watch' : 'neutral'}" title="${t.focus ? 'A lot of news on this — read it to judge whether it helps or hurts' : ''}">${t.effect > 0 ? 'Tailwind' : t.effect < 0 ? 'Headwind' : t.focus ? 'In the news' : 'Quiet'}</span></div><span class="smuted" style="font-size:12px">${esc(t.detail)}</span>${(t.stories || []).slice(0, 3).map((n) => `<a class="story" ${n.link ? `data-act="openExt" data-arg="${esc(n.link)}"` : ''}>${esc(n.title)}<small>${esc(n.source || '')}${n.at ? ' · ' + ago(n.at) : ''}</small></a>`).join('')}</div>`).join('')}</div>` : '';
     const chip = (l) => `<span class="valc ${String(l).replace(/\s/g, '').toLowerCase()}">${esc(l)}</span>`;
     const bar = (v) => (v == null ? '<span class="muted">—</span>' : `<span class="scorebar"><i style="width:${v}%;background:${v >= 65 ? 'var(--pos)' : v <= 35 ? 'var(--neg)' : 'var(--txt2)'}"></i></span><small class="mono">${v}</small>`);
     const rows = R.list.slice(0, UI.deepAll ? 60 : 12).map((x, i) => {
       const f = x.f || {}; const open = UI.deepOpen === x.sym;
       const flags = [...(x.trap || []).map((t) => '⚠ ' + t), x.earningsIn != null && x.earningsIn <= 14 ? `Results in ${x.earningsIn}d` : ''].filter(Boolean);
-      const detail = open ? `<tr class="deepdet"><td colspan="9"><div class="grid2"><div class="col g8"><span class="lbl">Why it ranks here</span>${x.reasons.length ? `<ul class="rsn">${x.reasons.map((r) => `<li>${esc(r)}</li>`).join('')}</ul>` : '<span class="smuted">No standout strengths — ranked on the figures available.</span>'}
+      const detail = open ? `<tr class="deepdet"><td colspan="9">${investHtml(longInvestCtx(x, R.name))}<div class="grid2" style="margin-top:10px"><div class="col g8"><span class="lbl">Why it ranks here</span>${x.reasons.length ? `<ul class="rsn">${x.reasons.map((r) => `<li>${esc(r)}</li>`).join('')}</ul>` : '<span class="smuted">No standout strengths — ranked on the figures available.</span>'}
         ${(x.trap || []).length ? `<div class="warnbox">Possible value trap: ${esc(x.trap.join(', '))}. Cheap shares can stay cheap when the business is shrinking.</div>` : ''}
         <span class="lbl" style="margin-top:6px">Recent news</span>${(x.news || []).length ? x.news.map((n) => `<a class="story" ${n.link ? `data-act="openExt" data-arg="${esc(n.link)}"` : ''}>${esc(n.title)}<small>${esc(n.source || '')}${n.at ? ' · ' + ago(n.at) : ''}</small></a>`).join('') : '<span class="smuted">No recent headlines found.</span>'}</div>
         <div class="col g8"><span class="lbl">From its financial reports</span><table class="tt fin"><tbody>
@@ -2967,8 +2971,8 @@ function sectorModalHtml() {
           <tr><td>Free cash flow</td><td class="mono r ${f.fcf != null ? chgCls(f.fcf) : ''}">${f.fcf != null ? (f.fcf >= 0 ? '' : '−') + (Math.abs(f.fcf) / 1e9).toFixed(2) + 'bn ' + esc(f.finCurrency || '') : '—'}</td><td></td></tr>
           <tr><td>Sales growth (yr)</td><td class="mono r ${chgCls(f.revGrowth)}">${f.revGrowth != null ? pct(f.revGrowth) : '—'}</td><td></td></tr><tr><td>Earnings growth (yr)</td><td class="mono r ${chgCls(f.epsGrowth)}">${f.epsGrowth != null ? pct(f.epsGrowth) : '—'}</td><td></td></tr>
           <tr><td>From 1-year high</td><td class="mono r">${x.t ? pct(x.t.fromHigh) : '—'}</td><td></td></tr><tr><td>1 month vs sector</td><td class="mono r ${x.t ? chgCls(x.t.rs1m) : ''}">${x.t && x.t.rs1m != null ? `${x.t.rs1m >= 0 ? '+' : '−'}${Math.abs(x.t.rs1m).toFixed(1)} pts` : '—'}</td><td></td></tr></tbody></table>
-        <div class="row g8 wrap"><button class="btn sm primary" data-act="openExt" data-arg="${esc(tvUrl(x.sym))}">Chart in TradingView</button><button class="btn sm" data-act="pickSym" data-arg="${esc(x.sym)}">Chart in YASH</button><button class="btn sm" data-act="watchAdd" data-arg="${esc(x.sym)}">${(D.settings.watchlist || []).includes(x.sym) ? 'On watchlist' : 'Add to watchlist'}</button></div></div></div></td></tr>` : '';
-      return `<tr class="click${open ? ' on' : ''}" data-act="deepOpen" data-arg="${esc(x.sym)}"><td class="mono smuted">${i + 1}</td><td><div class="col" style="min-width:0"><span class="row g8"><span class="t">${esc(x.name)}</span>${x.held ? '<b class="mine">HELD</b>' : ''}</span><span class="smuted" style="font-size:11px">${esc(x.sym)} · ${REGION_FLAG[x.region] || ''}${x.industry ? ' · ' + esc(x.industry) : ''}</span></div></td>
+        <div class="row g8 wrap"><button class="btn sm primary" data-act="openExt" data-arg="${esc(tvUrl(x.sym))}">Chart in TradingView</button><button class="btn sm" data-act="pickSym" data-arg="${esc(x.sym)}">Chart in YASH</button><button class="btn sm" data-act="watchAdd" data-arg="${esc(x.sym)}">${(D.settings.watchlist || []).includes(x.sym) ? 'On watchlist' : 'Add to watchlist'}</button></div></div></div><div style="margin-top:12px">${streetHtml(x.sym, { days: 252, currency: x.currency || f.currency })}</div></td></tr>` : '';
+      return `<tr class="click${open ? ' on' : ''}" data-act="deepOpen" data-arg="${esc(x.sym)}"><td class="mono smuted">${i + 1}</td><td><div class="col" style="min-width:0"><span class="row g8"><span class="t">${esc(x.name)}</span>${x.held ? '<b class="mine">HELD</b>' : ''}</span><span class="smuted" style="font-size:11px">${esc(x.sym)} · ${REGION_FLAG[x.region] || ''}${x.industry ? ' · ' + esc(x.industry) : ''}</span>${streetChip(x.street)}</div></td>
         <td class="mono r"><b style="font-size:15px">${x.score}</b></td><td>${chip(x.valueLabel)}<small class="mono">${f.fpe > 0 ? 'fwd P/E ' + f1(f.fpe) : f.evEbitda > 0 ? 'EV/EBITDA ' + f1(f.evEbitda) : ''}</small></td><td>${bar(x.quality)}</td><td>${bar(x.growth)}</td><td>${bar(mode ? x.turn : x.momentum)}</td>
         <td class="mono r ${chgCls(x.upside)}">${x.upside != null ? pct(x.upside) : '—'}</td><td class="flagcell">${flags.length ? `<span class="flag" title="${esc(flags.join(' · '))}">${esc(flags[0])}${flags.length > 1 ? ' +' + (flags.length - 1) : ''}</span>` : '<span class="smuted">—</span>'}</td></tr>${detail}`;
     }).join('');
@@ -2982,3 +2986,179 @@ function sectorModalHtml() {
     <div class="row g8">${R || busy ? `<button class="btn sm" data-act="analyseSector" data-arg="${esc(key)}" ${busy ? 'disabled' : ''}>${busy ? 'Checking…' : '↻ Refresh with latest data'}</button>` : ''}<button class="btn sm" data-act="pickSym" data-arg="${esc(row.sym)}">Sector chart</button><button class="btn iconbtn" data-act="closeSector" aria-label="Close">✕</button></div></div>
     <div class="col" style="padding:16px 20px;overflow:auto;gap:14px">${head}${body}</div></div></div>`;
 }
+
+// ---------- Street view: analysts, owners, insiders and data-based price ranges for one stock ----------
+const PROJ_DAYS = [5, 10, 20, 40, 63, 126, 252];
+function stockInfo(sym) { return (D.cache.stockInfo || {})[sym] || null; }
+function ensureResearch(sym, force) {
+  UI.resBusy = UI.resBusy || {};
+  if (!window.yash.stockResearch) return;
+  const have = stockInfo(sym);
+  if (UI.resBusy[sym] || (!force && have && Date.now() - have.at < 12 * 3600e3)) return;
+  if (!force && UI.resTried && UI.resTried[sym] && Date.now() - UI.resTried[sym] < 10 * 60e3) return;   // don't hammer after a failure
+  UI.resBusy[sym] = true; UI.resTried = { ...(UI.resTried || {}), [sym]: Date.now() };
+  setTimeout(async () => {
+    const r = await window.yash.stockResearch(sym, !!force);
+    UI.resBusy[sym] = false;
+    if (r.ok) { const st = await window.yash.getState(); if (st.ok) D = st.data; } else toast('Research not available: ' + r.error);
+    // Keep anything typed into the "Have you invested?" form while the research loads.
+    const ids = ['inv-units', 'inv-price', 'inv-date']; const kept = ids.map((id) => { const el = document.getElementById(id); return el ? el.value : null; }); const focus = document.activeElement && document.activeElement.id;
+    renderOverlay();
+    ids.forEach((id, i) => { const el = document.getElementById(id); if (el && kept[i] != null) el.value = kept[i]; });
+    if (focus && ids.includes(focus)) { const el = document.getElementById(focus); if (el) el.focus(); }
+  }, 0);
+}
+function nearDays(d) { return PROJ_DAYS.reduce((b, v) => (Math.abs(v - d) < Math.abs(b - d) ? v : b), PROJ_DAYS[0]); }
+function streetHtml(sym, { days = 252, currency = '', label = '' } = {}) {
+  const I = stockInfo(sym); ensureResearch(sym);
+  if (!I) return `<section class="card col g8"><span class="lbl">Analysts, big investors &amp; price ranges</span><span class="smuted">${UI.resBusy && UI.resBusy[sym] ? 'Loading analyst forecasts, institutional holders, insider trades and five years of prices…' : 'Not loaded yet.'}</span></section>`;
+  const st = I.street || {}; const f = I.f || {}; const ccy = currency || I.currency || f.currency || '';
+  const P = (I.proj || {})[nearDays(days)] || {}; const A = P.analyst || {}; const px = P.price || I.price;
+  const f1 = (v, d = 1) => (v == null || !isFinite(v) ? '—' : v.toFixed(d));
+  const big = (n) => (n == null ? '—' : Math.abs(n) >= 1e9 ? (n / 1e9).toFixed(1) + 'bn' : Math.abs(n) >= 1e6 ? (n / 1e6).toFixed(1) + 'm' : Math.abs(n) >= 1e3 ? (n / 1e3).toFixed(0) + 'k' : String(Math.round(n)));
+  const d = (ms) => (ms ? new Date(ms).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: '2-digit' }) : '');
+  // Analysts
+  const R = st.ratings; const seg = R && R.total ? [['strongBuy', 'Strong buy', 'var(--pos)'], ['buy', 'Buy', 'color-mix(in srgb, var(--pos) 55%, transparent)'], ['hold', 'Hold', 'var(--txt3)'], ['sell', 'Sell', 'color-mix(in srgb, var(--neg) 55%, transparent)'], ['strongSell', 'Strong sell', 'var(--neg)']] : [];
+  const rbar = seg.length ? `<div class="ratebar">${seg.filter(([k]) => R[k]).map(([k, l, c]) => `<i style="flex:${R[k]};background:${c}" title="${l}: ${R[k]}"></i>`).join('')}</div><div class="row g12 wrap smuted" style="font-size:11px">${seg.map(([k, l]) => `<span>${l} <b class="mono">${R[k]}</b></span>`).join('')}</div>` : '';
+  const est = (st.estimates || []).filter((e) => e.period === '0y' || e.period === '+1y');
+  const estRows = est.map((e) => `<tr><td>${e.period === '0y' ? 'This yr' : 'Next yr'}${e.end ? ` <small class="smuted">to ${esc(e.end.slice(0, 7))}</small>` : ''}</td><td class="mono r">${f1(e.eps, 2)}</td><td class="mono r ${chgCls(e.epsGrowth)}">${e.epsGrowth != null ? pct(e.epsGrowth) : '—'}</td><td class="mono r ${chgCls(e.revGrowth)}">${e.revGrowth != null ? pct(e.revGrowth) : '—'}</td><td class="mono r">${e.epsAnalysts || '—'}</td></tr>`).join('');
+  const up = (st.estimates || []).reduce((a, e) => a + (e.up30 || 0), 0), dn = (st.estimates || []).reduce((a, e) => a + (e.down30 || 0), 0);
+  const analysts = `<section class="card col g8"><span class="lbl">What analysts expect${A.n ? ` · ${A.n} analysts` : ''}</span>
+    ${A.consensus ? `<div class="row g8"><b style="font-size:16px">${esc(A.consensus)}</b>${A.recMean != null ? `<span class="smuted mono">average rating ${A.recMean.toFixed(1)} (1 = strong buy, 5 = strong sell)</span>` : ''}</div>` : '<span class="smuted">No analyst rating published.</span>'}
+    ${rbar}
+    ${A.mean != null ? `<div class="kvgrid three"><div class="col"><span class="lbl">Lowest target</span><span class="mono">${fmtCcy(A.low, ccy)}</span><span class="smuted mono ${chgCls(A.lowUp)}" style="font-size:11px">${A.lowUp != null ? pct(A.lowUp) : ''}</span></div><div class="col"><span class="lbl">Average target</span><span class="mono" style="font-size:16px">${fmtCcy(A.mean, ccy)}</span><span class="mono ${chgCls(A.upside)}" style="font-size:11px">${pct(A.upside)} from ${fmtCcy(px, ccy)}</span></div><div class="col"><span class="lbl">Highest target</span><span class="mono">${fmtCcy(A.high, ccy)}</span><span class="smuted mono ${chgCls(A.highUp)}" style="font-size:11px">${A.highUp != null ? pct(A.highUp) : ''}</span></div></div>` : ''}
+    ${estRows ? `<table class="tt fin"><colgroup><col style="width:30%"><col><col><col><col></colgroup><thead><tr><th>Forecast</th><th class="r">EPS</th><th class="r">EPS growth</th><th class="r">Sales growth</th><th class="r">Analysts</th></tr></thead><tbody>${estRows}</tbody></table>` : ''}
+    <div class="smuted" style="font-size:12px">${up || dn ? `Forecast changes in the last 30 days: <b class="pos">${up} raised</b> · <b class="neg">${dn} cut</b>. ` : ''}${st.beats ? `Beat the forecast in ${st.beats.beat} of the last ${st.beats.of} quarters (average surprise ${pct(st.beats.avgSurprise)}).` : ''}</div>
+    ${(st.changes || []).length ? `<div class="col g4">${st.changes.slice(0, 4).map((c) => `<span class="smuted" style="font-size:12px"><b>${esc(c.firm)}</b> ${esc(c.action === 'up' ? 'upgraded' : c.action === 'down' ? 'downgraded' : c.action === 'init' ? 'started at' : 'rated')} ${c.from && c.action !== 'init' ? esc(c.from) + ' → ' : ''}${esc(c.to)} · ${d(c.at)}</span>`).join('')}</div>` : ''}
+  </section>`;
+  // Owners
+  const N = st.insiderNet || {};
+  const owners = `<section class="card col g8"><span class="lbl">Who owns it · banks, funds &amp; insiders</span>
+    <div class="kvgrid three"><div class="col"><span class="lbl">Institutions</span><span class="mono" style="font-size:16px">${st.instPct != null ? f1(st.instPct) + '%' : '—'}</span><span class="smuted" style="font-size:11px">${st.instCount ? Math.round(st.instCount).toLocaleString('en-GB') + ' holders' : 'of shares'}</span></div><div class="col"><span class="lbl">Insiders</span><span class="mono" style="font-size:16px">${st.insiderPct != null ? f1(st.insiderPct) + '%' : '—'}</span><span class="smuted" style="font-size:11px">directors &amp; staff</span></div><div class="col"><span class="lbl">Top holders</span><span class="mono" style="font-size:16px">${st.holdersAdding != null ? `<span class="pos">${st.holdersAdding}↑</span> <span class="neg">${st.holdersCutting}↓</span>` : '—'}</span><span class="smuted" style="font-size:11px">added / cut last filing</span></div></div>
+    ${(st.institutions || []).length ? `<table class="tt fin"><colgroup><col style="width:46%"><col><col><col></colgroup><thead><tr><th>Largest institutions</th><th class="r">Stake</th><th class="r">Change</th><th class="r">As of</th></tr></thead><tbody>${st.institutions.slice(0, 6).map((h) => `<tr><td>${esc(h.name)}</td><td class="mono r">${h.pct != null ? f1(h.pct, 2) + '%' : '—'}</td><td class="mono r ${chgCls(h.change)}">${h.change != null ? pct(h.change) : '—'}</td><td class="smuted r">${d(h.asOf)}</td></tr>`).join('')}</tbody></table>` : '<span class="smuted">No institutional holder list published for this company.</span>'}
+    ${N.buys != null || N.sells != null ? `<div class="smuted" style="font-size:12px">Insider trades, last 6 months: <b class="pos">${N.buys || 0} buy${N.buys === 1 ? '' : 's'}</b>${N.buyShares ? ` (${big(N.buyShares)} shares)` : ''} · <b class="neg">${N.sells || 0} sell${N.sells === 1 ? '' : 's'}</b>${N.sellShares ? ` (${big(N.sellShares)} shares)` : ''}${N.netPct != null ? ` · net ${pct(N.netPct)} of insider shares` : ''}.</div>` : ''}
+    ${(st.insiderTrades || []).filter((t) => t.kind === 'Buy' || t.kind === 'Sell').slice(0, 4).map((t) => `<span class="smuted" style="font-size:12px"><b class="${t.kind === 'Buy' ? 'pos' : 'neg'}">${t.kind}</b> ${esc(t.who)}${t.role ? ` (${esc(t.role)})` : ''} · ${big(t.shares)} shares${t.value ? ' · ' + big(t.value) + ' ' + esc(ccy.replace('GBp', 'GBP')) : ''} · ${d(t.at)}</span>`).join('')}
+    <span class="help">Holdings come from quarterly filings (13F in the US, shareholder notices in the UK and Europe), so they can be up to three months old. Insider sales are often for tax or planned reasons; buys are the rarer signal.</span>
+  </section>`;
+  // Ranges
+  const rg = P.range; const H = P.hist; const lab = label || (P.days >= 252 ? '12 months' : P.days >= 126 ? '6 months' : P.days >= 63 ? '3 months' : `${P.days} trading days`);
+  const ranges = `<section class="card col g8"><span class="lbl">Price ranges from the data · next ${esc(lab)}</span>
+    ${rg ? `<div class="kvgrid three"><div class="col"><span class="lbl">Usual range (2 in 3)</span><span class="mono">${fmtCcy(rg.lo68, ccy)} – ${fmtCcy(rg.hi68, ccy)}</span><span class="smuted" style="font-size:11px">±${rg.movePct.toFixed(1)}% · from ${f1(P.annualVol, 0)}% yearly volatility</span></div><div class="col"><span class="lbl">Wide range (19 in 20)</span><span class="mono">${fmtCcy(rg.lo95, ccy)} – ${fmtCcy(rg.hi95, ccy)}</span></div><div class="col"><span class="lbl">Analysts' average</span><span class="mono">${A.mean != null ? fmtCcy(A.mean, ccy) : '—'}</span><span class="smuted" style="font-size:11px">${A.mean != null ? (A.mean > rg.hi68 ? 'above the usual range — optimistic' : A.mean < rg.lo68 ? 'below the usual range' : 'inside the usual range') : ''}</span></div></div>` : '<span class="smuted">Not enough price history.</span>'}
+    ${H ? `<div class="smuted" style="font-size:12px">In the past ${H.years.toFixed(1)} years, over any ${esc(lab)} it rose <b>${Math.round(H.upPct)}%</b> of the time. Typical result ${pct(H.median)}; the middle half of outcomes ran from ${pct(H.p25)} to ${pct(H.p75)}.</div>` : ''}
+    <span class="help">The ranges assume the price keeps moving as much as it has over the past year, with no up or down bias. They are estimates of spread, not predictions. The past results are this stock's own history.</span>
+  </section>`;
+  return `<div class="col g12"><div class="row between"><span class="lbl">Research · ${esc(sym)}</span><span class="row g8"><span class="smuted" style="font-size:11px">Yahoo Finance · ${ago(I.at)}</span><button class="btn sm" data-act="researchRefresh" data-arg="${esc(sym)}" ${UI.resBusy && UI.resBusy[sym] ? 'disabled' : ''}>${UI.resBusy && UI.resBusy[sym] ? 'Loading…' : '↻'}</button></span></div>
+    ${(I.errors || []).length ? `<div class="help">Some data couldn't be loaded: ${esc(I.errors.join(' · '))}</div>` : ''}<div class="grid2">${analysts}${owners}</div>${ranges}</div>`;
+}
+
+function streetChip(s) {
+  if (!s) return '';
+  const bits = [];
+  if (s.instPct != null) bits.push(`Institutions ${s.instPct.toFixed(0)}%`);
+  if (s.adding != null && (s.adding || s.cutting)) bits.push(`${s.adding} top holders added · ${s.cutting} cut`);
+  const n = s.insiderNet || {}; if ((n.buys || 0) + (n.sells || 0)) bits.push((n.buys || 0) > (n.sells || 0) ? `Insiders buying (${n.buys})` : `Insiders selling (${n.sells})`);
+  return bits.length ? `<span class="smuted" style="font-size:10.5px">${esc(bits.join(' · '))}</span>` : '';
+}
+// ---------- "Have you invested?" and tracked trades ----------
+const TRK = () => D.local.tracked || [];
+function perOf(ccy) { const c = String(ccy || ''); return c === 'GBp' || c === 'GBX' ? 100 : (c.toUpperCase() === 'GBP' ? 1 : gbpPerCcy(c)); }
+function unitWord(ccy) { return ccy === 'GBp' || ccy === 'GBX' ? 'pence' : (ccy || ''); }
+// o: { sym, name, currency, price, kind: 'swing'|'long', source, plan, earnings }
+function investHtml(o) {
+  const mine = TRK().filter((t) => t.sym === o.sym && !t.closed);
+  if (mine.length && UI.invest !== o.sym) {
+    const t = mine[0]; const q = (D.cache.quotes || {})[o.sym]; const s = PJ.trackStatus(t, q && q.price);
+    return `<div class="card row between wrap g8 invbox"><span><b>You're tracking this:</b> ${t.units} shares at ${fmtCcy(t.price, t.currency)}${s.ok ? ` · <span class="${chgCls(s.pnl)}">${pct(s.pnlPct)}</span>` : ''} · ${esc(s.status || '')}</span><span class="row g8"><button class="btn sm" data-act="investOpen" data-arg="${esc(o.sym)}">Add another buy</button><button class="btn sm" data-act="goTracked">Open tracked trades</button></span></div>`;
+  }
+  if (UI.invest !== o.sym) return `<div class="card row between wrap g8 invbox"><span><b>Have you invested in ${esc(o.name)}?</b> <span class="smuted">Tell YASH and it'll track your profit or loss at live prices against ${o.kind === 'swing' ? 'this trade plan' : 'a long-term plan'}.</span></span><span class="row g8"><button class="btn sm primary" data-act="investOpen" data-arg="${esc(o.sym)}">Yes, track it</button><button class="btn sm" data-act="investNo" data-arg="${esc(o.sym)}">Not yet</button></span></div>`;
+  UI.investCtx = o;
+  const today = new Date().toISOString().slice(0, 10);
+  return `<div class="card col g8 invbox"><b>Track your ${esc(o.name)} position</b>
+    <div class="row g8 wrap"><label class="col g4"><span class="smuted">Shares / units</span><input id="inv-units" type="number" min="0" step="any" placeholder="e.g. 25"></label>
+    <label class="col g4"><span class="smuted">Price paid per share (${esc(unitWord(o.currency))})</span><input id="inv-price" type="number" min="0" step="any" value="${o.price ? +o.price.toFixed(4) : ''}"></label>
+    <label class="col g4"><span class="smuted">Date bought</span><input id="inv-date" type="date" value="${today}" max="${today}"></label></div>
+    <div class="smuted" style="font-size:12px">Plan: ${esc(planText(o.plan, o.currency))}</div>
+    <div class="row g8"><button class="btn sm primary" data-act="investSave">Save and track</button><button class="btn sm" data-act="investCancel">Cancel</button></div>
+    <span class="help">Stored only on this PC. Nothing is sent to your broker.</span></div>`;
+}
+function planText(p, ccy) {
+  if (!p) return 'none';
+  const bits = [];
+  if (p.target) bits.push(`sell near ${fmtCcy(p.target, ccy)}${p.targetSource ? ` (${p.targetSource})` : ''}`);
+  if (p.exit === 'ma5') bits.push('or on the first close above the 5-day average');
+  if (p.stop) bits.push(`stop ${fmtCcy(p.stop, ccy)}`);
+  if (p.review) bits.push(`review below ${fmtCcy(p.review, ccy)}`);
+  if (p.holdDays) bits.push(p.holdDays >= 300 ? 'hold about 12 months' : `hold up to ${p.holdDays} days${p.holdTypical ? ` (usually ${p.holdTypical})` : ''}`);
+  return bits.join(' · ') || 'none';
+}
+function swingInvestCtx(x) {
+  return { sym: x.sym, name: x.name, currency: x.currency, price: x.price, kind: 'swing', source: 'Swing · ' + x.setup, earnings: x.earnings || null,
+    plan: { target: x.exit === 'ma5' ? null : x.target, exit: x.exit, stop: x.stop, holdDays: Math.round(x.hold.max * 7 / 5), holdTypical: `${Math.round(x.hold.lo * 7 / 5)}–${Math.round(x.hold.hi * 7 / 5)} days` } };
+}
+function longInvestCtx(x, sectorName) {
+  const I = stockInfo(x.sym); const f = x.f || {};
+  const p = I && I.proj && I.proj[252] ? PJ.longPlan(I.proj[252]) : (f.target && f.analysts >= 3 ? { target: f.target, targetSource: `average of ${f.analysts} analyst targets`, holdDays: 365 } : { holdDays: 365 });
+  // Guard against a target quoted in pounds for a share priced in pence (or the reverse).
+  const px = x.price || f.price;
+  if (p.target && px) { const k = p.target / px; if (k > 20) { p.target /= 100; if (p.review) p.review /= 100; } else if (k < 0.05) { p.target *= 100; if (p.review) p.review *= 100; } }
+  return { sym: x.sym, name: x.name, currency: x.currency || f.currency, price: px, kind: 'long', source: 'Sector · ' + sectorName, earnings: (I && I.f && I.f.earnings) || f.earnings || null, plan: p };
+}
+function trackedHtml() {
+  const all = TRK(); const open = all.filter((t) => !t.closed); const closed = all.filter((t) => t.closed);
+  const q = D.cache.quotes || {};
+  const right = `<button class="tpr linkbtn" data-act="trackedRefresh">${UI.trkBusy ? 'Updating…' : 'Update prices'}</button>`;
+  if (!all.length) return panel('Tracked trades', `<div class="empty" style="padding:14px">When you buy a stock from <b>Swing setups</b> or a <b>Sector</b> deep-dive, click it and answer “Have you invested?”. It then shows here with live profit and loss, your target and stop, how long you've held it, and when results are due.</div>`, right);
+  let totP = 0, totC = 0, missingFx = false;
+  const rows = open.map((t) => {
+    const px = q[t.sym] && q[t.sym].price; const s = PJ.trackStatus({ ...t, earnings: (((D.cache.research || {}).bySym || {})[t.sym] || {}).earnings || t.earnings }, px); const per = perOf(t.currency);
+    if (s.ok && per) { totP += s.pnl / per; totC += s.cost / per; } else if (s.ok) missingFx = true;
+    const cls = { 'Target reached': 'favour', 'Stop hit': 'avoid', 'Below review level': 'avoid', 'Past planned time': 'hold', 'On track': 'neutral' }[s.status] || 'neutral';
+    const editing = UI.trkEdit === t.id, closing = UI.trkClose === t.id;
+    const extra = closing ? `<tr class="deepdet"><td colspan="9"><div class="row g8 wrap"><span>Sold ${t.units} shares at</span><input id="trk-sell" type="number" step="any" min="0" value="${px ? +px.toFixed(4) : ''}" style="width:120px"><span class="smuted">${esc(unitWord(t.currency))}</span><input id="trk-sdate" type="date" value="${new Date().toISOString().slice(0, 10)}"><button class="btn sm primary" data-act="trkCloseSave" data-arg="${esc(t.id)}">Record sale</button><button class="btn sm" data-act="trkCancel">Cancel</button></div></td></tr>`
+      : editing ? `<tr class="deepdet"><td colspan="9"><div class="row g8 wrap"><label class="col g4"><span class="smuted">Shares</span><input id="trk-units" type="number" step="any" value="${t.units}"></label><label class="col g4"><span class="smuted">Price paid (${esc(unitWord(t.currency))})</span><input id="trk-price" type="number" step="any" value="${t.price}"></label><label class="col g4"><span class="smuted">Target</span><input id="trk-target" type="number" step="any" value="${(t.plan || {}).target || ''}"></label><label class="col g4"><span class="smuted">Stop / review</span><input id="trk-stop" type="number" step="any" value="${(t.plan || {}).stop || (t.plan || {}).review || ''}"></label><button class="btn sm primary" data-act="trkEditSave" data-arg="${esc(t.id)}">Save</button><button class="btn sm" data-act="trkCancel">Cancel</button><button class="btn sm danger" data-act="trkRemove" data-arg="${esc(t.id)}">Remove</button></div></td></tr>` : '';
+    const p = t.plan || {};
+    return `<tr><td><div class="col" style="min-width:0"><span class="t">${esc(t.name || t.sym)}</span><span class="smuted" style="font-size:11px">${esc(t.sym)} · ${esc(t.source || (t.kind === 'swing' ? 'Swing' : 'Long term'))}</span></div></td>
+      <td class="mono r">${t.units}<br><small class="smuted">@ ${fmtCcy(t.price, t.currency)}</small></td><td class="mono r">${px ? fmtCcy(px, t.currency) : '—'}</td>
+      <td class="mono r ${s.ok ? chgCls(s.pnl) : ''}">${s.ok ? (per ? gbp(s.pnl / per, 0) : fmtCcy(s.pnl, t.currency)) : '—'}<br><small>${s.ok ? pct(s.pnlPct) : ''}</small></td>
+      <td class="mono r">${p.target ? fmtCcy(p.target, t.currency) : (p.exit === 'ma5' ? '5-day avg' : '—')}<br><small class="smuted">${s.toTarget != null ? pct(s.toTarget) + ' away' : ''}</small></td>
+      <td class="mono r">${p.stop || p.review ? fmtCcy(p.stop || p.review, t.currency) : '—'}<br><small class="smuted">${s.toStop != null ? pct(s.toStop) : ''}${p.review && !p.stop ? ' review' : ''}</small></td>
+      <td class="mono r">${s.ok ? s.daysHeld + 'd' : '—'}<br><small class="smuted">${p.holdDays ? 'of ' + (p.holdDays >= 300 ? '12m' : p.holdDays + 'd') : ''}</small></td>
+      <td><span class="sig ${cls}">${esc(s.status)}</span>${s.resultsIn != null ? `<br><small class="${s.resultsIn <= 7 ? 'neg' : 'smuted'}">Results in ${s.resultsIn}d</small>` : ''}</td>
+      <td class="r"><span class="row g4" style="justify-content:flex-end"><button class="btn sm" data-act="trkClose" data-arg="${esc(t.id)}">Sold</button><button class="btn sm" data-act="trkEdit" data-arg="${esc(t.id)}" aria-label="Edit">✎</button></span></td></tr>${extra}`;
+  }).join('');
+  const cs = PJ.closedStats(closed);
+  const real = closed.reduce((a, t) => { const per = perOf(t.currency); return a + (per ? (t.closed.price - t.price) * t.units / per : 0); }, 0);
+  const sum = `<div class="row g16 wrap" style="padding:10px 12px"><span>Open P&amp;L <b class="mono ${chgCls(totP)}">${gbp(totP, 0)}</b>${totC ? ` <small class="mono ${chgCls(totP)}">${pct(totP / totC * 100)}</small>` : ''}</span><span class="smuted">${open.length} open</span>${cs ? `<span>Closed: <b class="mono ${chgCls(real)}">${gbp(real, 0)}</b> · won ${cs.wins} of ${cs.n} (${Math.round(cs.winRate)}%) · average ${pct(cs.avgPct)}</span>` : ''}${missingFx ? '<span class="smuted">Some exchange rates still loading</span>' : ''}</div>`;
+  const closedList = closed.length ? `<details class="trkclosed" style="padding:0 12px"><summary class="smuted">Closed trades (${closed.length})</summary><table class="tt"><tbody>${closed.slice().sort((a, b) => b.closed.at - a.closed.at).slice(0, 20).map((t) => { const r = (t.closed.price / t.price - 1) * 100; return `<tr><td>${esc(t.name || t.sym)} <small class="smuted">${esc(t.source || '')}</small></td><td class="mono r">${fmtCcy(t.price, t.currency)} → ${fmtCcy(t.closed.price, t.currency)}</td><td class="mono r ${chgCls(r)}">${pct(r)}</td><td class="smuted r">${Math.max(0, Math.round((t.closed.at - t.at) / 864e5))} days</td><td class="r"><button class="btn sm" data-act="trkRemove" data-arg="${esc(t.id)}" aria-label="Delete">✕</button></td></tr>`; }).join('')}</tbody></table></details>` : '';
+  return panel('Tracked trades', `${sum}${open.length ? `<div style="overflow-x:auto"><table class="tt trktab"><thead><tr><th>Stock</th><th class="r">Shares</th><th class="r">Price now</th><th class="r">P&amp;L</th><th class="r">Sell target</th><th class="r">Stop</th><th class="r">Held</th><th>Status</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>` : '<div class="empty" style="padding:10px 12px">No open trades.</div>'}${closedList}<div class="help" style="padding:8px 12px">Live prices from Yahoo Finance (about 15 minutes delayed on some exchanges). Targets come from the plan you tracked with — analyst targets and data-based ranges are estimates, not promises.</div>`, right);
+}
+async function saveTracked(list) { await saveLocal({ tracked: list }); render(); renderOverlay(); }
+Object.assign(ACT, {
+  researchRefresh: (sym) => ensureResearch(sym, true),
+  investOpen: (sym) => { UI.invest = sym; renderOverlay(); setTimeout(() => { const el = document.getElementById('inv-units'); if (el) el.focus(); }, 30); },
+  investNo: () => { toast('OK — click it again any time you buy.'); },
+  investCancel: () => { UI.invest = null; renderOverlay(); },
+  investSave: async () => {
+    const o = UI.investCtx; if (!o) return;
+    const units = Number(($('#inv-units') || {}).value), price = Number(($('#inv-price') || {}).value), date = ($('#inv-date') || {}).value;
+    if (!(units > 0) || !(price > 0)) { toast('Enter the number of shares and the price you paid.'); return; }
+    const at = date ? new Date(date + 'T12:00:00').getTime() : Date.now();
+    const t = { id: 'trk' + Date.now().toString(36), sym: o.sym, name: o.name, currency: o.currency, kind: o.kind, source: o.source, units, price, at: Math.min(at, Date.now()), plan: o.plan || {}, earnings: o.earnings || null };
+    UI.invest = null; await saveTracked([...TRK(), t]); toast(`Tracking ${units} ${o.name} shares`); window.yash.refreshQuotes().then(async () => { const st = await window.yash.getState(); if (st.ok) { D = st.data; render(); renderOverlay(); } });
+  },
+  goTracked: () => { UI.setup = null; UI.sector = null; renderOverlay(); ACT.go('home'); setTimeout(() => { const el = [...document.querySelectorAll('.tpt')].find((x) => x.textContent === 'Tracked trades'); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' }); }, 60); },
+  trackedRefresh: async () => { if (UI.trkBusy) return; UI.trkBusy = true; render(); await window.yash.refreshQuotes(); const st = await window.yash.getState(); if (st.ok) D = st.data; UI.trkBusy = false; render(); },
+  trkClose: (id) => { UI.trkClose = id; UI.trkEdit = null; render(); },
+  trkEdit: (id) => { UI.trkEdit = UI.trkEdit === id ? null : id; UI.trkClose = null; render(); },
+  trkCancel: () => { UI.trkEdit = null; UI.trkClose = null; render(); },
+  trkCloseSave: async (id) => {
+    const p = Number(($('#trk-sell') || {}).value), dt = ($('#trk-sdate') || {}).value; if (!(p > 0)) { toast('Enter the price you sold at.'); return; }
+    UI.trkClose = null; await saveTracked(TRK().map((t) => (t.id === id ? { ...t, closed: { price: p, at: dt ? new Date(dt + 'T12:00:00').getTime() : Date.now() } } : t)));
+  },
+  trkEditSave: async (id) => {
+    const n = (s) => { const v = Number(($(s) || {}).value); return v > 0 ? v : null; };
+    UI.trkEdit = null;
+    await saveTracked(TRK().map((t) => { if (t.id !== id) return t; const plan = { ...(t.plan || {}) }; plan.target = n('#trk-target'); if (plan.review && !plan.stop) plan.review = n('#trk-stop'); else plan.stop = n('#trk-stop'); return { ...t, units: n('#trk-units') || t.units, price: n('#trk-price') || t.price, plan }; }));
+  },
+  trkRemove: async (id) => { if (!confirm('Remove this trade from tracking?')) return; UI.trkEdit = null; await saveTracked(TRK().filter((t) => t.id !== id)); }
+});

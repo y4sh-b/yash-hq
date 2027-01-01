@@ -14,7 +14,7 @@ const imports = require('./imports');
 const shops = require('./connectors/shops');
 const research = require('./connectors/research');
 const sectorsLib = require('./sectors');
-const { UNIVERSE } = require('./universe');
+const { UNIVERSE, SECTOR_UNIVERSE } = require('./universe');
 const spotify = require('./connectors/spotify');
 const claude = require('./connectors/claude');
 const eb = require('./connectors/enablebanking');
@@ -303,13 +303,16 @@ async function syncResearch() {
   const holdings = Array.from(new Set((c.positions || []).filter((p) => p.ysym && p.kind !== 'crypto' && !/-(USD|GBP|EUR)$/.test(p.ysym)).map((p) => p.ysym)));
   const watch = (store.settings().watchlist || []).filter((s) => /^[A-Z0-9.&-]+$/.test(s) && !/=|\^/.test(s));
   const ideas = (((c.setups || {}).list) || []).map((x) => x.sym);
-  const syms = Array.from(new Set([...holdings, ...watch, ...ideas])).slice(0, 160);
+  const tracked = trackedOpen().map((t) => t.sym);
+  const syms = Array.from(new Set([...holdings, ...tracked, ...watch, ...ideas])).slice(0, 170);
   if (!syms.length) { store.setCache({ research: { at: Date.now(), bySym: {}, source: '' } }); return; }
   let bySym = {}, source = 'Yahoo Finance', error = '';
   try {
     bySym = await yahoo.quoteBatch(syms);
     for (const s of syms) if (!bySym[s]) bySym[s] = { earnings: null };
     await pool(holdings.slice(0, 50), 3, async (s) => { try { Object.assign(bySym[s] || (bySym[s] = {}), await yahoo.targets(s)); } catch (e) { /* no analyst cover */ } });
+    // Big holders, insiders and analyst spread for your own shares and tracked trades (funds have none).
+    await pool([...new Set([...holdings, ...tracked])].filter((s) => !/ETF|MUTUALFUND/i.test((bySym[s] || {}).type || '')).slice(0, 40), 3, async (s) => { try { (bySym[s] || (bySym[s] = {})).street = streetSummary(await yahoo.street(s)); } catch (e) { /* not covered */ } });
     const FUND = /etf|ucits|fund|index|tracker|trust\b|\bacc\b|\bdist\b|vanguard|ishares|invesco|spdr|xtrackers|amundi|wisdomtree|\bl&g\b/i;
     const funds = holdings.filter((s) => { const p = (c.positions || []).find((x) => x.ysym === s) || {}; const q = bySym[s] || {}; return /ETF|MUTUALFUND/i.test(q.type || '') || FUND.test(`${p.name || ''} ${q.name || ''}`); }).slice(0, 30);
     await pool(funds, 3, async (s) => { try { const f = await yahoo.fundSectors(s); if (f && Object.keys(f.weights).length) (bySym[s] || (bySym[s] = {})).fundSectors = f; } catch (e) { /* no breakdown */ } });
@@ -367,8 +370,8 @@ const DEEP_REGIONS = ['uk', 'eu', 'us'];
 async function buildUniverseSectors(force) {
   const prev = store.cache().univSectors || {};
   const out = { ...prev }; let changed = 0;
-  for (const r of DEEP_REGIONS) for (const sym of Object.keys(UNIVERSE[r])) {
-    if (!force && out[sym] && Date.now() - out[sym].at < 30 * 864e5) continue;
+  for (const r of DEEP_REGIONS) for (const sym of Object.keys(SECTOR_UNIVERSE[r])) {
+    if (!force && out[sym] && (out[sym].sector || Date.now() - out[sym].at < 3 * 864e5) && Date.now() - out[sym].at < 30 * 864e5) continue;
     try { const pr = await yahoo.profile(sym, sym); out[sym] = { sector: (pr && pr.sector) || '', industry: (pr && pr.industry) || '', type: (pr && pr.quoteType) || '', at: Date.now() }; changed++; } catch (e) { /* next time */ }
     await wait(250);
     if (changed && changed % 25 === 0) store.setCache({ univSectors: out });
@@ -379,9 +382,10 @@ async function buildUniverseSectors(force) {
 async function analyseSector(key) {
   if (!sectorsLib.KEYS[key]) throw new Error('Unknown sector');
   let U = store.cache().univSectors || {};
-  if (Object.keys(U).length < 50) { setStatus('sectorDeep', true, 'Finding which companies are in each sector (first time only, about a minute)…'); U = await buildUniverseSectors(false); }
+  const missing = DEEP_REGIONS.reduce((n, r) => n + Object.keys(SECTOR_UNIVERSE[r]).filter((x) => !U[x]).length, 0);
+  if (missing) { setStatus('sectorDeep', true, `Finding which sector each company is in (${missing} to check, once only)…`); U = await buildUniverseSectors(false); }
   const members = [];
-  for (const r of DEEP_REGIONS) for (const [sym, name] of Object.entries(UNIVERSE[r])) { const u = U[sym]; if (u && !/ETF|MUTUALFUND/i.test(u.type || '') && sectorsLib.keyOfProfileSector(u.sector) === key) members.push({ sym, name, region: r, industry: u.industry }); }
+  for (const r of DEEP_REGIONS) for (const [sym, name] of Object.entries(SECTOR_UNIVERSE[r])) { const u = U[sym]; if (u && !/ETF|MUTUALFUND/i.test(u.type || '') && sectorsLib.keyOfProfileSector(u.sector) === key) members.push({ sym, name, region: r, industry: u.industry }); }
   if (members.length < 3) throw new Error('Not enough companies found for this sector yet — try again in a minute');
   const etfSym = Object.keys(sectorsLib.ETF_KEY).find((x) => sectorsLib.ETF_KEY[x] === key);
   const closesOf = (ch) => ((ch && ch.bars) || []).map((b) => b.c);
@@ -404,16 +408,18 @@ async function analyseSector(key) {
     newsByTheme[th.id] = all;
   }
   const macro = {};
-  for (const [k2, sym] of [['y10', '^TNX'], ['y3m', '^IRX'], ['brent', 'BZ=F']]) { try { const c = closesOf(await yahoo.chart(sym, { range: '3mo', interval: '1d' })); macro[k2] = c.map((v) => (sym.startsWith('^') && v > 20 ? v / 10 : v)); } catch (e) { /* skip */ } }
+  for (const [k2, sym] of [['y10', '^TNX'], ['y3m', '^IRX'], ['brent', 'BZ=F'], ['copper', 'HG=F'], ['gold', 'GC=F']]) { try { const c = closesOf(await yahoo.chart(sym, { range: '3mo', interval: '1d' })); macro[k2] = c.map((v) => (sym.startsWith('^') && v > 20 ? v / 10 : v)); } catch (e) { /* skip */ } }
   const themes = deep.themeReadings(key, { newsByTheme, headlines: store.cache().news || [], macro });
   const secRow = (((store.cache().sectors || {}).list) || []).find((x) => x.key === key);
   const sig = secRow && secRow.sig;
   const mode = sig && (['Avoid', 'Watch'].includes(sig.stance) || !sig.trendUp) ? 'turnaround' : 'leaders';
   const ranked = deep.rank(rows.filter(Boolean), { mode, themes });
+  // Who owns the leaders and what analysts say (top 8 only, to keep it quick). Facts shown alongside, not part of the score.
+  if (fundOk) for (const x of ranked.list.slice(0, 8)) { try { x.street = streetSummary(await yahoo.street(x.sym)); } catch (e) { /* not available */ } await wait(150); }
   const result = {
     at: Date.now(), key, name: sectorsLib.KEYS[key], etf: etfSym, mode, sig: sig || null, medians: ranked.medians, count: members.length, fundOk, fundNote: fundOk ? '' : 'Company financials could not be loaded from Yahoo right now — ranked on price trend only',
-    themes: themes.map((t) => ({ id: t.id, name: t.name, effect: t.effect, detail: t.detail, stories: t.stories })),
-    list: ranked.list.map((x) => ({ sym: x.sym, name: x.name, region: x.region, industry: x.industry, held: x.held, currency: x.currency || (x.f && x.f.currency) || '', price: x.price || (x.f && x.f.price), spark: x.spark, f: x.f, t: x.t, news: x.news, upside: x.upside, value: x.value, valueLabel: x.valueLabel, vsMedian: x.vsMedian, quality: x.quality, growth: x.growth, turn: x.turn, momentum: x.momentum, trap: x.trap, themes: x.themes, score: x.score, reasons: x.reasons, earningsIn: x.earningsIn, dataCoverage: x.dataCoverage }))
+    themes: themes.map((t) => ({ id: t.id, name: t.name, effect: t.effect, focus: t.focus, detail: t.detail, stories: t.stories })),
+    list: ranked.list.map((x) => ({ sym: x.sym, name: x.name, region: x.region, industry: x.industry, held: x.held, currency: x.currency || (x.f && x.f.currency) || '', price: x.price || (x.f && x.f.price), spark: x.spark, f: x.f, t: x.t, news: x.news, upside: x.upside, value: x.value, valueLabel: x.valueLabel, vsMedian: x.vsMedian, quality: x.quality, growth: x.growth, turn: x.turn, momentum: x.momentum, trap: x.trap, themes: x.themes, street: x.street || null, score: x.score, reasons: x.reasons, earningsIn: x.earningsIn, dataCoverage: x.dataCoverage }))
   };
   store.setCache({ sectorDeep: { ...(store.cache().sectorDeep || {}), [key]: result } });
   setStatus('sectorDeep', true, `${result.name}: ${members.length} companies analysed`);
@@ -556,7 +562,9 @@ function neededSymbols() {
   for (const x of [...pos, ...fills]) { const c = String(x.ccy || '').toUpperCase(); if (c && c !== 'GBP' && c !== 'GBX') ccys.add(c); }
   for (const p of Object.values(store.cache().prices || {})) { const c = String(p.currency || ''); if (c && !/^GB[Pp]$|^GBX$/i.test(c)) ccys.add(c.toUpperCase()); }
   const recent = (store.cache().recent || []).slice(0, 12).map((x) => x.ysym).filter(Boolean);
-  return { hold: Array.from(new Set(hold)), live: Array.from(new Set([...pos.map((p) => p.ysym || ysymFor(p)), ...recent].filter(Boolean))), fx: [...ccys].map((c) => `GBP${c}=X`), watch: (store.settings().watchlist || []).slice(0, 8) };
+  const tracked = trackedOpen();
+  for (const t of tracked) { const c = String(t.currency || '').toUpperCase(); if (c && !/^GB[PX]$/.test(c)) ccys.add(c); }
+  return { hold: Array.from(new Set(hold)), live: Array.from(new Set([...pos.map((p) => p.ysym || ysymFor(p)), ...recent, ...tracked.map((t) => t.sym)].filter(Boolean))), fx: [...ccys].map((c) => `GBP${c}=X`), watch: (store.settings().watchlist || []).slice(0, 8) };
 }
 
 async function syncQuotes() {
@@ -571,6 +579,7 @@ async function syncQuotes() {
   setStatus('market', ok > 0, ok ? `${ok} prices` : err);
   applyImports();
   computePerf();
+  try { checkTracked(); } catch (e) { /* ignore */ }
 }
 
 // Daily price history (2 years) for holdings, the S&P 500 and FX, refreshed every few hours.
@@ -838,7 +847,7 @@ async function tick(force = false) {
   if (force || now - last.econ > 3 * 3600000) { last.econ = now; jobs.push(guarded('econ', syncEconCalendar)); }
   if (force || now - (last.sectors || 0) > 30 * 60000) { last.sectors = now; jobs.push(guarded('sectors', syncSectors)); }
   if (force || now - (last.rates || 0) > 6 * 3600000) { last.rates = now; jobs.push(guarded('rates', syncRates)); }
-  if (!last.univ && Object.keys(store.cache().univSectors || {}).length < 150) { last.univ = now; buildUniverseSectors(false).catch(() => {}); }
+  if (!last.univ && Object.keys(store.cache().univSectors || {}).length < 450) { last.univ = now; buildUniverseSectors(false).catch(() => {}); }
   if (Object.keys(store.settings().bizConn || {}).length && (force || now - last.biz > 60 * 60000)) { last.biz = now; jobs.push(guarded('biz', () => syncBusinesses())); }
   if (jobs.length) {
     emit({ syncing: true });
@@ -861,7 +870,53 @@ function start(onUpdate) {
   timer = setInterval(() => tick(false), 60000);
 }
 
+// ---------- One stock's full research: owners, insiders, analysts, forecasts and data-based price ranges ----------
+const proj = require('./projection');
+function streetSummary(st) {
+  if (!st) return null;
+  return { instPct: st.instPct, insiderPct: st.insiderPct, adding: st.holdersAdding, cutting: st.holdersCutting, insiderNet: st.insiderNet, ratings: st.ratings,
+    top: (st.institutions || []).slice(0, 3).map((h) => ({ name: h.name, pct: h.pct, change: h.change })), up30: (st.estimates || []).reduce((a, e) => a + (e.up30 || 0), 0), down30: (st.estimates || []).reduce((a, e) => a + (e.down30 || 0), 0) };
+}
+async function stockResearch(sym, force = false) {
+  sym = String(sym || '').trim(); if (!/^[\w.^=&-]{1,20}$/.test(sym)) throw new Error('Bad symbol');
+  const all = { ...(store.cache().stockInfo || {}) };
+  const have = all[sym];
+  if (!force && have && Date.now() - have.at < 12 * 3600e3) return have;
+  const out = { sym, at: Date.now(), errors: [] };
+  try { out.street = await yahoo.street(sym); } catch (e) { out.errors.push('Ownership and analyst detail: ' + e.message); }
+  try { out.f = await yahoo.fundamentals(sym); } catch (e) { out.errors.push('Financial figures: ' + e.message); }
+  let closes = [];
+  try { const ch = await yahoo.chart(sym, { range: '5y', interval: '1d' }); closes = ch.bars.map((b) => b.c).filter((v) => v > 0); out.currency = ch.currency; out.price = ch.price; } catch (e) { out.errors.push('Price history: ' + e.message); }
+  out.proj = {};
+  for (const d of [5, 10, 20, 40, 63, 126, 252]) out.proj[d] = proj.project(closes, out.f, { days: d, price: out.price || (out.f && out.f.price) });
+  out.years = closes.length / 252;
+  const keep = Object.entries({ ...all, [sym]: out }).sort((a, b) => b[1].at - a[1].at).slice(0, 80);
+  store.setCache({ stockInfo: Object.fromEntries(keep) });
+  return out;
+}
+
+// Trades the user told us they placed: live prices come through syncQuotes; alert once per event.
+function trackedOpen() { return (store.local().tracked || []).filter((t) => !t.closed && t.sym); }
+function checkTracked() {
+  const q = store.cache().quotes || {};
+  const sent = { ...(store.cache().trackedAlerts || {}) };
+  let changed = false;
+  for (const t of trackedOpen()) {
+    const p = q[t.sym] && q[t.sym].price; if (!p) continue;
+    const e = (((store.cache().research || {}).bySym || {})[t.sym] || {}).earnings;
+    const st = proj.trackStatus({ ...t, earnings: e || t.earnings }, p);
+    for (const f of st.flags) {
+      const key = t.id + ':' + f; if (sent[key]) continue;
+      const msg = { target: `reached your target (${st.pnlPct >= 0 ? '+' : ''}${st.pnlPct.toFixed(1)}%)`, stop: `hit your stop (${st.pnlPct.toFixed(1)}%)`, review: 'fell below its review level', time: 'is past your planned holding time', results: `reports results in ${st.resultsIn} day${st.resultsIn === 1 ? '' : 's'}` }[f];
+      if (msg) notify(`${t.name || t.sym} ${msg}`, 'Open YASH HQ → Tracked trades to review it.', 'notifySetups');
+      sent[key] = Date.now(); changed = true;
+    }
+  }
+  if (changed) store.setCache({ trackedAlerts: sent });
+}
+
 module.exports = {
+  stockResearch, checkTracked, trackedOpen,
   MONITOR, BENCHMARKS, MOVERS, syncMovers, syncSetups, syncResearch, analyseSector, buildUniverseSectors, syncSectors, syncRates, earningsFor, SECTORS, regionOf, applyImports, syncBusinesses, syncGold, syncEconCalendar, buildRecent, buildIncomeTax, taxYearStart, replacedByLive, logoFor, ebLinks,
   start, tick, syncTrades, syncProfiles, syncCalendars, syncFinance, syncQuotes, syncNews, syncHistory, computePerf, getSeries, makeBriefing, recordNetWorth, netWorth,
   googleCreds, spotifyCreds, running: () => running.size > 0, stop: () => clearInterval(timer)

@@ -121,6 +121,15 @@ Logos are each company's own website icon. Change or add one under Settings → 
 
 When the version number in `package.json` changes on `main`, `.github/workflows/release.yml` builds the Windows installer on GitHub and publishes it as a Release (v1.2.0, v1.3.0…). Installed copies of YASH HQ pick it up automatically.
 
+## What's new in 1.20.0
+
+- **Analysts, big investors and insiders.** Click any swing setup or any company in a sector deep-dive to see what analysts expect (rating spread, lowest / average / highest target, EPS and sales forecasts for this year and next, forecast raises and cuts in the last 30 days, recent upgrades and downgrades, beat record), who owns it (institutions and insiders as a % of shares, the largest banks, funds and asset managers with their stake and last change, how many top holders added or cut), and insider buying and selling over six months. Holdings come from quarterly filings (13F and shareholder notices), so they can be up to three months old — this is shown on screen.
+- **Price ranges from the data.** For the swing holding period or 12 months: the usual (2 in 3) and wide (19 in 20) range from the stock's own volatility, what happened over every past spell of the same length in five years of prices, and where the analyst average sits against that. Labelled as estimates, not predictions.
+- **"Have you invested?"** Each recommended stock asks. Enter shares, price paid and date and it goes into a new **Tracked trades** panel on the Command Centre with live price, profit or loss in £ and %, distance to the sell target and stop (swing) or review level (long term, using the analyst average when 3+ analysts cover it), days held against the plan, next results date, and a status. Alerts when a target or stop is hit, the plan runs out of time, or results are due within a week. Record a sale to see realised profit and your win rate. Stored only on this PC.
+- **Real estate fixed, every sector fuller.** Sector deep-dives now compare about 480 UK, European and US companies (was 230), including property (Landsec, British Land, Segro, Vonovia, Prologis, American Tower, Equinix and more), utilities, telecoms, energy, materials and staples. Missing sector data is filled in automatically before a deep-dive.
+- **More themes:** renewables, infrastructure and reshoring, metal prices (copper and gold), mortgage and bond yields for property, plus news-watch themes for cybersecurity, property values, travel, cost of living, bank credit quality and telecoms. News-only themes show as "In the news" and no longer count as a tailwind — a lot of headlines isn't the same as good news.
+- Your holdings research panel shows institution stakes and insider activity under each company.
+
 ## What's new in 1.19.0
 
 - **Sector deep-dive** — click any sector on the Command Centre. It ranks the sector's large UK, European and US companies (nothing else), with a **Refresh with latest data** button:

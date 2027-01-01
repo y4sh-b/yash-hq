@@ -1,7 +1,7 @@
 {
   "name": "yash-hq",
   "productName": "YASH HQ",
-  "version": "1.19.0",
+  "version": "1.20.0",
   "description": "Yash's Command Centre",
   "main": "main.js",
   "author": "Yash",
@@ -10,7 +10,7 @@
   "scripts": {
     "start": "electron .",
     "check": "node scripts/check.js",
-    "test": "node test/perf.test.js && node test/setups.test.js && node test/imports.test.js && node test/pdf.test.js && node test/sectors.test.js && node test/sectordeep.test.js",
+    "test": "node test/perf.test.js && node test/setups.test.js && node test/imports.test.js && node test/pdf.test.js && node test/sectors.test.js && node test/sectordeep.test.js && node test/projection.test.js",
     "dist": "electron-builder --win nsis --x64 --publish never",
     "release": "electron-builder --win nsis --x64 --publish always"
   },

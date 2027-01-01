@@ -24,6 +24,8 @@ contextBridge.exposeInMainWorld('yash', {
   importPdf: (id, bytes, name) => call('import:pdf', id, bytes, name),
   restoreAccounts: () => call('accounts:restore'),
   analyseSector: (key) => call('sector:analyse', key),
+  stockResearch: (sym, force) => call('stock:research', sym, force),
+  refreshQuotes: () => call('tracked:quotes'),
   bizConnect: (id, platform, fields) => call('biz:connect', id, platform, fields),
   bizSync: (id) => call('biz:sync', id),
   bizDisconnect: (id) => call('biz:disconnect', id),
