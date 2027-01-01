@@ -735,15 +735,82 @@ function econWidgetHtml() {
 }
 
 // ---------- Sectors ----------
+// How your own holdings split across the 11 market sectors. Funds are divided by their real sector split
+// (from the fund, or a similar index fund for holdings known only by name); single shares by their company's sector.
+const SECTOR_NAMES = { technology: 'Technology', communication_services: 'Communication', consumer_cyclical: 'Consumer discretionary', financial_services: 'Financials', industrials: 'Industrials', healthcare: 'Health care', energy: 'Energy', basic_materials: 'Materials', consumer_defensive: 'Consumer staples', utilities: 'Utilities', realestate: 'Real estate' };
+function sectorKeyOf(str) {
+  const t = String(str || '').toLowerCase(); if (!t) return null;
+  if (/tech/.test(t)) return 'technology'; if (/communic|telecom|media/.test(t)) return 'communication_services'; if (/cyclical|discretionary/.test(t)) return 'consumer_cyclical';
+  if (/defensive|staples/.test(t)) return 'consumer_defensive'; if (/financ|bank|insur/.test(t)) return 'financial_services'; if (/industr/.test(t)) return 'industrials';
+  if (/health/.test(t)) return 'healthcare'; if (/energy/.test(t)) return 'energy'; if (/material/.test(t)) return 'basic_materials'; if (/utilit/.test(t)) return 'utilities'; if (/real estate/.test(t)) return 'realestate';
+  return null;
+}
+function sectorExposure() {
+  const t = totals();
+  const pos = [...(D.cache.positions || []), ...statementAccounts(t.acc).flatMap((a) => statementPositions(a))].filter((p) => (Number(p.value) || 0) > 0);
+  const R = (D.cache.research || {}).bySym || {}; const prox = (D.cache.sectors || {}).proxies || {};
+  const by = {}; const other = {}; const how = { fund: 0, proxy: 0, company: 0 }; const unknown = [];
+  const put = (k, v) => { by[k] = (by[k] || 0) + v; };
+  const spread = (f, v) => {
+    const w = f.weights || {}; const sum = Object.values(w).reduce((x, y) => x + y, 0); if (!sum) return false;
+    const eq = v * (f.stock != null && f.stock > 0 ? Math.min(1, f.stock) : 1);
+    for (const [k, x] of Object.entries(w)) if (SECTOR_NAMES[k]) put(k, eq * x / sum);
+    if (v - eq > 0.005) other['Bonds & cash in funds'] = (other['Bonds & cash in funds'] || 0) + v - eq;
+    return true;
+  };
+  for (const p of pos) {
+    const v = Number(p.value) || 0; const name = `${p.name || ''} ${p.ticker || ''}`;
+    if (isCryptoPos(p)) { other.Crypto = (other.Crypto || 0) + v; continue; }
+    const f = p.ysym && R[p.ysym] && R[p.ysym].fundSectors;
+    if (f && spread(f, v)) { how.fund += v; continue; }
+    if (/\bgilts?\b|\bbonds?\b|treasur|fixed income|money market/i.test(name)) { other['Bonds & cash in funds'] = (other['Bonds & cash in funds'] || 0) + v; continue; }
+    if (themeOf(p) === 'Commodities' || /\bgold\b|silver|physical|bullion|\betc\b/i.test(name)) { other['Gold & commodities'] = (other['Gold & commodities'] || 0) + v; continue; }
+    const prof = (D.cache.profiles || {})[holdingId(p)] || {};
+    const k = sectorKeyOf(prof.sector);
+    if (k && !/ETF|MUTUALFUND/i.test(prof.quoteType || '')) { put(k, v); how.company += v; continue; }
+    const px = /s&p ?500|s&p500/i.test(name) ? 'SPY' : /nasdaq/i.test(name) ? 'QQQ' : /all[- ]?world|\bworld\b|global|acwi|ftse all/i.test(name) ? 'VT' : /ftse 100|uk equity|\bftse\b/i.test(name) ? 'ISF.L' : null;
+    if (px && prox[px] && spread(prox[px], v)) { how.proxy += v; continue; }
+    other['Not classified'] = (other['Not classified'] || 0) + v; unknown.push(p.name);
+  }
+  const inSectors = Object.values(by).reduce((x, y) => x + y, 0);
+  const total = inSectors + Object.values(other).reduce((x, y) => x + y, 0);
+  return { by, other, total, inSectors, how, unknown };
+}
 function sectorsHtml() {
-  const S = D.cache.sectors; const p = UI.secP || 'd1';
-  const seg = `<div class="mini-seg">${[['d1', '1D'], ['w1', '1W'], ['m1', '1M'], ['m3', '3M']].map(([k, l]) => `<button class="${p === k ? 'on' : ''}" data-act="secP" data-arg="${k}">${l}</button>`).join('')}</div>`;
-  if (!S || !S.list) return panel('Sectors', '<div class="empty" style="padding:14px">Sector performance arrives after the next sync.</div>', seg, '', 'SECT');
-  const spy = S.spy ? S.spy[p] : null;
-  const list = [...S.list].sort((a, b) => (b[p] ?? -1e9) - (a[p] ?? -1e9));
-  const mx = Math.max(0.5, ...list.map((x) => Math.abs(x[p] || 0)));
-  const tiles = list.map((x) => { const v = x[p]; const rel = v != null && spy != null ? v - spy : null; return `<button class="sectile" data-act="pickSym" data-arg="${esc(x.sym)}" style="background:${heat((v || 0) / mx * 2)}" title="${esc(x.name)} (${x.sym}) · ${pctOr(v)}${rel != null ? ` · ${rel >= 0 ? '+' : '−'}${Math.abs(rel).toFixed(1)} pts vs S&P 500` : ''}"><span class="secn">${esc(x.name)}</span><span class="mono">${pctOr(v)}</span>${rel != null ? `<span class="mono secr">${rel >= 0 ? '+' : '−'}${Math.abs(rel).toFixed(1)} vs mkt</span>` : ''}</button>`; }).join('');
-  return panel('Sectors', `<div class="secgrid">${tiles}</div><div class="smuted" style="padding:8px 12px">US sector funds, best first${spy != null ? ` · S&P 500 ${pctOr(spy)}` : ''}. Money rotating into a sector shows as it leading over 1–3 months.</div>`, seg, '', 'SECT');
+  const S = D.cache.sectors; const p = UI.secP || 'm3';
+  const seg = `<div class="mini-seg">${[['d1', '1D'], ['w1', '1W'], ['m1', '1M'], ['m3', '3M'], ['m12', '1Y']].map(([k, l]) => `<button class="${p === k ? 'on' : ''}" data-act="secP" data-arg="${k}">${l}</button>`).join('')}</div>`;
+  if (!S || !S.list || !S.list.length) return panel('Sectors', '<div class="empty" style="padding:14px">Sector trends, signals and your split across sectors arrive after the next sync.</div>', seg, '', 'SECT');
+  const X = sectorExposure();
+  const w = S.weights || null; const wsum = w ? Object.values(w).reduce((a, b) => a + b, 0) : 0;
+  const mkt = (k) => (w && wsum && w[k] != null ? w[k] / wsum * 100 : null);
+  const you = (k) => (X.inSectors ? (X.by[k] || 0) / X.inSectors * 100 : null);
+  const list = [...S.list].sort((a, b) => ((b.sig && b.sig.mom) || -1e9) - ((a.sig && a.sig.mom) || -1e9));
+  const spy = S.spy || {};
+  const rel = (v) => (v == null ? '<span class="muted">—</span>' : `<span class="${chgCls(v)}">${v >= 0 ? '+' : '−'}${Math.abs(v).toFixed(1)}</span>`);
+  const sigChip = (g) => (g ? `<span class="sig ${g.stance.toLowerCase()}" title="${esc(g.why)}">${g.stance}</span>` : '—');
+  const valChip = (g) => (g && g.val ? `<span class="valc ${g.val.replace(/\s/g, '').toLowerCase()}" title="${esc(g.valWhy)}">${g.val}${g.pe ? ` <small>${g.pe.toFixed(0)}×</small>` : ''}</span>` : '<span class="muted" title="P/E not available">—</span>');
+  const gapBar = (d) => { if (d == null) return '<span class="muted">—</span>'; const wdt = Math.min(50, Math.abs(d) * 2.5); return `<span class="gapbar" title="${d >= 0 ? 'Overweight' : 'Underweight'} by ${Math.abs(d).toFixed(1)} points vs the S&P 500"><i style="${d >= 0 ? `left:50%;width:${wdt}%;background:var(--ice)` : `right:50%;width:${wdt}%;background:var(--fam)`}"></i></span><span class="mono" style="font-size:11px">${Math.round(d) === 0 ? '0' : (d >= 0 ? '+' : '−') + Math.abs(d).toFixed(0)}</span>`; };
+  const rows = list.map((x) => { const g = x.sig; const yv = you(x.key), mv = mkt(x.key); const gap = yv != null && mv != null ? yv - mv : null;
+    return `<tr class="click" data-act="pickSym" data-arg="${esc(x.sym)}"><td><span class="row g8"><i class="tdot" style="background:${heat((x[p] || 0) / 2)}"></i><span class="t">${esc(x.name)}</span><span class="smuted mono" style="font-size:10px">${esc(x.sym)}</span></span></td>
+    <td class="mono r ${chgCls(x[p])}">${pctOr(x[p])}</td><td class="mono r" title="3-month return minus the S&P 500's, in percentage points">${rel(g && g.rs3)}</td><td class="mono r" title="12-month return excluding the latest month, minus the S&P 500's">${rel(g && g.rs12)}</td>
+    <td class="r" title="${x.vs200 != null ? `${x.vs200 >= 0 ? 'Above' : 'Below'} its 200-day average by ${Math.abs(x.vs200).toFixed(1)}%` : ''}">${g ? (g.trendUp ? '<span class="pos">▲ Up</span>' : '<span class="neg">▼ Down</span>') : '—'}</td>
+    <td>${valChip(g)}</td><td>${sigChip(g)}</td>
+    <td class="mono r">${yv != null ? yv.toFixed(1) + '%' : '—'}<small>${X.by[x.key] ? gbp(X.by[x.key]) : ''}</small></td><td class="mono r">${mv != null ? mv.toFixed(1) + '%' : '—'}</td><td class="gapcell">${gapBar(gap)}</td></tr>`; }).join('');
+  // Plain-English summary
+  const fav = list.filter((x) => x.sig && x.sig.stance === 'Favour').map((x) => x.name), avoid = list.filter((x) => x.sig && x.sig.stance === 'Avoid').map((x) => x.name);
+  const gaps = list.map((x) => ({ n: x.name, s: x.sig && x.sig.stance, d: you(x.key) != null && mkt(x.key) != null ? you(x.key) - mkt(x.key) : null })).filter((x) => x.d != null).sort((a, b) => b.d - a.d);
+  const over = gaps[0], under = gaps[gaps.length - 1];
+  const notes = [];
+  if (fav.length) notes.push(`<b>Leading:</b> ${esc(fav.join(', '))}`);
+  if (avoid.length) notes.push(`<b>Lagging:</b> ${esc(avoid.join(', '))}`);
+  if (over && over.d > 3) notes.push(`You're most <b>overweight ${esc(over.n)}</b> (+${over.d.toFixed(0)} pts vs the S&P 500${over.s === 'Avoid' ? ' — and it\'s lagging' : over.s === 'Favour' ? ' — it\'s leading' : ''})`);
+  if (under && under.d < -3) notes.push(`most <b>underweight ${esc(under.n)}</b> (−${Math.abs(under.d).toFixed(0)} pts${under.s === 'Favour' ? ' — and it\'s leading' : ''})`);
+  const outside = Object.entries(X.other).filter(([, v]) => v > 0.5).sort((a, b) => b[1] - a[1]);
+  const covered = X.total ? (X.how.fund + X.how.proxy + X.how.company) / X.total * 100 : 0;
+  return panel('Sectors', `${notes.length ? `<div class="secsum">${notes.join(' · ')}</div>` : ''}
+    <div style="overflow-x:auto"><table class="tt sectab"><colgroup><col style="width:21%"><col style="width:7%"><col style="width:8%"><col style="width:8%"><col style="width:8%"><col style="width:11%"><col style="width:9%"><col style="width:9%"><col style="width:7%"><col style="width:12%"></colgroup>
+    <thead><tr><th>Sector · by strength</th><th class="r">${{ d1: '1D', w1: '1W', m1: '1M', m3: '3M', m12: '1Y' }[p]}</th><th class="r" title="3-month return minus the S&P 500's">3M vs mkt</th><th class="r" title="12-month return, excluding the latest month, minus the S&P 500's — the measure research finds persists">12M vs mkt</th><th class="r">Trend</th><th title="P/E against the sector's own history once 60+ days are saved; until then against the S&P 500's P/E">Valuation</th><th title="Favour: leading and trending up · Hold: leading but stretched, don't chase · Watch: weak but turning or oversold · Neutral · Avoid: lagging in a downtrend">Signal</th><th class="r">You</th><th class="r" title="Share of the S&P 500">S&P</th><th title="Your weight minus the S&P 500's">You vs mkt</th></tr></thead><tbody>${rows}</tbody></table></div>
+    <div class="smuted" style="padding:8px 12px;line-height:1.55">“You” = your holdings only (not Mum's), ${gbp(X.inSectors)} split by sector${outside.length ? ` · outside sectors: ${outside.map(([k, v]) => `${esc(k)} ${gbp(v)} (${(v / Math.max(1, X.total) * 100).toFixed(0)}%)`).join(', ')}` : ''}. ${covered < 99 && X.unknown.length ? `Not classified yet: ${esc(X.unknown.slice(0, 4).join(', '))}${X.unknown.length > 4 ? '…' : ''}. ` : ''}Funds are split by their own sector mix${X.how.proxy ? '; index funds known only by name use a similar index fund' : ''}. Signals use 3–12-month strength against the S&P 500, which research finds tends to persist (1-week moves don't). ${S.peDays ? `Valuation history: ${S.peDays} day${S.peDays === 1 ? '' : 's'} saved${S.peDays < 60 ? ' — compared with the market until 60 days are saved' : ''}. ` : ''}US sector funds. A guide, not advice.</div>`, seg, '', 'SECT');
 }
 
 // ---------- Macro check: yield curve, UK rates, volatility, dollar, market trend ----------
@@ -797,10 +864,10 @@ const WIDGETS = {
   crypto: { name: 'Crypto', html: () => cryptoHtml(), span: 4 },
   setups: { name: 'Swing setups', html: () => setupsHtml(), span: 8 },
   gold: { name: 'Gold desk', html: () => goldWidgetHtml(), span: 4 },
-  research: { name: 'Your holdings · research', html: () => researchHtml(), span: 6 },
-  econ: { name: 'Economic calendar', html: () => econWidgetHtml(), span: 6 },
-  sectors: { name: 'Sectors', html: () => sectorsHtml(), span: 8 },
+  research: { name: 'Your holdings · research', html: () => researchHtml(), span: 4 },
+  econ: { name: 'Economic calendar', html: () => econWidgetHtml(), span: 4 },
   macro: { name: 'Macro check', html: () => macroHtml(), span: 4 },
+  sectors: { name: 'Sectors', html: () => sectorsHtml(), span: 12 },
   verse: { name: 'Daily verse', html: () => verseStrip(), span: 12 },
   alloc: { name: 'Allocation', html: () => allocationHtml(), span: 4, off: true },
   biz: { name: 'Businesses', html: () => bizWidgetHtml(), span: 4, off: true },

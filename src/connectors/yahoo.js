@@ -173,4 +173,13 @@ async function targets(symbol) {
   return { target: num(d.targetMeanPrice), targetHigh: num(d.targetHighPrice), targetLow: num(d.targetLowPrice), analysts: num(d.numberOfAnalystOpinions), recKey: d.recommendationKey || null, price: num(d.currentPrice) };
 }
 
-module.exports = { intraday, unitFix, chart, quote, profile, fromT212, NAMES, quoteBatch, targets, nextEarnings, crumb };
+// How a fund or ETF splits across the 11 market sectors (plus how much is in bonds and cash).
+async function fundSectors(symbol) {
+  const j = await authedJson(`/v10/finance/quoteSummary/${encodeURIComponent(symbol)}?modules=topHoldings`);
+  const t = ((((j || {}).quoteSummary || {}).result || [])[0] || {}).topHoldings || {};
+  const weights = {};
+  for (const o of t.sectorWeightings || []) for (const [k, v] of Object.entries(o || {})) { const n = num(v); if (n != null && n > 0) weights[k] = n; }
+  return { weights, stock: num(t.stockPosition), bond: num(t.bondPosition), cash: num(t.cashPosition) };
+}
+
+module.exports = { intraday, unitFix, chart, quote, profile, fromT212, NAMES, quoteBatch, targets, nextEarnings, crumb, fundSectors };

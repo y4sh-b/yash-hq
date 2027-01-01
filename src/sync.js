@@ -13,6 +13,7 @@ const setups = require('./setups');
 const imports = require('./imports');
 const shops = require('./connectors/shops');
 const research = require('./connectors/research');
+const sectorsLib = require('./sectors');
 const { UNIVERSE } = require('./universe');
 const spotify = require('./connectors/spotify');
 const claude = require('./connectors/claude');
@@ -309,6 +310,9 @@ async function syncResearch() {
     bySym = await yahoo.quoteBatch(syms);
     for (const s of syms) if (!bySym[s]) bySym[s] = { earnings: null };
     await pool(holdings.slice(0, 50), 3, async (s) => { try { Object.assign(bySym[s] || (bySym[s] = {}), await yahoo.targets(s)); } catch (e) { /* no analyst cover */ } });
+    const FUND = /etf|ucits|fund|index|tracker|trust\b|\bacc\b|\bdist\b|vanguard|ishares|invesco|spdr|xtrackers|amundi|wisdomtree|\bl&g\b/i;
+    const funds = holdings.filter((s) => { const p = (c.positions || []).find((x) => x.ysym === s) || {}; const q = bySym[s] || {}; return /ETF|MUTUALFUND/i.test(q.type || '') || FUND.test(`${p.name || ''} ${q.name || ''}`); }).slice(0, 30);
+    await pool(funds, 3, async (s) => { try { const f = await yahoo.fundSectors(s); if (f && Object.keys(f.weights).length) (bySym[s] || (bySym[s] = {})).fundSectors = f; } catch (e) { /* no breakdown */ } });
   } catch (e) {
     error = e.message; source = 'Nasdaq (US earnings only)';
     try { const n = await research.nasdaqEarnings(syms.filter((s) => regionOf(s) === 'us')); for (const s of syms) bySym[s] = { earnings: n[s] || null }; } catch (e2) { error += ' · ' + e2.message; }
@@ -325,18 +329,36 @@ async function syncResearch() {
 
 // ---------------- Sectors (US sector funds as the market's map) and UK rates ----------------
 const SECTORS = { XLK: 'Technology', XLC: 'Communication', XLY: 'Consumer discretionary', XLF: 'Financials', XLI: 'Industrials', XLV: 'Health care', XLE: 'Energy', XLB: 'Materials', XLP: 'Consumer staples', XLU: 'Utilities', XLRE: 'Real estate' };
+// Proxy funds whose sector split stands in for index funds held only by name (e.g. Nutmeg statement holdings).
+const SECTOR_PROXIES = ['SPY', 'VT', 'QQQ', 'ISF.L'];
 async function syncSectors() {
   const syms = [...Object.keys(SECTORS), 'SPY'];
-  const res = await pool(syms, 4, (s) => yahoo.chart(s, { range: '6mo', interval: '1d' }));
-  const perf = (bars, n) => (bars.length > n ? (bars[bars.length - 1].c / bars[bars.length - 1 - n].c - 1) * 100 : null);
-  const rows = res.map((ch, k) => {
-    if (!ch || ch.bars.length < 30) return null;
-    const b = ch.bars; const price = ch.price || b[b.length - 1].c;
-    const d1 = ch.prevClose ? (price / ch.prevClose - 1) * 100 : perf(b, 1);
-    return { sym: syms[k], name: SECTORS[syms[k]] || 'S&P 500', price, d1, w1: perf(b, 5), m1: perf(b, 21), m3: perf(b, 63), spark: b.slice(-60).map((x) => Math.round(x.c * 100) / 100), marketTime: ch.marketTime };
-  }).filter(Boolean);
-  if (!rows.length) throw new Error('No sector data');
-  store.setCache({ sectors: { at: Date.now(), list: rows.filter((r) => r.sym !== 'SPY'), spy: rows.find((r) => r.sym === 'SPY') || null } });
+  const res = await pool(syms, 4, (s) => yahoo.chart(s, { range: '2y', interval: '1d' }));
+  const M = {};
+  res.forEach((ch, k) => { if (ch && ch.bars && ch.bars.length >= 60) M[syms[k]] = { ch, m: sectorsLib.measures(ch.bars.map((b) => b.c)) }; });
+  if (!M.SPY) throw new Error('No S&P 500 data for the sector view');
+  const prev = store.cache().sectors || {};
+  // P/E now, and a daily record of it so each sector can be compared with its own history.
+  let pe = {};
+  try { const q = await yahoo.quoteBatch(syms); for (const x of syms) { const v = q[x] && (q[x].pe || q[x].fpe); if (v && isFinite(v) && v > 0) pe[x] = Math.round(v * 100) / 100; } } catch (e) { /* no valuation today */ }
+  const peHist = { ...(prev.peHist || {}) };
+  if (Object.keys(pe).length) { peHist[new Date().toISOString().slice(0, 10)] = pe; const keys = Object.keys(peHist).sort(); for (const k of keys.slice(0, Math.max(0, keys.length - 500))) delete peHist[k]; }
+  const histOf = (x) => Object.values(peHist).map((d) => d[x]).filter((v) => isFinite(v));
+  // The S&P 500's own sector weights (to compare with yours) and proxy funds' splits, refreshed weekly.
+  let weights = prev.weights || null, proxies = prev.proxies || {}, weightsAt = prev.weightsAt || 0;
+  if (Date.now() - weightsAt > 7 * 864e5) {
+    const got = {};
+    for (const x of SECTOR_PROXIES) { try { got[x] = await yahoo.fundSectors(x); } catch (e) { /* keep last */ } }
+    if (Object.keys(got).length) { proxies = { ...proxies, ...got }; if (got.SPY) weights = got.SPY.weights; weightsAt = Date.now(); }
+  }
+  const row = (x) => {
+    const { ch, m } = M[x]; const price = ch.price || m.price;
+    const d1 = ch.prevClose ? (price / ch.prevClose - 1) * 100 : null;
+    return { sym: x, key: sectorsLib.ETF_KEY[x] || null, name: SECTORS[x] || 'S&P 500', price, d1, w1: m.w1, m1: m.m1, m3: m.m3, m6: m.m6, m12: m.m12, m12x1: m.m12x1, vs200: m.vs200, z50: m.z50, rsi: m.rsi, fromHigh: m.fromHigh, spark: ch.bars.slice(-60).map((b) => Math.round(b.c * 100) / 100), marketTime: ch.marketTime };
+  };
+  const spy = row('SPY');
+  const list = Object.keys(SECTORS).filter((x) => M[x]).map((x) => ({ ...row(x), sig: sectorsLib.signal(M[x].m, M.SPY.m, { pe: pe[x], spyPe: pe.SPY, pePct: sectorsLib.percentile(histOf(x), pe[x]) }) }));
+  store.setCache({ sectors: { at: Date.now(), list, spy: { ...spy, pe: pe.SPY || null }, weights, weightsAt, proxies, peHist, peDays: Object.keys(peHist).length } });
 }
 async function syncRates() {
   const uk = await research.boeRates();

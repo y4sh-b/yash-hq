@@ -121,6 +121,13 @@ Logos are each company's own website icon. Change or add one under Settings → 
 
 When the version number in `package.json` changes on `main`, `.github/workflows/release.yml` builds the Windows installer on GitHub and publishes it as a Release (v1.2.0, v1.3.0…). Installed copies of YASH HQ pick it up automatically.
 
+## What's new in 1.18.0
+
+- **Sectors, rebuilt** (full width on the Command Centre). For each of the 11 sectors: return over your chosen period, 3-month and 12-month (excluding the latest month) strength against the S&P 500, trend (200-day average), valuation and a signal — Favour, Hold (leading but stretched), Watch (weak but turning or oversold), Neutral (including fading leaders) or Avoid.
+- **Valuation**: each sector's P/E against the S&P 500's, and — once 60 days of readings are saved — against its own history (Cheap / Fair / Expensive).
+- **Your split by sector** next to the S&P 500's, with over/underweight in points. Funds are divided by their real sector mix (Nutmeg funds known only by name use a similar index fund); crypto, gold, bonds and anything unclassified are listed separately so every pound is accounted for.
+- A one-line summary: which sectors lead and lag, and where you're most over- and underweight.
+
 ## What's new in 1.17.0
 
 - **Investments tab covers every account**: your Trading 212 SIPP (from its CSV), both Nutmeg accounts (holdings from your latest statement, marked “statement”), and Mum's SIPP with her own chip. “All your accounts” is yours only (matches net worth); “Everything incl. Mum's” shows all holdings together.
