@@ -456,10 +456,10 @@ function heroHtml() {
   return `<section class="hero h7">
     ${tile('Net worth', gbp(t.nw), m1 ? `<span class="${chgCls(m1.abs)}">${sgn(m1.abs)} (${pct(m1.pct)})</span> this month` : `${gbp(t.assets)} assets · ${gbp(t.liab)} owed`, '', 'data-act="go" data-arg="money"')}
     ${tile('AUM', gbp(M.total), `You ${gbp(M.byOwner.You || 0)}${fam.map(([k, v]) => ` · ${esc(k)} ${gbp(v)}`).join('')}`, '', 'data-act="go" data-arg="aum" title="Assets under management: every investment, pension and crypto account you look after, including Mum\'s SIPP. Click for the breakdown."')}
+    ${tile('Cash', gbp(t.byCat.Cash || 0), `${t.acc.filter((a) => a.cat === 'Cash' && Number(a.bal) > 0).length} accounts · banks, savings, cash ISA`, '', 'data-act="mtab" data-arg="accounts"')}
     ${tile('Today · investments', d1 ? sgn(d1.abs) : '—', d1 ? `<span class="${chgCls(d1.abs)}">${pctOr(d1.pct)}</span> · S&amp;P ${pctOr(sp.d1)}${anyOpen ? '' : ' · markets closed'}` : 'Waiting for prices', d1 ? chgCls(d1.abs) : '', 'data-act="scrollTo" data-arg="contrib"')}
     ${tile('Invested', gbp(invVal), all && all.abs != null ? `<span class="${chgCls(all.abs)}">${sgn(all.abs)}</span> all time${all.pct != null ? ` (${pct(all.pct)})` : ''}` : `${inv.length} accounts`, '', 'data-act="mtab" data-arg="investments"')}
     ${tile('Year to date', ytd && ytd.pct != null ? pct(ytd.pct) : '—', ytd ? `<span class="${chgCls(ytd.abs)}">${sgn(ytd.abs)}</span> · S&amp;P ${pctOr(sp.ytd)}` : '', ytd ? chgCls(ytd.pct) : '', 'data-act="mtab" data-arg="compare"')}
-    ${tile('Cash', gbp(t.byCat.Cash || 0), `${t.acc.filter((a) => a.cat === 'Cash').length} accounts`, '', 'data-act="mtab" data-arg="accounts"')}
     ${bizTile(tile)}
   </section>${ins || (perf.suspect && perf.suspect.length) ? `<div class="heronote">${ins ? `<span>${ins}</span>` : ''}${perf.suspect && perf.suspect.length ? `<span>Ignored a bad price for ${esc(perf.suspect.join(', '))} in today's figure.</span>` : ''}</div>` : ''}`;
 }
@@ -979,18 +979,18 @@ function autoTheme(p) {
 }
 function themeOf(p) { const o = (D.local.themeOverrides || {})[holdingId(p)]; return o && themeList().includes(o) ? o : autoTheme(p); }
 function themeGroups(pos, includeCrypto) {
-  const hp = (D.cache.perf || {}).holdings || {};
   const g = {};
+  // Returns per theme = £ change ÷ £ starting value of the holdings that have prices (bundled holdings included).
   const add = (theme, value, h) => {
     const t = g[theme] = g[theme] || { name: theme, value: 0, n: 0, pv: { d1: [0, 0], m1: [0, 0], y1: [0, 0] } };
     t.value += value; t.n += 1;
-    for (const k of ['d1', 'm1', 'y1']) if (h && h[k]) { t.pv[k][0] += value * h[k].pct; t.pv[k][1] += value; }
+    for (const k of ['d1', 'm1', 'y1']) { const r = h && h[k]; if (!r || r.abs == null) continue; const start = r.pct != null && Math.abs(r.pct) > 1e-9 ? r.abs / (r.pct / 100) : value - r.abs; if (start > 0) { t.pv[k][0] += r.abs; t.pv[k][1] += start; } }
   };
-  for (const p of pos) add(themeOf(p), p.value, hp[p.acct + '|' + p.ticker]);
+  for (const p of pos) add(themeOf(p), p.value, perfOf(p));
   // Crypto balances without a holdings feed (SnapTrade crypto like Coinbase is already in the holdings)
   if (includeCrypto) for (const a of accounts().filter((x) => x.cat === 'Crypto' && !x.snap && Number(x.bal) > 0)) add('Crypto', Number(a.bal), null);
   const total = Object.values(g).reduce((s, x) => s + x.value, 0);
-  return Object.values(g).map((x) => ({ ...x, weight: total ? x.value / total * 100 : 0, d1: x.pv.d1[1] ? x.pv.d1[0] / x.pv.d1[1] : null, m1: x.pv.m1[1] ? x.pv.m1[0] / x.pv.m1[1] : null, y1: x.pv.y1[1] ? x.pv.y1[0] / x.pv.y1[1] : null })).sort((a, b) => b.value - a.value);
+  return Object.values(g).map((x) => ({ ...x, weight: total ? x.value / total * 100 : 0, d1: x.pv.d1[1] ? x.pv.d1[0] / x.pv.d1[1] * 100 : null, m1: x.pv.m1[1] ? x.pv.m1[0] / x.pv.m1[1] * 100 : null, y1: x.pv.y1[1] ? x.pv.y1[0] / x.pv.y1[1] * 100 : null, d1Abs: x.pv.d1[1] ? x.pv.d1[0] : null })).sort((a, b) => b.value - a.value);
 }
 function themesSection(pos, includeCrypto) {
   const groups = themeGroups(pos, includeCrypto);
@@ -1004,7 +1004,7 @@ function themesSection(pos, includeCrypto) {
     <div class="themegrid">${groups.map((x) => `<button class="themecard ${cur === x.name ? 'on' : ''}" data-act="theme" data-arg="${esc(x.name)}" style="--tc:${themeColour(x.name)}">
       <span class="row between" style="width:100%"><span class="row g8"><span class="tdot"></span><b>${esc(x.name)}</b></span><span class="mono muted" style="font-size:12px">${x.weight.toFixed(1)}%</span></span>
       <span class="mono" style="font-size:20px">${gbp(x.value)}</span>
-      <span class="row g12 mono" style="font-size:12px"><span class="muted">Today</span>${v(x.d1)}<span class="muted">1M</span>${v(x.m1)}<span class="muted">1Y</span>${v(x.y1)}</span>
+      <span class="row g12 mono" style="font-size:12px"><span class="muted">Today</span>${x.d1Abs != null ? `<span class="${chgCls(x.d1Abs)}">${sgn(x.d1Abs)}</span> ` : ''}${v(x.d1)}<span class="muted">1M</span>${v(x.m1)}<span class="muted">1Y</span>${v(x.y1)}</span>
       <span class="muted" style="font-size:11px">${x.n} holding${x.n === 1 ? '' : 's'}</span></button>`).join('')}</div>
     <span class="help">Themes are set automatically from each holding's name, type and sector. Change any holding's theme in the table below — your choice sticks. Click a theme to see just its holdings.</span></section>`;
 }
@@ -1205,7 +1205,7 @@ function mergeHoldings(list) {
   return [...m.values()].map((x) => (x.parts.length === 1 ? x.parts[0] : { ...x, acctLabel: `${x.parts.length} accounts`, name: x.parts[0].name, ticker0: x.parts[0].ticker }));
 }
 function perfOf(p) {
-  const hp = (D.cache.perf || {}).holdings || {};
+  const P = D.cache.perf || {}; const hp = P.familyHoldings ? { ...(P.holdings || {}), ...P.familyHoldings } : (P.holdings || {});
   return p.parts ? combinePer(p.parts.map((q) => ({ per: hp[q.acct + '|' + q.ticker], value: q.value }))) : hp[p.acct + '|' + p.ticker];
 }
 const HSORT = [['value', 'Value'], ['name', 'Name'], ['d1', 'Today %'], ['w1', '1 week %'], ['m1', '1 month %'], ['ytd', 'YTD %'], ['y1', '1 year %'], ['plAbs', 'Total return £'], ['plPct', 'Total return %']];
@@ -1236,6 +1236,23 @@ function filteredHoldings(acctPos) {
   });
   return pos;
 }
+// Second line under a holding's name: ticker and size, or where it came from, and whose it is.
+function holdSub(p) {
+  const parts = p.parts || [p];
+  const owners = Array.from(new Set(parts.map((q) => q.owner).filter(Boolean)));
+  const stmt = parts.filter((q) => q.fromStatement);
+  const live = parts.filter((q) => !q.fromStatement);
+  const qty = live.reduce((s, q) => s + (q.qty || 0), 0);
+  const bits = [];
+  if (live.length) bits.push(`${esc(p.ysym || live[0].ysym || live[0].ticker || '')}${qty ? ' · ' + qty.toLocaleString('en-GB', { maximumFractionDigits: 6 }) + ' ' + (p.kind === 'crypto' ? 'units' : 'shares') : ''}`);
+  if (stmt.length) bits.push(`statement ${new Date(Math.max(...stmt.map((q) => q.fromStatement || 0))).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}`);
+  return bits.join(' + ') + owners.map((o) => ` <span class="ownchip fam">${esc(o)}</span>`).join('');
+}
+// Today's profit or loss: £ and %.
+function dayCell(h) {
+  const d = h && h.d1; if (!d || d.abs == null) return '<span class="muted">—</span>';
+  return `<div class="${chgCls(d.abs)}">${sgn(d.abs)}</div>${d.pct != null && isFinite(d.pct) ? `<div style="font-size:11px;opacity:.8" class="${chgCls(d.abs)}">${pct(d.pct)}</div>` : ''}`;
+}
 function holdingsTable(acctPos, showAcct) {
   const hp = (D.cache.perf || {}).holdings || {};
   const pos = filteredHoldings(acctPos);
@@ -1245,34 +1262,60 @@ function holdingsTable(acctPos, showAcct) {
   const th = (k, label, cls = 'r', w = '') => `<th scope="col" class="${cls}"${w ? ` style="width:${w}"` : ''}${st.k === k ? ` aria-sort="${st.dir < 0 ? 'descending' : 'ascending'}"` : ''}><button class="sortbtn ${st.k === k ? 'on' : ''}" data-act="hsort" data-arg="${k}">${label}${st.k === k ? (st.dir < 0 ? ' ↓' : ' ↑') : ''}</button></th>`;
   if (!pos.length) return `<div class="empty" style="padding:18px 0">${acctPos.length ? 'No holdings match these filters. <button class="linkbtn" data-act="hclear">Clear filters</button>' : 'No open positions in this account.'}</div>`;
   return `<table class="t" style="min-width:1040px"><thead><tr>${th('name', 'Holding', '', '28%')}${showAcct ? '<th scope="col" style="width:14%">Account</th>' : ''}<th scope="col" style="width:14%">Theme</th>${th('value', 'Value')}<th scope="col" class="r">Weight</th>${th('d1', 'Today')}${th('m1', '1 month')}${th('ytd', 'YTD')}${th('y1', '1 year')}${th('plAbs', 'Total return')}</tr></thead><tbody>
-    ${pos.map((p) => { const h = perfOf(p); return `<tr><td><div class="row g12">${holdingLogo(p)}<div class="col" style="min-width:0"><span class="t">${esc(p.name)}</span><span class="mono muted" style="font-size:11px">${esc(p.ysym || p.ticker)} · ${p.qty.toLocaleString('en-GB', { maximumFractionDigits: 6 })} ${p.kind === 'crypto' ? 'units' : 'shares'}</span></div></div></td>${showAcct ? `<td class="muted" style="font-size:13px">${esc(p.acctLabel || '')}</td>` : ''}<td><label class="sr" for="th_${esc(holdingId(p))}_${esc(p.acct)}">Theme for ${esc(p.name)}</label><select class="themesel" id="th_${esc(holdingId(p))}_${esc(p.acct)}" data-themekey="${esc(holdingId(p))}" style="--tc:${themeColour(themeOf(p))}">${themeList().map((t) => `<option ${t === themeOf(p) ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></td><td class="mono r">${gbp(p.value, 2)}</td><td class="mono r">${tot ? (p.value / tot * 100).toFixed(1) + '%' : '—'}</td><td class="mono r">${pc(h, 'd1')}</td><td class="mono r">${pc(h, 'm1')}</td><td class="mono r">${pc(h, 'ytd')}</td><td class="mono r">${pc(h, 'y1')}</td><td class="mono r ${p.cost ? (p.pl >= 0 ? 'pos' : 'neg') : 'muted'}">${p.cost ? `<div>${p.pl >= 0 ? '+' : ''}${gbp(p.pl, 2)}</div><div style="font-size:11px;opacity:.8">${pct(p.pl / p.cost * 100)}</div>` : '—'}</td></tr>`; }).join('')}
+    ${pos.map((p) => { const h = perfOf(p); return `<tr><td><div class="row g12">${holdingLogo(p)}<div class="col" style="min-width:0"><span class="t">${esc(p.name)}</span><span class="mono muted" style="font-size:11px">${holdSub(p)}</span></div></div></td>${showAcct ? `<td class="muted" style="font-size:13px">${esc(p.acctLabel || '')}</td>` : ''}<td><label class="sr" for="th_${esc(holdingId(p))}_${esc(p.acct)}">Theme for ${esc(p.name)}</label><select class="themesel" id="th_${esc(holdingId(p))}_${esc(p.acct)}" data-themekey="${esc(holdingId(p))}" style="--tc:${themeColour(themeOf(p))}">${themeList().map((t) => `<option ${t === themeOf(p) ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></td><td class="mono r">${gbp(p.value, 2)}</td><td class="mono r">${tot ? (p.value / tot * 100).toFixed(1) + '%' : '—'}</td><td class="mono r">${dayCell(h)}</td><td class="mono r">${pc(h, 'm1')}</td><td class="mono r">${pc(h, 'ytd')}</td><td class="mono r">${pc(h, 'y1')}</td><td class="mono r ${p.cost ? (p.pl >= 0 ? 'pos' : 'neg') : 'muted'}">${p.cost ? `<div>${p.pl >= 0 ? '+' : ''}${gbp(p.pl, 2)}</div><div style="font-size:11px;opacity:.8">${pct(p.pl / p.cost * 100)}</div>` : '—'}</td></tr>`; }).join('')}
     </tbody><tfoot><tr><td colspan="${showAcct ? 3 : 2}" class="muted" style="font-size:12px">${pos.length} of ${acctPos.length} shown</td><td class="mono r">${gbp(pos.reduce((t, p) => t + p.value, 0), 2)}</td><td class="mono r muted">${tot ? (pos.reduce((t, p) => t + p.value, 0) / tot * 100).toFixed(1) + '%' : ''}</td><td colspan="5"></td></tr></tfoot></table>`;
+}
+// Accounts with no live feed (Nutmeg, or a SIPP with only a PDF) contribute their holdings from the latest imported statement.
+function statementAccounts(list) {
+  const sts = D.local.statements || {}; const live = D.cache.accounts || [];
+  return list.filter((a) => !a.live && AUM_CATS.includes(a.cat) && sts[a.id] && (sts[a.id].holdings || []).length && !live.some((x) => x.csv === a.id));
+}
+function statementPositions(a) {
+  const st = (D.local.statements || {})[a.id]; if (!st) return [];
+  const label = `${a.name} · ${a.type}`;
+  return (st.holdings || []).filter((h) => h.value > 0).map((h) => ({ acct: 'stmt:' + a.id, acctLabel: label, name: h.name, isin: h.isin || '', ticker: h.ticker || h.isin || h.name, ysym: '', qty: h.qty || 0, value: h.value, cost: 0, pl: 0, kind: FUND_RE.test(h.name) ? 'etf' : 'stock', fromStatement: st.at, owner: a.excludeNW ? (a.owner || 'Family') : '' }));
 }
 function investmentsHtml() {
   const t = totals();
   const inv = t.acc.filter(isInv);
-  const sel = UI.hacct && inv.some((a) => a.id === UI.hacct) ? UI.hacct : 'all';
-  const all = (D.cache.positions || []).filter((p) => !String(p.acct).startsWith('csv:') || inv.some((a) => a.id === p.acct));
-  const merge = sel === 'all' && UI.hmerge !== false;
-  const acctPos = sel === 'all' ? (merge ? mergeHoldings(all) : all) : all.filter((p) => p.acct === sel);
+  // Your accounts from statements (Nutmeg ISA, Lifetime ISA…), and family accounts (Mum's SIPP) shown separately.
+  const stAcc = statementAccounts(t.acc).map((a) => ({ ...a, id: 'stmt:' + a.id, stmtOf: a.id }));
+  const famLive = t.family.filter(isInv);
+  const famSt = statementAccounts(t.family).map((a) => ({ ...a, id: 'stmt:' + a.id, stmtOf: a.id }));
+  const fam = [...famLive, ...famSt];
+  const chips = [...inv, ...stAcc];
+  const ids = new Set([...chips, ...fam].map((a) => a.id));
+  const sel = UI.hacct && (ids.has(UI.hacct) || (UI.hacct === 'allfam' && fam.length)) ? UI.hacct : 'all';
+  const mine = [...(D.cache.positions || []).filter((p) => !String(p.acct).startsWith('csv:') || inv.some((a) => a.id === p.acct)), ...stAcc.flatMap((a) => statementPositions({ ...a, id: a.stmtOf }))];
+  const famPos = [...(D.cache.familyPositions || []).map((p) => ({ ...p, owner: (t.family.find((a) => a.id === p.acct) || {}).owner || 'Family' })), ...famSt.flatMap((a) => statementPositions({ ...a, id: a.stmtOf }))];
+  const all = sel === 'allfam' ? [...mine, ...famPos] : sel === 'all' ? mine : [...mine, ...famPos].filter((p) => p.acct === sel);
+  const merge = (sel === 'all' || sel === 'allfam') && UI.hmerge !== false;
+  const acctPos = merge ? mergeHoldings(all) : all;
   const st = hsortState();
   if (!inv.length) return `<section class="card col g12"><span class="lbl">Investments</span><p class="empty" style="margin:0">Connect Trading 212 (each account has its own API key) and your other brokers — Hargreaves Lansdown, Robinhood, Coinbase — in Settings → Connections.</p><button class="btn primary" data-act="settingsTab" data-arg="connections" style="align-self:flex-start">Open Settings</button></section>`;
-  const selA = inv.find((a) => a.id === sel);
-  const nonT212Manual = t.acc.filter((a) => !a.live && a.cat === 'Investments');
+  const selA = [...chips, ...fam].find((a) => a.id === sel);
+  const multi = sel === 'all' || sel === 'allfam';
+  const sumBal = (l) => l.reduce((s, a) => s + (Number(a.bal) || 0), 0);
+  const chip = (a, extra = '') => `<button class="tabchip ${sel === a.id ? 'on' : ''}" data-act="hacct" data-arg="${esc(a.id)}">${logo(a, 20)}${esc(acctShort(a))}${extra} <span class="mono muted">${gbp(a.bal)}</span></button>`;
+  const perfCard = (() => {
+    if (sel === 'allfam') return `<section class="card col g12"><span class="lbl">Performance</span><span class="help">Each owner's gains are shown separately: yours under <b>All accounts</b>, Mum's under her SIPP. Here you see every holding together — ${gbp(sumBal(inv) + sumBal(stAcc) + sumBal(fam))} across ${chips.length + fam.length} accounts.</span></section>`;
+    if (selA && selA.stmtOf) { const imp = (D.local.imports || {})[selA.stmtOf]; const st = (D.local.statements || {})[selA.stmtOf]; const base = (D.local.manual || []).find((x) => x.id === selA.stmtOf); return `<section class="card col g12"><span class="lbl">${esc(acctShort(selA))} · from your statement of ${st && st.at ? new Date(st.at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '—'}</span>${imp && imp.rows && imp.rows.length && base ? importGains(base, imp) : '<span class="help">Holdings come from your imported statement. Import statements with the payments in to see the gain.</span>'}<span class="help">No daily price feed for this account, so “Today” and period returns show “—”. Its value updates when you import a newer statement.</span></section>`; }
+    return `<section class="card col g12"><span class="lbl">Performance vs S&amp;P 500${selA ? ' · ' + esc(acctShort(selA)) : ' · your accounts'}</span>${D.cache.perf ? perfTable(sel === 'all' ? 'all' : sel, sel === 'all' ? inv : [selA]) : '<span class="empty">Performance appears after the first price sync (a minute or two after connecting).</span>'}</section>`;
+  })();
   const snapOn = inv.some((a) => a.snap);
-  return `${snapOn ? `<div class="row between wrap g8"><span class="smuted">HL, Robinhood and other SnapTrade brokers update once a day${(D.cache.status || {}).snaptrade ? ' · ' + esc(D.cache.status.snaptrade.info) : ''}</span><button class="btn sm" data-act="refreshBrokers">Refresh broker data</button></div>` : ''}${inv.length > 1 ? `<div class="row g8 wrap"><button class="tabchip ${sel === 'all' ? 'on' : ''}" data-act="hacct" data-arg="all" style="padding:0 14px">All accounts <span class="mono muted">${gbp(inv.reduce((s, a) => s + a.bal, 0))}</span></button>${inv.map((a) => `<button class="tabchip ${sel === a.id ? 'on' : ''}" data-act="hacct" data-arg="${esc(a.id)}">${logo(a, 20)}${esc(acctShort(a))} <span class="mono muted">${gbp(a.bal)}</span></button>`).join('')}</div>` : ''}
-    <section class="card col g12"><span class="lbl">Performance vs S&amp;P 500${selA ? ' · ' + esc(acctShort(selA)) : ''}</span>${D.cache.perf ? perfTable(sel === 'all' ? 'all' : sel, sel === 'all' ? inv : [selA]) : '<span class="empty">Performance appears after the first price sync (a minute or two after connecting).</span>'}</section>
-    ${themesSection(acctPos, sel === 'all')}
+  return `${snapOn ? `<div class="row between wrap g8"><span class="smuted">HL, Robinhood and other SnapTrade brokers update once a day${(D.cache.status || {}).snaptrade ? ' · ' + esc(D.cache.status.snaptrade.info) : ''}</span><button class="btn sm" data-act="refreshBrokers">Refresh broker data</button></div>` : ''}${chips.length + fam.length > 1 ? `<div class="row g8 wrap"><button class="tabchip ${sel === 'all' ? 'on' : ''}" data-act="hacct" data-arg="all" style="padding:0 14px" title="Your accounts only — the same as your net worth">All your accounts <span class="mono muted">${gbp(sumBal(inv) + sumBal(stAcc))}</span></button>${fam.length ? `<button class="tabchip ${sel === 'allfam' ? 'on' : ''}" data-act="hacct" data-arg="allfam" style="padding:0 14px" title="Your accounts and Mum's together (AUM)">Everything incl. Mum's <span class="mono muted">${gbp(sumBal(inv) + sumBal(stAcc) + sumBal(fam))}</span></button>` : ''}${inv.map((a) => chip(a)).join('')}${stAcc.map((a) => chip(a, ' <span class="srcbadge alt">statement</span>')).join('')}${fam.map((a) => chip(a, ` <span class="ownchip fam">${esc(a.owner || 'Family')}</span>`)).join('')}</div>` : ''}
+    ${perfCard}
+    ${themesSection(acctPos, multi)}
     ${sel === 'all' ? perfChart('all') : ''}
     <section class="card col g12" style="overflow-x:auto"><div class="row between wrap g8"><span class="lbl">Holdings · ${acctPos.length}${UI.theme ? ' · ' + esc(UI.theme) : ''}</span>${PARQET}</div>
       <div class="htools"><label class="sr" for="hq">Search holdings</label><input type="search" id="hq" placeholder="Search name, ticker, account or theme" value="${esc(UI.hq || '')}">
         <label class="sr" for="hsortSel">Sort by</label><select id="hsortSel" data-hsort="1">${HSORT.map(([k, l]) => `<option value="${k}" ${st.k === k ? 'selected' : ''}>Sort: ${l}</option>`).join('')}</select>
         <button class="btn sm" data-act="hdir" title="Switch order" aria-label="Order: ${st.dir < 0 ? 'high to low' : 'low to high'}">${st.dir < 0 ? 'High → low' : 'Low → high'}</button>
         <div class="seg" role="group" aria-label="Show">${[['all', 'All'], ['up', 'In profit'], ['down', 'In loss'], ['today', 'Moving ±1% today']].map(([k, l]) => `<button class="${(UI.hshow || 'all') === k ? 'on' : ''}" data-act="hshow" data-arg="${k}">${l}</button>`).join('')}</div></div>
-      ${sel === 'all' && inv.length > 1 ? `<label class="row g8" style="font-size:13px;color:var(--soft)"><input type="checkbox" data-act="hmerge" ${merge ? 'checked' : ''}> Combine the same holding across accounts (values and % changes are added up properly)</label>` : ''}
-      <div id="htable">${holdingsTable(acctPos, sel === 'all' && inv.length > 1)}</div></section>
-    ${(() => { const rec = (D.cache.recent || []).filter((x) => sel === 'all' || x.acct === sel).slice(0, 25); return rec.length ? `<section class="card col g12" style="overflow-x:auto"><div class="row between wrap g8"><span class="lbl">Recent trades · ${rec.length}</span><span class="smuted">"Since" = price change since the trade</span></div><table class="t" style="min-width:720px"><thead><tr><th scope="col">Holding</th><th scope="col"></th><th scope="col" class="r">Amount</th><th scope="col" class="r">Since</th></tr></thead><tbody>${rec.map((x) => tradeRow(x, false)).join('')}</tbody></table></section>` : ''; })()}
-    ${nonT212Manual.length ? `<div class="help">Not included above (no holdings feed): ${nonT212Manual.map((a) => esc(a.name + ' ' + a.type)).join(', ')}. Import their statements from the account page to track their gains.</div>` : ''}`;
+      ${multi ? `<label class="row g8" style="font-size:13px;color:var(--soft)"><input type="checkbox" data-act="hmerge" ${merge ? 'checked' : ''}> Combine the same holding across accounts (values and % changes are added up properly)</label>` : ''}
+      <div id="htable">${holdingsTable(acctPos, multi)}</div></section>
+    ${(() => { const rec = (D.cache.recent || []).filter((x) => multi || x.acct === sel).slice(0, 25); return rec.length ? `<section class="card col g12" style="overflow-x:auto"><div class="row between wrap g8"><span class="lbl">Recent trades · ${rec.length}</span><span class="smuted">"Since" = price change since the trade</span></div><table class="t" style="min-width:720px"><thead><tr><th scope="col">Holding</th><th scope="col"></th><th scope="col" class="r">Amount</th><th scope="col" class="r">Since</th></tr></thead><tbody>${rec.map((x) => tradeRow(x, false)).join('')}</tbody></table></section>` : ''; })()}
+    ${(() => { const missing = [...t.acc, ...t.family].filter((a) => !a.live && AUM_CATS.includes(a.cat) && a.cat !== 'Leveraged' && !(D.cache.accounts || []).some((x) => x.csv === a.id) && !statementAccounts([a]).length); return missing.length ? `<div class="help">Not itemised yet (balance only): ${missing.map((a) => esc(a.name + ' · ' + a.type)).join(', ')}. Import a CSV or PDF statement for them in Settings → Accounts and their holdings appear here.</div>` : ''; })()}`;
 }
 function marketsHtml() {
   const q = quotesList();

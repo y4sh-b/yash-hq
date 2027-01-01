@@ -121,6 +121,14 @@ Logos are each company's own website icon. Change or add one under Settings → 
 
 When the version number in `package.json` changes on `main`, `.github/workflows/release.yml` builds the Windows installer on GitHub and publishes it as a Release (v1.2.0, v1.3.0…). Installed copies of YASH HQ pick it up automatically.
 
+## What's new in 1.17.0
+
+- **Investments tab covers every account**: your Trading 212 SIPP (from its CSV), both Nutmeg accounts (holdings from your latest statement, marked “statement”), and Mum's SIPP with her own chip. “All your accounts” is yours only (matches net worth); “Everything incl. Mum's” shows all holdings together.
+- The same holding in several accounts is bundled into one row — including across Nutmeg ISA and Lifetime ISA, and across yours and Mum's.
+- **Today's profit and loss** per holding now shows £ and %; Mum's holdings get their daily figures too.
+- **Fixed:** theme totals ignored holdings held in more than one account; each theme's return is now worked out from the £ change of all its priced holdings, with today's £ shown.
+- **Command Centre** key numbers start with Net worth, AUM and Cash.
+
 ## What's new in 1.16.1
 
 - **AUM tile at the top of the Command Centre**, next to Net worth: everything you look after including Mum's SIPP, split into yours and Mum's. Click it for the full AUM breakdown.
