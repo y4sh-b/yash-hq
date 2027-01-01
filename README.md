@@ -121,6 +121,15 @@ Logos are each company's own website icon. Change or add one under Settings → 
 
 When the version number in `package.json` changes on `main`, `.github/workflows/release.yml` builds the Windows installer on GitHub and publishes it as a Release (v1.2.0, v1.3.0…). Installed copies of YASH HQ pick it up automatically.
 
+## What's new in 1.21.0
+
+- **Themes panel — long term and swing.** A new Command Centre panel rates 14 themes (defence, power grids, AI & chips, drug innovation, renewables, infrastructure, cybersecurity, property & housebuilding, travel, cost of living, banks, telecoms, mining, oil & gas) twice: a **long-term** view (months to years) and a **swing** view (days to weeks), each from −100 to +100 with the evidence behind it. Refreshes every 6 hours.
+- **Many more news sources, weighted by credibility.** GOV.UK announcements (Ministry of Defence, Treasury, Energy, Housing and more), the FT, Reuters, Bloomberg, Sky News, BBC, the Guardian, CNBC, MarketWatch, the Bank of England and the US Department of Defense, plus a Google News search per theme. Stories are weighted: official ×3, FT/Reuters/Bloomberg/WSJ ×2, Sky/BBC/Guardian/CNBC ×1.5, company press releases ×0.5, government policy ×1.5, the same story in several outlets counts more, older stories fade. Headline direction (rising spending vs cuts) sets the tone — a lot of coverage alone doesn't. The sector deep-dive themes now use this too.
+- **Trading volume and money flow.** For every theme stock and theme fund: volume against its 100-day norm, volume on up days vs down days, Chaikin money flow, on-balance volume, RSI and how many are above their 20, 50 and 200-day averages — compared with world shares. The stock research window gains a volume & money flow card.
+- **What banks and funds are buying or selling in each theme.** Aggregated from the latest filings across each theme's companies: top holders adding vs cutting, which named investors (Vanguard, BlackRock, banks…) added or cut and where, director buying and selling, and analyst forecast raises and cuts.
+- **Swing section:** each idea shows the themes it belongs to, a "Theme tailwind" filter, and a theme backdrop in the setup window. The backdrop is context and doesn't change the backtested odds.
+- Click any theme for the breakdown, the stories (official and policy items marked), the funds, and every theme stock. Click a stock to research it and answer "Have you invested?" to track it.
+
 ## What's new in 1.20.0
 
 - **Analysts, big investors and insiders.** Click any swing setup or any company in a sector deep-dive to see what analysts expect (rating spread, lowest / average / highest target, EPS and sales forecasts for this year and next, forecast raises and cuts in the last 30 days, recent upgrades and downgrades, beat record), who owns it (institutions and insiders as a % of shares, the largest banks, funds and asset managers with their stake and last change, how many top holders added or cut), and insider buying and selling over six months. Holdings come from quarterly filings (13F and shareholder notices), so they can be up to three months old — this is shown on screen.

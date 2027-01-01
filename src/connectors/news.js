@@ -6,13 +6,15 @@ const tag = (block, name) => { const m = new RegExp(`<${name}[^>]*>([\\s\\S]*?)<
 function parse(xml, source) {
   const out = [];
   const items = xml.match(/<item[\s>][\s\S]*?<\/item>/gi) || xml.match(/<entry[\s>][\s\S]*?<\/entry>/gi) || [];
-  for (const it of items.slice(0, 40)) {
+  for (const it of items.slice(0, 60)) {
     let link = tag(it, 'link');
     if (!link) { const m = /<link[^>]*href="([^"]+)"/i.exec(it); link = m ? m[1] : ''; }
     const date = tag(it, 'pubDate') || tag(it, 'published') || tag(it, 'updated') || tag(it, 'dc:date');
-    const title = tag(it, 'title');
+    let title = tag(it, 'title');
+    const publisher = tag(it, 'source');   // Google News names the original outlet here
+    if (publisher && title.endsWith(' - ' + publisher)) title = title.slice(0, -(publisher.length + 3)).trim();
     if (!title || !/^https:\/\//i.test(link)) continue;
-    out.push({ title, link, source, at: date ? new Date(date).getTime() || 0 : 0 });
+    out.push({ title, link, source, publisher: publisher || '', at: date ? new Date(date).getTime() || 0 : 0 });
   }
   return out;
 }

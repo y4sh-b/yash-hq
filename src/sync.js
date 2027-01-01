@@ -409,7 +409,7 @@ async function analyseSector(key) {
   }
   const macro = {};
   for (const [k2, sym] of [['y10', '^TNX'], ['y3m', '^IRX'], ['brent', 'BZ=F'], ['copper', 'HG=F'], ['gold', 'GC=F']]) { try { const c = closesOf(await yahoo.chart(sym, { range: '3mo', interval: '1d' })); macro[k2] = c.map((v) => (sym.startsWith('^') && v > 20 ? v / 10 : v)); } catch (e) { /* skip */ } }
-  const themes = deep.themeReadings(key, { newsByTheme, headlines: store.cache().news || [], macro });
+  const themes = deep.themeReadings(key, { newsByTheme, headlines: store.cache().news || [], macro, intel: Object.fromEntries((((store.cache().themeIntel || {}).list) || []).map((t) => [t.id, t.news])) });
   const secRow = (((store.cache().sectors || {}).list) || []).find((x) => x.key === key);
   const sig = secRow && secRow.sig;
   const mode = sig && (['Avoid', 'Watch'].includes(sig.stance) || !sig.trendUp) ? 'turnaround' : 'leaders';
@@ -854,6 +854,7 @@ async function tick(force = false) {
     await Promise.allSettled(jobs);
     if (force || now - last.trades > 6 * 3600000) { last.trades = now; guarded('trades', syncTrades).catch(() => {}).then(() => emit({})); } // runs alongside — the first download can take a few minutes
     if (now - last.setups > 12 * 3600000 && (!store.cache().setups || now - store.cache().setups.at > 12 * 3600000)) { last.setups = now; guarded('setups', syncSetups).catch(() => {}).then(() => emit({})); }
+    if (now - (last.themes || 0) > 6 * 3600000 && (!store.cache().themeIntel || now - store.cache().themeIntel.at > 6 * 3600000)) { last.themes = now; guarded('themes', () => syncThemes()).catch(() => {}).then(() => emit({})); }
     if (now - (last.research || 0) > 12 * 3600000) { last.research = now; guarded('research', syncResearch).catch(() => {}).then(() => emit({})); }
     if (force || now - last.hist > 60 * 60000) { last.hist = now; await guarded('profiles', syncProfiles); await guarded('hist', () => syncHistory(false)); }
     store.setCache({ lastSync: Date.now() });
@@ -886,7 +887,7 @@ async function stockResearch(sym, force = false) {
   try { out.street = await yahoo.street(sym); } catch (e) { out.errors.push('Ownership and analyst detail: ' + e.message); }
   try { out.f = await yahoo.fundamentals(sym); } catch (e) { out.errors.push('Financial figures: ' + e.message); }
   let closes = [];
-  try { const ch = await yahoo.chart(sym, { range: '5y', interval: '1d' }); closes = ch.bars.map((b) => b.c).filter((v) => v > 0); out.currency = ch.currency; out.price = ch.price; } catch (e) { out.errors.push('Price history: ' + e.message); }
+  try { const ch = await yahoo.chart(sym, { range: '5y', interval: '1d' }); closes = ch.bars.map((b) => b.c).filter((v) => v > 0); out.currency = ch.currency; out.price = ch.price; out.flow = TI.flowStats(ch.bars.slice(-300)); } catch (e) { out.errors.push('Price history: ' + e.message); }
   out.proj = {};
   for (const d of [5, 10, 20, 40, 63, 126, 252]) out.proj[d] = proj.project(closes, out.f, { days: d, price: out.price || (out.f && out.f.price) });
   out.years = closes.length / 252;
@@ -915,8 +916,53 @@ function checkTracked() {
   if (changed) store.setCache({ trackedAlerts: sent });
 }
 
+// ---------- Theme intelligence: many news sources + volume/money flow + big-investor filings, per theme ----------
+const TI = require('./themeintel');
+function nameOf(sym) { for (const r of ['uk', 'eu', 'us']) { const n = SECTOR_UNIVERSE[r][sym]; if (n) return { name: n, region: r }; } return { name: TI.EXTRA_NAMES[sym] || sym, region: regionOf(sym) }; }
+async function syncThemes({ withHolders = null } = {}) {
+  const started = Date.now();
+  setStatus('themes', true, 'Reading news from GOV.UK, FT, Sky, BBC, Reuters, Bloomberg and more…');
+  // 1. News.
+  const general = [];
+  await pool(TI.FEEDS, 3, async (f) => { try { const items = await news.fetchFeed(f.url, f.name); for (const x of items) { if (!x.publisher) x.publisher = f.name.split(' · ')[0]; general.push(x); } } catch (e) { /* one feed down */ } });
+  const mine = (store.cache().news || []).map((x) => ({ ...x, publisher: x.publisher || String(x.source || '').split(' · ')[0] }));
+  const gov = {};
+  const orgs = [...new Set(TI.THEMES.flatMap((t) => t.gov || []))];
+  await pool(orgs, 3, async (org) => { try { gov[org] = (await news.fetchFeed(TI.govFeed(org).url, 'GOV.UK')).map((x) => ({ ...x, publisher: 'GOV.UK', official: true })); } catch (e) { gov[org] = []; } });
+  const byQuery = {};
+  const qs = [...new Set(TI.THEMES.flatMap((t) => t.queries))];
+  let gOk = 0;
+  await pool(qs, 3, async (q) => { try { byQuery[q] = await news.fetchFeed(TI.googleNewsUrl(q), 'Google News'); gOk++; } catch (e) { try { byQuery[q] = (await yahoo.news(q, 15)).map((x) => ({ ...x, publisher: x.source })); } catch (e2) { byQuery[q] = []; } } await wait(250); });
+  // 2. Prices, volume and money flow for every theme stock and fund, against world shares.
+  const syms = [...new Set([TI.BENCH, ...TI.THEMES.flatMap((t) => [...t.basket, ...t.etfs])])];
+  const flow = {};
+  await pool(syms, 4, async (s) => { try { const ch = await yahoo.chart(s, { range: '1y', interval: '1d' }); flow[s] = TI.flowStats(ch.bars); if (flow[s]) flow[s].currency = ch.currency; } catch (e) { /* skip */ } await wait(120); });
+  // 3. Big investors, insiders and analyst revisions (quarterly filings: refreshed weekly, top 8 of each theme).
+  const SC = { ...(store.cache().themeStreet || {}) };
+  const need = [...new Set(TI.THEMES.flatMap((t) => t.basket.slice(0, 8)))].filter((s) => withHolders || !SC[s] || Date.now() - SC[s].at > 7 * 864e5);
+  if (need.length) setStatus('themes', true, `Checking big-investor filings for ${need.length} theme companies…`);
+  await pool(need, 3, async (s) => { try { SC[s] = { at: Date.now(), st: await yahoo.street(s) }; } catch (e) { if (!SC[s]) SC[s] = { at: Date.now() - 6 * 864e5, st: null }; } await wait(150); });
+  store.setCache({ themeStreet: SC });
+  // 4. Put it together.
+  const bench = flow[TI.BENCH] || null;
+  const list = TI.THEMES.map((t) => {
+    const stories = [...general, ...mine, ...(t.gov || []).flatMap((o) => gov[o] || []), ...t.queries.flatMap((q) => byQuery[q] || [])];
+    const N = TI.scoreNews(t, stories);
+    const streets = Object.fromEntries(t.basket.slice(0, 8).map((s) => [s, SC[s] && SC[s].st]).filter(([, v]) => v));
+    const H = TI.holderFlows(streets);
+    const members = t.basket.map((s) => ({ sym: s, ...nameOf(s), flow: flow[s] || null, street: streets[s] ? streetSummary(streets[s]) : null }));
+    const etfs = t.etfs.map((s) => ({ sym: s, name: TI.EXTRA_NAMES[s] || s, flow: flow[s] || null }));
+    const A = TI.assess({ members, etfs, bench, news: N, flows: H });
+    return { id: t.id, name: t.name, sectors: t.sectors, long: A.long, swing: A.swing, basket: A.basket, news: N, flows: H, evidence: TI.evidence(A, N, H), members, etfs };
+  });
+  const outlets = new Set([...general, ...Object.values(byQuery).flat(), ...Object.values(gov).flat()].map((x) => x.publisher || x.source).filter(Boolean));
+  store.setCache({ themeIntel: { at: Date.now(), list, bench, outlets: outlets.size, feedsOk: general.length > 0, googleOk: gOk, took: Date.now() - started } });
+  setStatus('themes', true, `${list.length} themes · news from ${outlets.size} outlets · ${Object.keys(flow).length} price & volume histories`);
+  return store.cache().themeIntel;
+}
+
 module.exports = {
-  stockResearch, checkTracked, trackedOpen,
+  syncThemes, stockResearch, checkTracked, trackedOpen,
   MONITOR, BENCHMARKS, MOVERS, syncMovers, syncSetups, syncResearch, analyseSector, buildUniverseSectors, syncSectors, syncRates, earningsFor, SECTORS, regionOf, applyImports, syncBusinesses, syncGold, syncEconCalendar, buildRecent, buildIncomeTax, taxYearStart, replacedByLive, logoFor, ebLinks,
   start, tick, syncTrades, syncProfiles, syncCalendars, syncFinance, syncQuotes, syncNews, syncHistory, computePerf, getSeries, makeBriefing, recordNetWorth, netWorth,
   googleCreds, spotifyCreds, running: () => running.size > 0, stop: () => clearInterval(timer)

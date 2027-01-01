@@ -69,3 +69,12 @@ console.log('All sector deep-dive tests passed');
   assert.ok(X.themeReadings('realestate', { macro: { y10: Array.from({ length: 30 }, (_, i) => 4.5 - i * 0.01) } }).some((t) => t.id === 'mortgage' && t.effect === 1 && /property/.test(t.detail)));
   console.log('1.20 theme tests passed');
 }
+// 1.21: weighted multi-source news decides the theme's direction in the sector deep-dive.
+{
+  const intel = { defence: { tone30: 60, buzz: { month: 9 }, outlets: 7, official: 2, stories: [{ title: 'UK raises defence spending', link: '', at: Date.now(), sources: ['GOV.UK', 'Financial Times'], official: true }] } };
+  const th = X.themeReadings('industrials', { intel }).find((t) => t.id === 'defence');
+  assert.strictEqual(th.effect, 1); assert.ok(/7 outlets/.test(th.detail)); assert.ok(/official/.test(th.stories[0].source));
+  const neg = X.themeReadings('industrials', { intel: { defence: { ...intel.defence, tone30: -40 } } }).find((t) => t.id === 'defence');
+  assert.strictEqual(neg.effect, -1, 'negative coverage is a headwind');
+  console.log('1.21 weighted-news theme test passed');
+}

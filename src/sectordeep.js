@@ -99,7 +99,7 @@ const THEMES = [
   { id: 'curve', name: 'Yield curve (bank margins)', sectors: ['financial_services'], macro: 'curve' }
 ];
 // newsByTheme: { id: [{title, at, link, source}] }, macro: { y10: [closes], y3m: [closes], brent: [closes] } (3 months, daily)
-function themeReadings(sectorKey, { newsByTheme = {}, headlines = [], macro = {}, now = Date.now() } = {}) {
+function themeReadings(sectorKey, { newsByTheme = {}, headlines = [], macro = {}, intel = {}, now = Date.now() } = {}) {
   const out = [];
   const chg = (a, n = 21) => (a && a.length > n ? a[a.length - 1] - a[a.length - 1 - n] : null);
   const pchg = (a, n = 21) => (a && a.length > n ? (a[a.length - 1] / a[a.length - 1 - n] - 1) * 100 : null);
@@ -112,6 +112,15 @@ function themeReadings(sectorKey, { newsByTheme = {}, headlines = [], macro = {}
       if (th.macro === 'metals') { const cu = pchg(macro.copper), au = pchg(macro.gold); const parts = []; if (cu != null) parts.push(`copper ${cu >= 0 ? '+' : '−'}${Math.abs(cu).toFixed(1)}%`); if (au != null) parts.push(`gold ${au >= 0 ? '+' : '−'}${Math.abs(au).toFixed(1)}%`); const m = [cu, au].filter((v) => v != null); if (m.length) { const avg = m.reduce((a, v) => a + v, 0) / m.length; effect = avg > 4 ? 1 : avg < -4 ? -1 : 0; detail = `${parts.join(', ')} in a month — ${effect > 0 ? 'higher prices lift' : effect < 0 ? 'lower prices squeeze' : 'steady for'} miners' profits`; } }
       if (th.macro === 'rates' && th.id === 'mortgage' && detail) detail = detail.replace('rate-sensitive shares', 'property values and lending');
       if (detail) out.push({ id: th.id, name: th.name, effect, detail, stories: [], industry: null });
+      continue;
+    }
+    // Weighted news from many outlets (see themeintel.js): the direction of the coverage, not just how much there is.
+    const I = intel[th.id];
+    if (I && I.buzz && I.buzz.month >= 3 && I.tone30 != null) {
+      const effect = I.tone30 >= 25 ? 1 : I.tone30 <= -25 ? -1 : 0;
+      out.push({ id: th.id, name: th.name, effect, focus: effect === 0, industry: th.industry,
+        detail: `${I.buzz.month} stories from ${I.outlets} outlets in 30 days${I.official ? ` (${I.official} official)` : ''} · tone ${I.tone30 > 0 ? '+' : ''}${I.tone30} of ±100, weighted by source, recency and government policy`,
+        stories: (I.stories || []).slice(0, 4).map((x) => ({ title: x.title, link: x.link, at: x.at, source: x.sources.join(', ') + (x.official ? ' · official' : '') })) });
       continue;
     }
     const items = [...(newsByTheme[th.id] || []), ...headlines.filter((h) => th.kw.test(h.title))];

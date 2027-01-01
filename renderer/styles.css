@@ -719,3 +719,13 @@ tr.improw-ro td{background:color-mix(in srgb,var(--ice) 4%,transparent)}
 .trktab small { font-size: 10.5px; }
 .trkclosed { margin-top: 8px; }
 .trkclosed summary { cursor: pointer; padding: 4px 0; }
+
+/* 1.21 themes */
+.tbar { display: inline-block; position: relative; width: 60px; height: 6px; border-radius: 3px; background: rgba(255,255,255,.07); vertical-align: middle; margin-right: 6px; }
+.tbar::after { content: ''; position: absolute; left: 50%; top: -2px; bottom: -2px; width: 1px; background: var(--txt3, rgba(255,255,255,.3)); }
+.tbar i { position: absolute; top: 0; bottom: 0; border-radius: 3px; }
+.themetab td small, .themestk td small { display: block; font-size: 10.5px; color: var(--muted); }
+.srcgov { font: 600 9.5px var(--mono); color: var(--gold); letter-spacing: .04em; }
+.srcpol { font: 600 9.5px var(--mono); color: var(--ice); letter-spacing: .04em; }
+.sbar { display: inline-flex; align-items: center; gap: 0; white-space: nowrap; }
+.sbar small, .themetab td .sbar small { display: inline-block; width: 34px; text-align: right; font-size: 11px; color: var(--txt2); }

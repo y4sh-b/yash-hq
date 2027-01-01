@@ -229,6 +229,7 @@ ipcMain.handle('broker:refresh', ok(async () => {
 // A statement PDF (Trading 212 SIPP, Nutmeg…): read locally; the screen shows what was found before anything is saved.
 ipcMain.handle('sector:analyse', ok(async (key) => { const r = await sync.analyseSector(String(key)); push(); return { count: r.count, fundOk: r.fundOk }; }));
 
+ipcMain.handle('themes:sync', ok(async () => { const r = await sync.syncThemes(); push(); return { count: r.list.length, outlets: r.outlets }; }));
 ipcMain.handle('stock:research', ok(async (sym, force) => { const r = await sync.stockResearch(String(sym), !!force); push(); return { ok: true, errors: r.errors }; }));
 ipcMain.handle('tracked:quotes', ok(async () => { await sync.syncQuotes(); push(); return true; }));
 

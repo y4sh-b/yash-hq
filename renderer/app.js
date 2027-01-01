@@ -638,7 +638,7 @@ const SETUP_HELP = {
 };
 function setupFiltered() {
   const S = D.cache.setups || {}; const f = UI.setF || 'all';
-  return (S.list || []).filter((x) => f === 'all' || (f === 'high' && x.tier === 'High') || (f === 'short' && x.hold && x.hold.med <= 5) || (f === 'held' && x.held) || f === x.region);
+  return (S.list || []).filter((x) => f === 'all' || (f === 'high' && x.tier === 'High') || (f === 'short' && x.hold && x.hold.med <= 5) || (f === 'held' && x.held) || (f === 'theme' && themeBackdrop(x.sym).some((t) => t.swing.score >= 10)) || f === x.region);
 }
 const holdTxt = (h) => (h ? `~${h.med}d` : '—');
 function setupsHtml() {
@@ -647,10 +647,10 @@ function setupsHtml() {
   if (!S || !S.base) return panel('Swing setups', `<div class="empty" style="padding:14px">Screens about 270 large UK, European, US and Indian companies, gold and your own shares for four swing-trade setups, each tested on five years of that stock's prices. Runs by itself twice a day. <button class="linkbtn" data-act="runSetups">Scan now</button></div>`, scan, '', 'SWNG');
   const all = S.list || []; const list = setupFiltered().slice(0, UI.view === 'home' ? 10 : 30);
   const cnt = (f) => all.filter((x) => f(x)).length;
-  const chips = [['all', `All ${all.length}`], ['high', `High probability ${cnt((x) => x.tier === 'High')}`], ['short', `≤5 days ${cnt((x) => x.hold && x.hold.med <= 5)}`], ...(cnt((x) => x.held) ? [['held', 'Yours']] : []), ['uk', 'UK'], ['us', 'US'], ['eu', 'Europe'], ['in', 'India']];
+  const chips = [['all', `All ${all.length}`], ['high', `High probability ${cnt((x) => x.tier === 'High')}`], ['short', `≤5 days ${cnt((x) => x.hold && x.hold.med <= 5)}`], ...(cnt((x) => x.held) ? [['held', 'Yours']] : []), ...(D.cache.themeIntel ? [['theme', `Theme tailwind ${cnt((x) => themeBackdrop(x.sym).some((t) => t.swing.score >= 10))}`]] : []), ['uk', 'UK'], ['us', 'US'], ['eu', 'Europe'], ['in', 'India']];
   const bar = `<div class="setbar">${chips.map(([k, l]) => `<button class="mchip ${(UI.setF || 'all') === k ? 'on' : ''}" data-act="setF" data-arg="${k}">${l}</button>`).join('')}</div>`;
   const regs = Object.entries(S.regimes || {}).map(([r, g]) => g ? `<span class="${g.up ? 'pos' : 'neg'}" title="${REG_LABEL[r]} index ${g.vs200 >= 0 ? 'above' : 'below'} its 200-day average by ${Math.abs(g.vs200).toFixed(1)}%">${REG_LABEL[r]} ${g.up ? '▲' : '▼'}</span>` : '').join(' ');
-  const rows = list.map((x) => `<tr class="click${x.tier === 'High' ? ' hi' : ''}" data-act="openSetup" data-arg="${esc(x.sym)}"><td><div class="col" style="min-width:0"><span class="row g8"><span class="t">${esc(x.name)}</span>${x.tier === 'High' ? '<span class="tierhi" title="High probability: blended win rate 60%+, positive average return, enough history, no results due in the holding window, market trend OK">HIGH</span>' : ''}${x.held ? '<b class="mine">HELD</b>' : ''}</span><span class="mono smuted">${esc(x.sym)} · ${REG_LABEL[x.region] || ''}</span></div></td>
+  const rows = list.map((x) => `<tr class="click${x.tier === 'High' ? ' hi' : ''}" data-act="openSetup" data-arg="${esc(x.sym)}"><td><div class="col" style="min-width:0"><span class="row g8"><span class="t">${esc(x.name)}</span>${x.tier === 'High' ? '<span class="tierhi" title="High probability: blended win rate 60%+, positive average return, enough history, no results due in the holding window, market trend OK">HIGH</span>' : ''}${x.held ? '<b class="mine">HELD</b>' : ''}</span><span class="mono smuted">${esc(x.sym)} · ${REG_LABEL[x.region] || ''}${themeTags(x.sym)}</span></div></td>
     <td><span class="chip ${SETUP_CLS[x.setup] || 'pb'}" title="${esc(SETUP_HELP[x.setup] || '')}">${esc(x.setup)}</span></td>
     <td>${spark(x.spark, 56, 20)}</td><td class="mono r">${fmtCcy(x.entry, x.currency)}</td>
     <td class="mono r neg">${fmtCcy(x.stop, x.currency)}<small>−${x.riskPct.toFixed(1)}%</small></td>
@@ -692,6 +692,7 @@ function setupModalHtml() {
       ${chart}
       <div class="kvgrid">${kv('Entry', fmtCcy(x.entry, x.currency), 'next open near this')}${kv('Stop', fmtCcy(x.stop, x.currency), '−' + x.riskPct.toFixed(1) + '%')}${kv(x.exit === 'ma5' ? 'Exit' : 'Target', fmtCcy(x.target, x.currency), x.exit === 'ma5' ? 'first close above the 5-day average' : '+' + (x.rr * x.riskPct).toFixed(1) + '% · 2R')}${kv('Win odds', Math.round(x.prob) + '%', 'blended record')}${kv('Avg per trade', (x.expR >= 0 ? '+' : '') + x.expR.toFixed(2) + 'R', 'after losers')}${kv('Hold', x.hold.med + ' days', `usually ${x.hold.lo}–${x.hold.hi}, at most ${x.hold.max}`)}</div>
       ${x.flags.length ? `<div class="warnbox">⚠ ${x.flags.map(esc).join(' · ')}</div>` : ''}
+      ${themeBackdropHtml(x.sym)}
       ${investHtml(swingInvestCtx(x))}
       <div class="grid2">
         <section class="card col g8"><span class="lbl">Track record · ${esc(x.setup)}</span><table class="tt trk"><thead><tr><th></th><th class="r">Trades</th><th class="r">Won</th><th class="r">Avg R</th></tr></thead><tbody>
@@ -872,6 +873,7 @@ const WIDGETS = {
   econ: { name: 'Economic calendar', html: () => econWidgetHtml(), span: 4 },
   macro: { name: 'Macro check', html: () => macroHtml(), span: 4 },
   sectors: { name: 'Sectors', html: () => sectorsHtml(), span: 12 },
+  themes: { name: 'Themes · long term & swing', html: () => themesHtml(), span: 12 },
   verse: { name: 'Daily verse', html: () => verseStrip(), span: 12 },
   alloc: { name: 'Allocation', html: () => allocationHtml(), span: 4, off: true },
   biz: { name: 'Businesses', html: () => bizWidgetHtml(), span: 4, off: true },
@@ -2155,8 +2157,10 @@ function renderOverlay() {
       <div class="help" style="padding:0 16px 14px">Claude briefing this month: $${(u.costUSD || 0).toFixed(4)} of $${Number(D.settings.aiMonthlyCapUSD || 0).toFixed(2)} cap</div></div>`;
   }
   if (UI.upd) h += updateHtml();
-  if (UI.setup) h += setupModalHtml();
+  if (UI.theme) h += themeModalHtml();
   if (UI.sector) h += sectorModalHtml();
+  if (UI.setup) h += setupModalHtml();
+  if (UI.stock) h += stockModalHtml();
   o.innerHTML = h;
   const m = $('#msgs'); if (m) m.scrollTop = m.scrollHeight;
 }
@@ -2204,7 +2208,7 @@ const ACT = {
   scrollTo: (id) => { const el = $('#w_' + id); if (el) el.scrollIntoView({ behavior: D.settings.reducedMotion ? 'auto' : 'smooth', block: 'center' }); },
   setF: (k) => { UI.setF = k; render(); },
   aumAll: () => { UI.aumAll = !UI.aumAll; render(); },
-  openSector: (k) => { UI.sector = k; UI.deepOpen = null; UI.deepAll = false; renderOverlay(); const R = (D.cache.sectorDeep || {})[k]; const now = ((D.cache.sectors || {}).list || []).find((x) => x.key === k); const changed = R && now && now.sig && (!R.sig || R.sig.stance !== now.sig.stance || R.sig.trendUp !== now.sig.trendUp); if (!R || changed || Date.now() - R.at > 24 * 3600e3) ACT.analyseSector(k); },
+  openSector: (k) => { UI.theme = null; UI.sector = k; UI.deepOpen = null; UI.deepAll = false; renderOverlay(); const R = (D.cache.sectorDeep || {})[k]; const now = ((D.cache.sectors || {}).list || []).find((x) => x.key === k); const changed = R && now && now.sig && (!R.sig || R.sig.stance !== now.sig.stance || R.sig.trendUp !== now.sig.trendUp); if (!R || changed || Date.now() - R.at > 24 * 3600e3) ACT.analyseSector(k); },
   closeSector: () => { UI.sector = null; renderOverlay(); },
   sectorScrim: (a, el, e) => { if (e.target === el) { UI.sector = null; renderOverlay(); } },
   deepOpen: (sym) => { UI.deepOpen = UI.deepOpen === sym ? null : sym; renderOverlay(); },
@@ -2420,7 +2424,9 @@ document.addEventListener('keydown', (e) => {
   if (!typing && e.key === '/' && !UI.pal) { e.preventDefault(); openPal(); return; }
   if (!typing && (e.key === 'h' || e.key === 'H') && !e.ctrlKey && !e.metaKey && !UI.pal) { setLook({ privacy: !look().privacy }); toast(look().privacy ? 'Amounts hidden · press H to show' : 'Amounts shown'); return; }
   if (e.key === 'Escape' && UI.upd) { closeUpdate(); return; }
+  if (e.key === 'Escape' && UI.stock) { UI.stock = null; renderOverlay(); return; }
   if (e.key === 'Escape' && UI.setup) { UI.setup = null; renderOverlay(); return; }
+  if (e.key === 'Escape' && UI.theme) { UI.theme = null; renderOverlay(); return; }
   if (e.key === 'Escape' && UI.sector) { UI.sector = null; renderOverlay(); return; }
   if (e.key === 'Enter' && UI.upd && e.target && e.target.closest && e.target.closest('#updform')) { saveUpdate(); return; }
   if (e.key === 'Escape') { if (UI.pal) closePal(); else if (UI.acct) { UI.acct = null; render(); } else if (UI.ai) { UI.ai = false; renderOverlay(); } return; }
@@ -3027,7 +3033,7 @@ function streetHtml(sym, { days = 252, currency = '', label = '' } = {}) {
     ${A.consensus ? `<div class="row g8"><b style="font-size:16px">${esc(A.consensus)}</b>${A.recMean != null ? `<span class="smuted mono">average rating ${A.recMean.toFixed(1)} (1 = strong buy, 5 = strong sell)</span>` : ''}</div>` : '<span class="smuted">No analyst rating published.</span>'}
     ${rbar}
     ${A.mean != null ? `<div class="kvgrid three"><div class="col"><span class="lbl">Lowest target</span><span class="mono">${fmtCcy(A.low, ccy)}</span><span class="smuted mono ${chgCls(A.lowUp)}" style="font-size:11px">${A.lowUp != null ? pct(A.lowUp) : ''}</span></div><div class="col"><span class="lbl">Average target</span><span class="mono" style="font-size:16px">${fmtCcy(A.mean, ccy)}</span><span class="mono ${chgCls(A.upside)}" style="font-size:11px">${pct(A.upside)} from ${fmtCcy(px, ccy)}</span></div><div class="col"><span class="lbl">Highest target</span><span class="mono">${fmtCcy(A.high, ccy)}</span><span class="smuted mono ${chgCls(A.highUp)}" style="font-size:11px">${A.highUp != null ? pct(A.highUp) : ''}</span></div></div>` : ''}
-    ${estRows ? `<table class="tt fin"><colgroup><col style="width:30%"><col><col><col><col></colgroup><thead><tr><th>Forecast</th><th class="r">EPS</th><th class="r">EPS growth</th><th class="r">Sales growth</th><th class="r">Analysts</th></tr></thead><tbody>${estRows}</tbody></table>` : ''}
+    ${estRows ? `<table class="tt fin"><colgroup><col style="width:22%"><col><col style="width:20%"><col style="width:20%"><col></colgroup><thead><tr><th>Forecast</th><th class="r">EPS</th><th class="r">EPS growth</th><th class="r">Sales growth</th><th class="r">Analysts</th></tr></thead><tbody>${estRows}</tbody></table>` : ''}
     <div class="smuted" style="font-size:12px">${up || dn ? `Forecast changes in the last 30 days: <b class="pos">${up} raised</b> · <b class="neg">${dn} cut</b>. ` : ''}${st.beats ? `Beat the forecast in ${st.beats.beat} of the last ${st.beats.of} quarters (average surprise ${pct(st.beats.avgSurprise)}).` : ''}</div>
     ${(st.changes || []).length ? `<div class="col g4">${st.changes.slice(0, 4).map((c) => `<span class="smuted" style="font-size:12px"><b>${esc(c.firm)}</b> ${esc(c.action === 'up' ? 'upgraded' : c.action === 'down' ? 'downgraded' : c.action === 'init' ? 'started at' : 'rated')} ${c.from && c.action !== 'init' ? esc(c.from) + ' → ' : ''}${esc(c.to)} · ${d(c.at)}</span>`).join('')}</div>` : ''}
   </section>`;
@@ -3035,7 +3041,7 @@ function streetHtml(sym, { days = 252, currency = '', label = '' } = {}) {
   const N = st.insiderNet || {};
   const owners = `<section class="card col g8"><span class="lbl">Who owns it · banks, funds &amp; insiders</span>
     <div class="kvgrid three"><div class="col"><span class="lbl">Institutions</span><span class="mono" style="font-size:16px">${st.instPct != null ? f1(st.instPct) + '%' : '—'}</span><span class="smuted" style="font-size:11px">${st.instCount ? Math.round(st.instCount).toLocaleString('en-GB') + ' holders' : 'of shares'}</span></div><div class="col"><span class="lbl">Insiders</span><span class="mono" style="font-size:16px">${st.insiderPct != null ? f1(st.insiderPct) + '%' : '—'}</span><span class="smuted" style="font-size:11px">directors &amp; staff</span></div><div class="col"><span class="lbl">Top holders</span><span class="mono" style="font-size:16px">${st.holdersAdding != null ? `<span class="pos">${st.holdersAdding}↑</span> <span class="neg">${st.holdersCutting}↓</span>` : '—'}</span><span class="smuted" style="font-size:11px">added / cut last filing</span></div></div>
-    ${(st.institutions || []).length ? `<table class="tt fin"><colgroup><col style="width:46%"><col><col><col></colgroup><thead><tr><th>Largest institutions</th><th class="r">Stake</th><th class="r">Change</th><th class="r">As of</th></tr></thead><tbody>${st.institutions.slice(0, 6).map((h) => `<tr><td>${esc(h.name)}</td><td class="mono r">${h.pct != null ? f1(h.pct, 2) + '%' : '—'}</td><td class="mono r ${chgCls(h.change)}">${h.change != null ? pct(h.change) : '—'}</td><td class="smuted r">${d(h.asOf)}</td></tr>`).join('')}</tbody></table>` : '<span class="smuted">No institutional holder list published for this company.</span>'}
+    ${(st.institutions || []).length ? `<table class="tt fin"><colgroup><col style="width:42%"><col><col><col style="width:18%"></colgroup><thead><tr><th>Largest institutions</th><th class="r">Stake</th><th class="r">Change</th><th class="r">As of</th></tr></thead><tbody>${st.institutions.slice(0, 6).map((h) => `<tr><td>${esc(h.name)}</td><td class="mono r">${h.pct != null ? f1(h.pct, 2) + '%' : '—'}</td><td class="mono r ${chgCls(h.change)}">${h.change != null ? pct(h.change) : '—'}</td><td class="smuted r">${h.asOf ? new Date(h.asOf).toLocaleDateString('en-GB', { month: 'short', year: '2-digit' }) : ''}</td></tr>`).join('')}</tbody></table>` : '<span class="smuted">No institutional holder list published for this company.</span>'}
     ${N.buys != null || N.sells != null ? `<div class="smuted" style="font-size:12px">Insider trades, last 6 months: <b class="pos">${N.buys || 0} buy${N.buys === 1 ? '' : 's'}</b>${N.buyShares ? ` (${big(N.buyShares)} shares)` : ''} · <b class="neg">${N.sells || 0} sell${N.sells === 1 ? '' : 's'}</b>${N.sellShares ? ` (${big(N.sellShares)} shares)` : ''}${N.netPct != null ? ` · net ${pct(N.netPct)} of insider shares` : ''}.</div>` : ''}
     ${(st.insiderTrades || []).filter((t) => t.kind === 'Buy' || t.kind === 'Sell').slice(0, 4).map((t) => `<span class="smuted" style="font-size:12px"><b class="${t.kind === 'Buy' ? 'pos' : 'neg'}">${t.kind}</b> ${esc(t.who)}${t.role ? ` (${esc(t.role)})` : ''} · ${big(t.shares)} shares${t.value ? ' · ' + big(t.value) + ' ' + esc(ccy.replace('GBp', 'GBP')) : ''} · ${d(t.at)}</span>`).join('')}
     <span class="help">Holdings come from quarterly filings (13F in the US, shareholder notices in the UK and Europe), so they can be up to three months old. Insider sales are often for tax or planned reasons; buys are the rarer signal.</span>
@@ -3048,7 +3054,7 @@ function streetHtml(sym, { days = 252, currency = '', label = '' } = {}) {
     <span class="help">The ranges assume the price keeps moving as much as it has over the past year, with no up or down bias. They are estimates of spread, not predictions. The past results are this stock's own history.</span>
   </section>`;
   return `<div class="col g12"><div class="row between"><span class="lbl">Research · ${esc(sym)}</span><span class="row g8"><span class="smuted" style="font-size:11px">Yahoo Finance · ${ago(I.at)}</span><button class="btn sm" data-act="researchRefresh" data-arg="${esc(sym)}" ${UI.resBusy && UI.resBusy[sym] ? 'disabled' : ''}>${UI.resBusy && UI.resBusy[sym] ? 'Loading…' : '↻'}</button></span></div>
-    ${(I.errors || []).length ? `<div class="help">Some data couldn't be loaded: ${esc(I.errors.join(' · '))}</div>` : ''}<div class="grid2">${analysts}${owners}</div>${ranges}</div>`;
+    ${(I.errors || []).length ? `<div class="help">Some data couldn't be loaded: ${esc(I.errors.join(' · '))}</div>` : ''}<div class="grid2">${analysts}${owners}</div>${flowCard(I)}${ranges}</div>`;
 }
 
 function streetChip(s) {
@@ -3058,6 +3064,18 @@ function streetChip(s) {
   if (s.adding != null && (s.adding || s.cutting)) bits.push(`${s.adding} top holders added · ${s.cutting} cut`);
   const n = s.insiderNet || {}; if ((n.buys || 0) + (n.sells || 0)) bits.push((n.buys || 0) > (n.sells || 0) ? `Insiders buying (${n.buys})` : `Insiders selling (${n.sells})`);
   return bits.length ? `<span class="smuted" style="font-size:10.5px">${esc(bits.join(' · '))}</span>` : '';
+}
+function flowCard(I) {
+  const F = I && I.flow; if (!F) return '';
+  const f2 = (v) => (v == null ? '—' : (Math.abs(v) < 0.005 ? 0 : v).toFixed(2));
+  const kv = (l, v, sub, cls = '') => `<div class="col"><span class="lbl">${l}</span><span class="mono ${cls}" style="font-size:16px">${v}</span><span class="smuted" style="font-size:11px">${sub}</span></div>`;
+  const read = [];
+  if (F.volTrend != null) read.push(F.volTrend > 1.3 ? 'trading much more than usual' : F.volTrend < 0.75 ? 'trading quietly' : 'normal volume');
+  if (F.upDown != null) read.push(F.upDown > 1.25 ? 'heavier volume on up days (buyers in control)' : F.upDown < 0.8 ? 'heavier volume on down days (sellers in control)' : 'balanced up/down volume');
+  if (F.rsi != null && (F.rsi > 70 || F.rsi < 30)) read.push(F.rsi > 70 ? 'overbought on RSI' : 'oversold on RSI');
+  return `<section class="card col g8"><span class="lbl">Trading volume &amp; money flow · last 20 days</span>
+    <div class="kvgrid">${kv('Volume vs norm', F.volTrend != null ? F.volTrend.toFixed(2) + '×' : '—', '20-day vs 100-day', F.volTrend > 1.15 ? 'pos' : '')}${kv('Up / down volume', f2(F.upDown), 'above 1 = buying pressure', F.upDown > 1.1 ? 'pos' : F.upDown < 0.9 ? 'neg' : '')}${kv('Money flow', f2(F.cmf), 'Chaikin, −1 to +1', F.cmf > 0.05 ? 'pos' : F.cmf < -0.05 ? 'neg' : '')}${kv('On-balance volume', F.obvTrend != null ? (F.obvTrend > 0 ? 'Rising' : 'Falling') : '—', '20-day direction', F.obvTrend > 0 ? 'pos' : F.obvTrend < 0 ? 'neg' : '')}${kv('RSI 14', F.rsi != null ? Math.round(F.rsi) : '—', '70+ stretched, 30− oversold')}${kv('Trend', `${F.above20 ? '▲' : '▼'} ${F.above50 ? '▲' : '▼'} ${F.above200 ? '▲' : '▼'}`, 'vs 20 · 50 · 200-day avg')}</div>
+    ${read.length ? `<span class="smuted" style="font-size:12px">Reading: ${esc(read.join('; '))}.</span>` : ''}</section>`;
 }
 // ---------- "Have you invested?" and tracked trades ----------
 const TRK = () => D.local.tracked || [];
@@ -3161,4 +3179,84 @@ Object.assign(ACT, {
     await saveTracked(TRK().map((t) => { if (t.id !== id) return t; const plan = { ...(t.plan || {}) }; plan.target = n('#trk-target'); if (plan.review && !plan.stop) plan.review = n('#trk-stop'); else plan.stop = n('#trk-stop'); return { ...t, units: n('#trk-units') || t.units, price: n('#trk-price') || t.price, plan }; }));
   },
   trkRemove: async (id) => { if (!confirm('Remove this trade from tracking?')) return; UI.trkEdit = null; await saveTracked(TRK().filter((t) => t.id !== id)); }
+});
+
+// ---------- Themes: news & policy from many outlets, volume & money flow, big investors — long term and swing ----------
+const TONE_CLS = (v) => (v == null ? 'neutral' : v >= 35 ? 'favour' : v >= 12 ? 'favour' : v > -12 ? 'neutral' : 'avoid');
+const intelList = () => ((D.cache.themeIntel || {}).list) || [];
+function themeBackdrop(sym) { return intelList().filter((t) => (t.members || []).some((m) => m.sym === sym)); }
+function themeTags(sym) { const T = themeBackdrop(sym); return T.length ? ' · ' + T.slice(0, 2).map((t) => `<span class="${t.swing.score >= 10 ? 'pos' : t.swing.score <= -10 ? 'neg' : ''}" title="${esc(t.name)} — swing: ${esc(t.swing.label)}, long term: ${esc(t.long.label)}">${esc(t.name.split(/[ &(:,]/)[0])}</span>`).join(' · ') : ''; }
+function scoreBar(v) { if (v == null) return '<span class="smuted">—</span>'; const w = Math.min(50, Math.abs(v) / 2); return `<span class="sbar"><span class="tbar"><i style="${v >= 0 ? 'left:50%' : `left:${50 - w}%`};width:${w}%;background:${v >= 0 ? 'var(--pos)' : 'var(--neg)'}"></i></span><small class="mono">${v > 0 ? '+' : ''}${v}</small></span>`; }
+function verdictChip(v, label) { return `<span class="sig ${TONE_CLS(v)}">${esc(label)}</span>`; }
+function themeBackdropHtml(sym) {
+  const T = themeBackdrop(sym); if (!T.length) return '';
+  return `<div class="card col g8"><span class="lbl">Theme backdrop</span>${T.map((t) => `<div class="row between wrap g8"><span><b class="click" data-act="openTheme" data-arg="${esc(t.id)}">${esc(t.name)}</b> <span class="smuted" style="font-size:12px">${esc((t.evidence.swing || []).slice(0, 2).join(' · '))}</span></span><span class="row g8"><span class="smuted" style="font-size:11px">Swing</span>${verdictChip(t.swing.score, t.swing.label)}<span class="smuted" style="font-size:11px">Long term</span>${verdictChip(t.long.score, t.long.label)}</span></div>`).join('')}<span class="help">The theme's news, volume and big-investor picture — context for this trade, not part of its backtested odds.</span></div>`;
+}
+function themesHtml() {
+  const I = D.cache.themeIntel; const busy = UI.themeBusy;
+  const right = `<button class="tpr linkbtn" data-act="themesRefresh">${busy ? 'Checking…' : 'Refresh'}</button>`;
+  if (!I) return panel('Themes · long term & swing', `<div class="empty" style="padding:14px">Reads news from GOV.UK, the FT, Reuters, Bloomberg, Sky, BBC, the Guardian, CNBC and more, checks trading volume and money flow across each theme's companies and funds, and what banks, funds and company directors have been buying or selling — then gives a long-term and a swing view for defence, power grids, AI, property, banks and 9 more themes. Runs by itself every 6 hours. <button class="linkbtn" data-act="themesRefresh">${busy ? 'Checking… (about 2 minutes)' : 'Check now'}</button></div>`, right, '', 'THME');
+  const sortK = UI.themeSort || 'long';
+  const L = intelList().slice().sort((a, b) => ((b[sortK] || {}).score ?? -999) - ((a[sortK] || {}).score ?? -999));
+  const f1 = (v) => (v == null ? '—' : v.toFixed(2) + '×');
+  const rows = L.map((t) => { const B = t.basket || {}, N = t.news || {}, H = t.flows || {}; return `<tr class="click" data-act="openTheme" data-arg="${esc(t.id)}"><td><span class="t">${esc(t.name)}</span></td>
+    <td>${verdictChip(t.long.score, t.long.label)}</td><td>${scoreBar(t.long.score)}</td><td>${verdictChip(t.swing.score, t.swing.label)}</td><td>${scoreBar(t.swing.score)}</td>
+    <td class="mono r ${N.tone30 > 10 ? 'pos' : N.tone30 < -10 ? 'neg' : ''}" title="${N.buzz ? N.buzz.month + ' stories from ' + N.outlets + ' outlets in 30 days' : ''}">${N.tone30 != null ? (N.tone30 > 0 ? '+' : '') + N.tone30 : '—'}<small>${N.buzz ? N.buzz.month + ' · ' + N.outlets + ' src' + (N.official ? ' · ' + N.official + ' gov' : '') : ''}</small></td>
+    <td class="mono r ${B.volTrend > 1.1 ? 'pos' : ''}">${f1(B.volTrend)}<small title="Volume on up days ÷ down days">${B.upDown != null ? 'up/down ' + B.upDown.toFixed(2) : ''}</small></td>
+    <td class="mono r">${H.adding + H.cutting ? `<span class="pos">${H.adding}↑</span> <span class="neg">${H.cutting}↓</span>` : '—'}<small>${H.up30 + H.down30 ? `forecasts ${H.up30}↑ ${H.down30}↓` : ''}</small></td>
+    <td class="mono r ${chgCls(B.rel1m)}">${B.rel1m != null ? pct(B.rel1m) : '—'}</td><td class="mono r ${chgCls(B.rel12m)}">${B.rel12m != null ? pct(B.rel12m) : '—'}</td></tr>`; }).join('');
+  const sortBtn = (k, l) => `<button class="mchip ${sortK === k ? 'on' : ''}" data-act="themeSort" data-arg="${k}">${l}</button>`;
+  return panel('Themes · long term & swing', `<div class="setbar">${sortBtn('long', 'Sort: long term')}${sortBtn('swing', 'Sort: swing')}</div>
+    <div style="overflow-x:auto"><table class="tt themetab"><colgroup><col style="width:19%"><col style="width:10%"><col style="width:9%"><col style="width:13%"><col style="width:9%"><col style="width:10%"><col style="width:10%"><col style="width:10%"><col style="width:5%"><col style="width:5%"></colgroup>
+    <thead><tr><th>Theme</th><th colspan="2">Long term · months</th><th colspan="2">Swing · days to weeks</th><th class="r" title="News tone, −100 to +100: stories weighted by how authoritative the outlet is, government policy, how many outlets carry it, and how recent">News tone</th><th class="r" title="Trading volume vs its 100-day norm, and volume on up days vs down days">Volume</th><th class="r" title="Top institutional holders (banks, funds, asset managers) that added vs cut in their last filing, and analyst forecast changes in 30 days">Big investors</th><th class="r">1M vs world</th><th class="r">12M vs world</th></tr></thead><tbody>${rows}</tbody></table></div>
+    <div class="help" style="padding:8px 12px">News from ${I.outlets} outlets incl. GOV.UK, FT, Reuters, Bloomberg, Sky, BBC, Guardian, CNBC · prices and volume: Yahoo Finance · holdings: quarterly filings (up to 3 months old) · checked ${ago(I.at)}. Click a theme for the evidence and its stocks. A research aid, not advice.</div>`, right, '', 'THME');
+}
+function themeModalHtml() {
+  const t = intelList().find((x) => x.id === UI.theme); if (!t) return '';
+  const N = t.news || {}, H = t.flows || {};
+  const part = (p) => `<div class="row between g8" style="font-size:12px"><span>${esc(p.label)} <small class="smuted">${Math.round(p.w * 100)}%</small></span>${p.value == null ? '<span class="smuted">no data</span>' : scoreBar(Math.round(Math.max(-1, Math.min(1, p.value)) * 100))}</div>`;
+  const side = (title, v, ev) => `<section class="card col g8"><div class="row between"><span class="lbl">${title}</span>${verdictChip(v.score, v.label)}</div><div class="row g8" style="align-items:baseline"><b class="mono" style="font-size:22px">${v.score == null ? '—' : (v.score > 0 ? '+' : '') + v.score}</b><span class="smuted" style="font-size:11px">of ±100 · ${Math.round((v.coverage || 0) * 100)}% of the evidence available</span></div>${(v.parts || []).map(part).join('')}<ul class="rsn">${ev.map((e) => `<li>${esc(e)}</li>`).join('')}</ul></section>`;
+  const story = (x) => `<a class="story" ${x.link ? `data-act="openExt" data-arg="${esc(x.link)}"` : ''}><span>${x.official ? '<b class="srcgov">OFFICIAL</b> ' : x.policy ? '<b class="srcpol">POLICY</b> ' : ''}${esc(x.title)} <span class="${x.tone > 0 ? 'pos' : x.tone < 0 ? 'neg' : 'smuted'}" title="Headline tone">${x.tone > 0 ? '▲' : x.tone < 0 ? '▼' : '•'}</span></span><small>${esc(x.sources.join(', '))}${x.sources.length > 1 ? ` · ${x.sources.length} outlets` : ''} · ${ago(x.at)}</small></a>`;
+  const setups = ((D.cache.setups || {}).list || []).filter((x) => (t.members || []).some((m) => m.sym === x.sym));
+  const f2 = (v) => (v == null ? '—' : (Math.abs(v) < 0.005 ? 0 : v).toFixed(2));
+  const mrows = (t.members || []).filter((m) => m.flow).sort((a, b) => (b.flow.r1m ?? -999) - (a.flow.r1m ?? -999)).map((m) => { const F = m.flow, S = m.street; const su = setups.find((x) => x.sym === m.sym); return `<tr class="click" data-act="openStock" data-arg="${esc(m.sym)}"><td><div class="col" style="min-width:0"><span class="row g8"><span class="t">${esc(m.name)}</span>${su ? `<span class="chip ${SETUP_CLS[su.setup] || 'pb'}" title="Swing setup today">${esc(su.setup)}</span>` : ''}</span><span class="smuted" style="font-size:11px">${esc(m.sym)} · ${REGION_FLAG[m.region] || ''}</span></div></td>
+    <td class="mono r ${chgCls(F.r1m)}">${F.r1m != null ? pct(F.r1m) : '—'}</td><td class="mono r ${chgCls(F.r12m)}">${F.r12m != null ? pct(F.r12m) : '—'}</td><td class="r">${F.above50 ? '<span class="pos">▲</span>' : '<span class="neg">▼</span>'}${F.above200 ? '<span class="pos">▲</span>' : '<span class="neg">▼</span>'}</td>
+    <td class="mono r ${F.volTrend > 1.15 ? 'pos' : ''}">${F.volTrend != null ? F.volTrend.toFixed(2) + '×' : '—'}</td><td class="mono r ${F.upDown > 1.1 ? 'pos' : F.upDown < 0.9 ? 'neg' : ''}">${f2(F.upDown)}</td><td class="mono r ${F.cmf > 0.05 ? 'pos' : F.cmf < -0.05 ? 'neg' : ''}">${f2(F.cmf)}</td><td class="mono r">${Math.round(F.rsi)}</td>
+    <td class="mono r">${S ? `${S.instPct != null ? S.instPct.toFixed(0) + '% ' : ''}<small><span class="pos">${S.adding}↑</span> <span class="neg">${S.cutting}↓</span></small>` : '<span class="smuted">—</span>'}</td></tr>`; }).join('');
+  const erows = (t.etfs || []).filter((e) => e.flow).map((e) => `<tr><td>${esc(e.name)} <small class="smuted mono">${esc(e.sym)}</small></td><td class="mono r ${chgCls(e.flow.r1m)}">${pct(e.flow.r1m)}</td><td class="mono r ${chgCls(e.flow.r12m)}">${e.flow.r12m != null ? pct(e.flow.r12m) : '—'}</td><td class="mono r">${e.flow.volTrend != null ? e.flow.volTrend.toFixed(2) + '×' : '—'}</td><td class="mono r">${f2(e.flow.upDown)}</td><td class="mono r">${e.flow.dollarVol ? '$' + (e.flow.dollarVol / 1e6).toFixed(0) + 'm/day' : '—'}</td></tr>`).join('');
+  const inst = (H.active || []).map((o) => `<tr><td>${esc(o.name)} <small class="smuted">${esc(o.kind)}</small></td><td class="mono r pos">${o.added}</td><td class="mono r neg">${o.cut}</td><td class="smuted" style="font-size:11px">${esc(o.names.slice(0, 6).join(' '))}</td></tr>`).join('');
+  return `<div class="scrim" data-act="themeScrim"><div class="modal fade secmodal" role="dialog" aria-label="${esc(t.name)} theme">
+    <div class="row between" style="padding:16px 20px;border-bottom:1px solid var(--line)"><div class="col g4"><span style="font:500 20px var(--head)">${esc(t.name)}</span><span class="smuted mono">${(t.members || []).length} UK, European &amp; US companies · ${(t.etfs || []).map((e) => e.sym).join(', ')} · checked ${ago((D.cache.themeIntel || {}).at)}</span></div>
+    <div class="row g8">${(t.sectors || []).slice(0, 1).map((k) => `<button class="btn sm" data-act="openSector" data-arg="${esc(k)}">Sector deep-dive</button>`).join('')}<button class="btn iconbtn" data-act="closeTheme" aria-label="Close">✕</button></div></div>
+    <div class="col" style="padding:16px 20px;overflow:auto;gap:14px">
+      <div class="grid2">${side('Long term · months to years', t.long, (t.evidence || {}).long || [])}${side('Swing · days to weeks', t.swing, (t.evidence || {}).swing || [])}</div>
+      <div class="grid2"><section class="card col g8"><span class="lbl">News &amp; policy · strongest stories first</span>${(N.stories || []).length ? N.stories.slice(0, 8).map(story).join('') : '<span class="smuted">No stories in the last 30 days.</span>'}<span class="help">Weighted: official sources (GOV.UK, NATO, central banks) ×3, FT / Reuters / Bloomberg / WSJ ×2, Sky / BBC / Guardian / CNBC ×1.5, company press releases ×0.5; government policy ×1.5; the same story in several outlets counts more; older stories fade (half-life 7 days). Tone is read from the headline.</span></section>
+      <section class="card col g8"><span class="lbl">Banks, funds &amp; asset managers · last filings</span>${inst ? `<table class="tt fin"><colgroup><col style="width:42%"><col style="width:12%"><col style="width:12%"><col></colgroup><thead><tr><th>Investor</th><th class="r">Added</th><th class="r">Cut</th><th>Where</th></tr></thead><tbody>${inst}</tbody></table>` : '<span class="smuted">No holder changes found yet — filings load weekly.</span>'}
+        <div class="smuted" style="font-size:12px">${H.covered ? `${H.covered} companies checked · directors ${H.insiderBuys} buys / ${H.insiderSells} sells (6 months) · analysts ${H.ratings.buy} buy, ${H.ratings.hold} hold, ${H.ratings.sell} sell` : ''}</div>
+        <span class="help">From 13F filings (US) and shareholder notices — up to 3 months old, so this shows positioning, not today's trades.</span></section></div>
+      ${erows ? `<section class="card col g8"><span class="lbl">Theme funds · where money is flowing</span><table class="tt fin"><thead><tr><th>Fund</th><th class="r">1 month</th><th class="r">12 months</th><th class="r">Volume vs norm</th><th class="r">Up/down volume</th><th class="r">Traded</th></tr></thead><tbody>${erows}</tbody></table></section>` : ''}
+      <section class="col g8"><span class="lbl">Theme stocks · click one for research and to track it</span><div style="overflow-x:auto"><table class="tt themestk"><colgroup><col style="width:28%"><col><col><col><col><col><col><col><col style="width:14%"></colgroup><thead><tr><th>Company</th><th class="r">1M</th><th class="r">12M</th><th class="r" title="Above the 50-day and 200-day averages">50d 200d</th><th class="r" title="20-day volume vs 100-day">Volume</th><th class="r" title="Volume on up days ÷ volume on down days, 20 days. Above 1 = buying pressure">Up/down</th><th class="r" title="Chaikin money flow, 20 days: where each day closed in its range, weighted by volume. Above 0 = accumulation">Money flow</th><th class="r">RSI</th><th class="r">Institutions</th></tr></thead><tbody>${mrows}</tbody></table></div></section>
+      <div class="help">The long-term view weights news &amp; policy 25%, big investors 25%, analysts 20%, the 12-month trend 20% and director buying 10%. The swing view weights the 1-month move 30%, volume &amp; money flow 30%, breadth 20% and this week's news 20%. Missing parts are left out, not guessed. Evidence to weigh up, not a recommendation.</div>
+    </div></div></div>`;
+}
+function stockModalHtml() {
+  const sym = UI.stock; const m = intelList().flatMap((t) => t.members || []).find((x) => x.sym === sym) || { sym, name: sym };
+  const I = stockInfo(sym); ensureResearch(sym);
+  const ccy = (I && I.currency) || (m.flow && m.flow.currency) || ''; const price = (I && I.price) || (m.flow && m.flow.price);
+  const ctx = longInvestCtx({ sym, name: m.name, currency: ccy, price, f: (I && I.f) || {} }, themeBackdrop(sym).map((t) => t.name).join(', ') || 'Theme');
+  ctx.source = 'Theme · ' + (themeBackdrop(sym)[0] || {}).name;
+  return `<div class="scrim" data-act="stockScrim"><div class="modal fade setmodal" role="dialog" aria-label="${esc(m.name)}">
+    <div class="row between" style="padding:16px 20px;border-bottom:1px solid var(--line)"><div class="col g4"><span style="font:500 19px var(--head)">${esc(m.name)}</span><span class="smuted mono">${esc(sym)}${price ? ' · ' + fmtCcy(price, ccy) : ''}</span></div><button class="btn iconbtn" data-act="closeStock" aria-label="Close">✕</button></div>
+    <div class="col" style="padding:16px 20px;overflow:auto;gap:14px">${themeBackdropHtml(sym)}${investHtml(ctx)}${streetHtml(sym, { days: 252, currency: ccy })}
+      <div class="row g8 wrap"><button class="btn primary" data-act="openExt" data-arg="${esc(tvUrl(sym))}">Chart in TradingView</button><button class="btn" data-act="pickSym" data-arg="${esc(sym)}">Chart in YASH</button><button class="btn" data-act="watchAdd" data-arg="${esc(sym)}">${(D.settings.watchlist || []).includes(sym) ? 'On your watchlist' : 'Add to watchlist'}</button></div></div></div></div>`;
+}
+Object.assign(ACT, {
+  openTheme: (id) => { UI.theme = id; UI.setup = null; UI.stock = null; renderOverlay(); },
+  closeTheme: () => { UI.theme = null; renderOverlay(); },
+  themeScrim: (a, el, e) => { if (e.target === el) { UI.theme = null; renderOverlay(); } },
+  themeSort: (k) => { UI.themeSort = k; render(); },
+  openStock: (sym) => { if (((D.cache.setups || {}).list || []).some((x) => x.sym === sym)) { ACT.openSetup(sym); return; } UI.stock = sym; UI.invest = null; renderOverlay(); },
+  closeStock: () => { UI.stock = null; renderOverlay(); },
+  stockScrim: (a, el, e) => { if (e.target === el) { UI.stock = null; renderOverlay(); } },
+  themesRefresh: async () => { if (UI.themeBusy) return; UI.themeBusy = true; render(); toast('Checking themes — about 2 minutes'); const r = await window.yash.syncThemes(); UI.themeBusy = false; if (r.ok) { const st = await window.yash.getState(); if (st.ok) D = st.data; toast(`${r.data.count} themes checked · news from ${r.data.outlets} outlets`); } else toast('Couldn\'t check themes: ' + r.error); render(); renderOverlay(); }
 });
