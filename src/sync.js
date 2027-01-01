@@ -85,7 +85,8 @@ async function syncFinance() {
   for (const a of t212) {
     try {
       const r = await finance.trading212({ key: store.secret('t212Key:' + a.id), secret: store.secret('t212Secret:' + a.id), acctId: a.id, label: a.label });
-      accounts.push(r.account); t212Pos.push(...r.positions); t212Div += r.dividends12m; t212Any = true;
+      if (a.owner) { r.account.owner = a.owner; r.account.excludeNW = true; r.account.type = r.account.type + ' · ' + a.owner; }   // an account you manage for someone else
+      accounts.push(r.account); t212Pos.push(...r.positions); if (!a.owner) t212Div += r.dividends12m; t212Any = true;
       setStatus('t212:' + a.id, true, `${r.positions.length} positions`);
     } catch (e) {
       setStatus('t212:' + a.id, false, e.message);
@@ -183,8 +184,11 @@ function netWorth() {
 function applyImports() {
   const c = store.cache(); const L = store.local();
   const accounts = (c.accounts || []).filter((a) => !a.csv);
-  const positions = (c.positions || []).filter((p) => !String(p.acct).startsWith('csv:'));
-  const familyPositions = [];   // Mum's SIPP: kept apart so it never mixes into your holdings
+  // Accounts you manage for someone else (Mum's SIPP, ISAs you run for family) are kept apart so they never mix into your holdings.
+  const famIds = new Set(accounts.filter((a) => a.excludeNW).map((a) => a.id));
+  const allPos = (c.positions || []).filter((p) => !String(p.acct).startsWith('csv:'));
+  const positions = allPos.filter((p) => !famIds.has(p.acct));
+  const familyPositions = [...allPos.filter((p) => famIds.has(p.acct)), ...(c.familyPositions || []).filter((p) => famIds.has(p.acct) && !String(p.acct).startsWith('csv:'))].filter((p, i, arr) => arr.findIndex((q) => q.acct === p.acct && q.ticker === p.ticker) === i);
   const quotes = c.quotes || {}, prices = c.prices || {};
   const priceOf = (s) => { const q = quotes[s]; if (q && q.price) return { price: q.price, currency: q.currency || (prices[s] || {}).currency }; const p = prices[s]; return p && p.bars && p.bars.length ? { price: p.bars[p.bars.length - 1].c, currency: p.currency } : null; };
   for (const [id, imp] of Object.entries(L.imports || {})) {
@@ -300,7 +304,7 @@ async function earningsFor(syms) {
 
 async function syncResearch() {
   const c = store.cache();
-  const holdings = Array.from(new Set((c.positions || []).filter((p) => p.ysym && p.kind !== 'crypto' && !/-(USD|GBP|EUR)$/.test(p.ysym)).map((p) => p.ysym)));
+  const holdings = Array.from(new Set([...(c.positions || []), ...(c.familyPositions || [])].filter((p) => p.ysym && p.kind !== 'crypto' && !/-(USD|GBP|EUR)$/.test(p.ysym)).map((p) => p.ysym)));
   const watch = (store.settings().watchlist || []).filter((s) => /^[A-Z0-9.&-]+$/.test(s) && !/=|\^/.test(s));
   const ideas = (((c.setups || {}).list) || []).map((x) => x.sym);
   const tracked = trackedOpen().map((t) => t.sym);
@@ -481,14 +485,25 @@ async function syncGold() {
     closes: bars.slice(-90).map((b) => ({ t: b.t, c: b.c }))
   } });
 }
+const econcal = require('./econcal');
 async function syncEconCalendar() {
-  const r = await fetch('https://nfs.faireconomy.media/ff_calendar_thisweek.json', { signal: AbortSignal.timeout(15000) });
-  if (!r.ok) throw new Error('Calendar ' + r.status);
-  const list = await r.json();
-  const events = (Array.isArray(list) ? list : []).filter((e) => e && (e.impact === 'High' || (e.impact === 'Medium' && ['USD', 'GBP', 'EUR'].includes(e.country))))
-    .map((e) => ({ t: Date.parse(e.date), title: String(e.title || '').slice(0, 80), ccy: String(e.country || ''), impact: e.impact, forecast: String(e.forecast || ''), previous: String(e.previous || '') }))
-    .filter((e) => isFinite(e.t)).sort((a, b) => a.t - b.t);
-  store.setCache({ econ: { at: Date.now(), events } });
+  // Live week (with forecasts) + next week where available, merged with the official 2027 central-bank and data dates,
+  // so the calendar is never empty (e.g. over Christmas and New Year, when the live feed is nearly blank).
+  const live = []; const errors = [];
+  for (const wk of ['thisweek', 'nextweek']) {
+    try {
+      const r = await fetch(`https://nfs.faireconomy.media/ff_calendar_${wk}.json`, { signal: AbortSignal.timeout(15000), headers: { 'User-Agent': 'Mozilla/5.0 YASH-HQ' } });
+      if (!r.ok) throw new Error(`${wk} ${r.status}`);
+      const list = await r.json();
+      live.push(...(Array.isArray(list) ? list : []).filter((e) => e && (e.impact === 'High' || (e.impact === 'Medium' && ['USD', 'GBP', 'EUR'].includes(e.country))))
+        .map((e) => ({ t: Date.parse(e.date), title: String(e.title || '').slice(0, 80), ccy: String(e.country || ''), impact: e.impact, forecast: String(e.forecast || ''), previous: String(e.previous || '') })));
+    } catch (e) { if (wk === 'thisweek') errors.push(e.message); }
+  }
+  const seen = new Set();
+  const uniq = live.filter((e) => isFinite(e.t) && !seen.has(e.t + e.title) && seen.add(e.t + e.title));
+  const events = econcal.merge(uniq, econcal.fixedEvents(), Date.now(), 75);
+  store.setCache({ econ: { at: Date.now(), events, liveOk: !errors.length, live: uniq.length } });
+  setStatus('econ', true, errors.length ? `Official dates only (live calendar unavailable: ${errors[0]})` : `${uniq.length} live releases + official central bank and data dates`);
 }
 
 // UK tax year (6 April to 5 April) containing time t.
@@ -693,7 +708,7 @@ function computePerf() {
   });
   // Family accounts (Mum's SIPP) get their own figures and stay out of your totals.
   const accounts = all.filter((a) => !a.family), family = all.filter((a) => a.family);
-  if (!accounts.length) { store.setCache({ perf: null }); return; }
+  if (!accounts.length && !family.length) { store.setCache({ perf: null }); return; }
   const fxFor = (ccy) => { const k = `GBP${ccy}=X`; return prices[k] ? prices[k].bars : null; };
   const benchmarks = {};
   for (const [sym, name] of Object.entries(BENCHMARKS)) {
@@ -701,8 +716,17 @@ function computePerf() {
     const cur = String(b.currency || '');
     benchmarks[sym] = { name, bars: b.bars, fx: /^GB[Pp]$|^GBX$/i.test(cur) || !cur ? null : fxFor(cur.toUpperCase()) };
   }
-  const r = perf.compute({ accounts, prices, fxFor, spx, quotes: c.quotes || {}, benchmarks });
-  if (family.length) { const f = perf.compute({ accounts: family, prices, fxFor, spx, quotes: c.quotes || {} }); for (const a of family) r.groups[a.id] = f.groups[a.id]; r.familyHoldings = f.holdings; }
+  const r = accounts.length ? perf.compute({ accounts, prices, fxFor, spx, quotes: c.quotes || {}, benchmarks }) : { groups: {}, spx: {}, holdings: {}, contrib: {}, series: [], benchSeries: {}, bench: {}, monthly: [], checks: {}, starts: {}, method: 'trades' };
+  if (family.length) {
+    // Accounts you manage for someone else: all of them together, and each on its own, with the same benchmarks as yours.
+    const slim = (x) => ({ groups: { all: x.groups.all }, spx: x.spx, spxSince: x.spxSince, bench: x.bench, series: x.series, benchSeries: x.benchSeries, monthly: x.monthly, contrib: x.contrib, checks: x.checks, unpriced: x.unpriced });
+    const f = perf.compute({ accounts: family, prices, fxFor, spx, quotes: c.quotes || {}, benchmarks });
+    for (const a of family) r.groups[a.id] = f.groups[a.id];
+    r.familyHoldings = f.holdings; r.familyContrib = f.contrib;
+    r.managed = { all: slim(f) };
+    if (family.length > 1) for (const a of family) { try { r.managed[a.id] = slim(perf.compute({ accounts: [a], prices, fxFor, spx, quotes: c.quotes || {}, benchmarks })); } catch (e) { /* that account alone */ } }
+    else r.managed[family[0].id] = r.managed.all;
+  }
   r.historyReady = accounts.every((a) => a.id.startsWith('csv:') || (hist[a.id] && hist[a.id].at) || ((c.snaphist || {})[a.id] && c.snaphist[a.id].at));
   if (store.settings().investingSince) { const t = new Date(store.settings().investingSince).getTime(); const p0 = perf.closeAt(spx, t); if (p0) { r.spx.all = (spx[spx.length - 1].c / p0 - 1) * 100; r.spxSince = t; } }
   store.setCache({ perf: r });

@@ -730,12 +730,44 @@ function researchHtml() {
 }
 
 // ---------- Economic calendar ----------
+// Company results for what you hold (incl. accounts you manage), tracked trades and your watchlist.
+function resultsEvents() {
+  const B = (D.cache.research || {}).bySym || {}; const now = Date.now();
+  const val = {}; for (const p of [...(D.cache.positions || []), ...(D.cache.familyPositions || [])]) if (p.ysym) val[p.ysym] = (val[p.ysym] || 0) + (Number(p.value) || 0);
+  const tracked = new Set((D.local.tracked || []).filter((t) => !t.closed).map((t) => t.sym)); const watch = new Set(D.settings.watchlist || []);
+  return Object.entries(B).filter(([s, i]) => i && i.earnings && i.earnings > now - 864e5 && i.earnings < now + 75 * 864e5 && !/ETF|MUTUALFUND/i.test(i.type || '') && (val[s] || tracked.has(s) || watch.has(s)))
+    .map(([s, i]) => ({ t: i.earnings, dateOnly: true, title: `${i.name || s} results`, sym: s, ccy: '', kind: 'results', impact: val[s] > 1000 ? 'High' : 'Medium', held: val[s] || 0, why: val[s] ? 'held' : tracked.has(s) ? 'tracked' : 'watchlist', estimated: i.earningsEstimated, source: 'Yahoo Finance' }))
+    .sort((a, b) => b.held - a.held).slice(0, 25);
+}
+function calendarEvents() { return [...((D.cache.econ || {}).events || []), ...resultsEvents()].sort((a, b) => a.t - b.t); }
+function econRows(list, now) {
+  let last = '';
+  return list.map((e) => {
+    const day = new Date(e.t).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
+    const head = day !== last ? `<tr class="dayrow"><td colspan="3">${day}${new Date(e.t).toDateString() === new Date(now).toDateString() ? ' · today' : ''}</td></tr>` : ''; last = day;
+    const tag = e.kind === 'central' ? '<span class="chip ev-cb">Central bank</span>' : e.kind === 'results' ? `<span class="chip ev-co">Results</span>` : '<span class="chip ev-da">Data</span>';
+    const right = e.kind === 'results' ? `${e.held ? 'you hold ' + gbp(e.held) : esc(e.why)}${e.estimated ? ' · date estimated' : ''}` : `${e.forecast ? 'f ' + esc(e.forecast) : ''}${e.previous ? ' · p ' + esc(e.previous) : ''}${!e.forecast && !e.previous && e.official ? esc(e.source) : ''}`;
+    return `${head}<tr${e.t < now - 36e5 && !e.dateOnly ? ' class="dim"' : ''}${e.sym ? ` class="click" data-act="openStock" data-arg="${esc(e.sym)}"` : ''}><td class="mono nb" style="width:64px">${e.dateOnly ? '<span class="smuted">—</span>' : hm(e.t)}</td><td>${tag} ${e.ccy ? `<b>${esc(e.ccy)}</b> ` : ''}${esc(e.title)}${e.impact === 'High' && e.kind !== 'results' ? ' <span class="imp-dot" title="High impact"></span>' : ''}</td><td class="mono r smuted" style="font-size:11px">${right}</td></tr>`;
+  }).join('');
+}
+function econHtml(max = 12, days = 7) {
+  const now = Date.now(); const up = calendarEvents().filter((e) => e.kind !== 'results' && e.t >= now - 3600e3 && e.t < now + days * 864e5).slice(0, max);
+  if (!up.length) return '<span class="empty">No major releases in the next week.</span>';
+  return `<table class="tt econt"><tbody>${econRows(up, now)}</tbody></table>`;
+}
 function econWidgetHtml() {
-  const E = (D.cache.econ || {}).events || []; const f = UI.ecoF || 'all';
-  const list = E.filter((e) => f === 'all' || e.ccy === f);
-  const seg = `<div class="mini-seg">${['all', 'USD', 'GBP', 'EUR'].map((k) => `<button class="${f === k ? 'on' : ''}" data-act="ecoF" data-arg="${k}">${k === 'all' ? 'All' : k}</button>`).join('')}</div>`;
-  const saveE = D.cache.econ; D.cache.econ = { ...(saveE || {}), events: list }; const body = econHtml(10); D.cache.econ = saveE;
-  return panel('Economic calendar', `<div style="padding:2px 0">${body}</div><div class="smuted" style="padding:8px 12px">This week's high-impact releases (and medium for the US, UK and euro area), your local time. f = forecast, p = previous.</div>`, seg, '', 'ECO');
+  const now = Date.now(); const f = UI.ecoF || 'all'; const k = UI.ecoK || 'all'; const days = k === 'central' ? 75 : (UI.ecoDays || 14);   // central banks meet every ~6 weeks: always show the next ones
+  const all = calendarEvents();
+  const list = all.filter((e) => (k === 'all' || e.kind === k) && (f === 'all' || e.ccy === f || (e.kind === 'results' && f === 'all')) && e.t >= now - 3 * 3600e3 && e.t < now + days * 864e5);
+  const nd = (() => { const o = {}; for (const [ccy, n] of [['GBP', 'BoE'], ['USD', 'Fed'], ['EUR', 'ECB']]) { const e = all.find((x) => x.ccy === ccy && x.kind === 'central' && /decision/i.test(x.title) && !/no rate decision/i.test(x.title) && x.t > now - 2 * 36e5); if (e) o[n] = e; } return o; })();
+  const bank = ((D.cache.rates || {}).bank || {}).v;
+  const strip = Object.keys(nd).length ? `<div class="nextcb">${Object.entries(nd).map(([n, e]) => { const dd = Math.ceil((e.t - now) / 864e5); return `<div class="col"><span class="lbl">${n}${n === 'BoE' && bank != null ? ` · now ${bank}%` : ''}</span><b class="mono">${new Date(e.t).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })} ${hm(e.t)}</b><span class="smuted" style="font-size:11px">${dd <= 0 ? 'today' : dd === 1 ? 'tomorrow' : 'in ' + dd + ' days'}${/projections|Report/.test(e.title) ? ' · with forecasts' : ''}</span></div>`; }).join('')}</div>` : '';
+  const kinds = [['all', 'All'], ['central', 'Central banks'], ['data', 'Economic data'], ['results', 'Company results']];
+  const seg = `<div class="mini-seg">${['all', 'USD', 'GBP', 'EUR'].map((x) => `<button class="${f === x ? 'on' : ''}" data-act="ecoF" data-arg="${x}">${x === 'all' ? 'All' : x}</button>`).join('')}</div>`;
+  const kbar = `<div class="setbar">${kinds.map(([x, l]) => `<button class="mchip ${k === x ? 'on' : ''}" data-act="ecoK" data-arg="${x}">${l} <span class="smuted">${all.filter((e) => (x === 'all' || e.kind === x) && e.t >= now - 3 * 3600e3 && e.t < now + (x === 'central' ? 75 : (UI.ecoDays || 14)) * 864e5).length}</span></button>`).join('')}</div>`;
+  const E = D.cache.econ || {};
+  const body = list.length ? `<table class="tt econt"><tbody>${econRows(list.slice(0, days > 14 ? 80 : 22), now)}</tbody></table>` : `<div class="empty" style="padding:12px">${k === 'results' ? 'No results dates for your holdings in this window yet — they load with the research sync.' : 'Nothing in this window.'}</div>`;
+  return panel('Economic calendar', `${strip}${kbar}<div style="padding:2px 0">${body}</div><div class="row between wrap g8" style="padding:8px 12px"><span class="smuted" style="font-size:11px">UK time. Central bank and headline data dates from the Bank of England, Federal Reserve, ECB, US BLS and ONS; ${E.liveOk === false ? 'the live weekly calendar is unavailable right now, so forecasts are missing' : 'forecasts (f) and previous (p) from the live weekly calendar'}; results dates from Yahoo Finance. Click a company for its research.</span><button class="linkbtn" data-act="ecoDays">${days < 60 ? 'Show 2 months' : 'Show 2 weeks'}</button></div>`, seg, '', 'ECO');
 }
 
 // ---------- Sectors ----------
@@ -1977,7 +2009,7 @@ function newsCard() {
 function t212Card() {
   const list = D.settings.t212Accounts || [];
   return `<section class="card conn" style="grid-column:1 / -1"><div class="row between"><div class="row g12">${logo({ name: 'Trading 212', logo: 'trading212.com' }, 40)}<div class="col g4"><span style="font:500 17px var(--head)">Trading 212</span><span class="muted" style="font-size:12px">${list.filter((a) => D.secrets['t212Key:' + a.id]).length} of ${list.length} accounts connected · each account needs its own API key</span></div></div>${list.length < 6 ? '<button class="btn" data-act="addT212">Add account</button>' : ''}</div>
-    <div class="grid2">${list.map((a) => `<div class="t212acct conn" data-t212="${esc(a.id)}"><div class="field"><label for="t212l_${esc(a.id)}">Account name</label><input type="text" id="t212l_${esc(a.id)}" data-t212label="1" value="${esc(a.label)}"></div>${sec('t212Key:' + a.id, 'API key')}${sec('t212Secret:' + a.id, 'API secret')}
+    <div class="grid2">${list.map((a) => `<div class="t212acct conn" data-t212="${esc(a.id)}"><div class="field"><label for="t212l_${esc(a.id)}">Account name</label><input type="text" id="t212l_${esc(a.id)}" data-t212label="1" value="${esc(a.label)}"></div><div class="field"><label for="t212o_${esc(a.id)}">Whose account? <span class="smuted">(leave blank if it's yours — a name like “Dad” makes it a managed account on the AUM tab, kept out of your net worth)</span></label><input type="text" id="t212o_${esc(a.id)}" data-t212owner="1" value="${esc(a.owner || '')}" placeholder="Yours"></div>${sec('t212Key:' + a.id, 'API key')}${sec('t212Secret:' + a.id, 'API secret')}
       <div class="row g8 wrap"><button class="btn primary" data-act="saveT212" data-arg="${esc(a.id)}">Save &amp; test</button>${D.secrets['t212Key:' + a.id] ? `<button class="btn danger" data-act="disconnect" data-arg="t212:${esc(a.id)}">Disconnect</button>` : ''}<button class="btn" data-act="removeT212" data-arg="${esc(a.id)}">Remove</button></div>${statusLine(['t212:' + a.id])}</div>`).join('')}</div>
     <details class="help"><summary style="cursor:pointer">How to get these</summary><ol><li>In the Trading 212 app, switch to the account (your Stocks ISA, or one of your Invest accounts).</li><li>Settings → <b>API (Beta)</b> → Generate API key. Tick only the read permissions (account data, portfolio, history) — leave orders off.</li><li>Paste that key and secret into the matching block here, then Save &amp; test.</li><li>Repeat for each account. Every account has its own key.</li></ol>The API doesn't cover CFD accounts — enter CFD equity and exposure under Settings → Accounts.</details></section>`;
 }
@@ -2157,7 +2189,7 @@ function renderOverlay() {
       <div class="help" style="padding:0 16px 14px">Claude briefing this month: $${(u.costUSD || 0).toFixed(4)} of $${Number(D.settings.aiMonthlyCapUSD || 0).toFixed(2)} cap</div></div>`;
   }
   if (UI.upd) h += updateHtml();
-  if (UI.theme) h += themeModalHtml();
+  if (UI.intel) h += themeModalHtml();
   if (UI.sector) h += sectorModalHtml();
   if (UI.setup) h += setupModalHtml();
   if (UI.stock) h += stockModalHtml();
@@ -2208,7 +2240,7 @@ const ACT = {
   scrollTo: (id) => { const el = $('#w_' + id); if (el) el.scrollIntoView({ behavior: D.settings.reducedMotion ? 'auto' : 'smooth', block: 'center' }); },
   setF: (k) => { UI.setF = k; render(); },
   aumAll: () => { UI.aumAll = !UI.aumAll; render(); },
-  openSector: (k) => { UI.theme = null; UI.sector = k; UI.deepOpen = null; UI.deepAll = false; renderOverlay(); const R = (D.cache.sectorDeep || {})[k]; const now = ((D.cache.sectors || {}).list || []).find((x) => x.key === k); const changed = R && now && now.sig && (!R.sig || R.sig.stance !== now.sig.stance || R.sig.trendUp !== now.sig.trendUp); if (!R || changed || Date.now() - R.at > 24 * 3600e3) ACT.analyseSector(k); },
+  openSector: (k) => { UI.intel = null; UI.sector = k; UI.deepOpen = null; UI.deepAll = false; renderOverlay(); const R = (D.cache.sectorDeep || {})[k]; const now = ((D.cache.sectors || {}).list || []).find((x) => x.key === k); const changed = R && now && now.sig && (!R.sig || R.sig.stance !== now.sig.stance || R.sig.trendUp !== now.sig.trendUp); if (!R || changed || Date.now() - R.at > 24 * 3600e3) ACT.analyseSector(k); },
   closeSector: () => { UI.sector = null; renderOverlay(); },
   sectorScrim: (a, el, e) => { if (e.target === el) { UI.sector = null; renderOverlay(); } },
   deepOpen: (sym) => { UI.deepOpen = UI.deepOpen === sym ? null : sym; renderOverlay(); },
@@ -2364,7 +2396,8 @@ const ACT = {
   saveT212: async (id, el) => {
     const box = el.closest('[data-t212]');
     const label = box.querySelector('[data-t212label]').value.trim() || 'Trading 212';
-    const list = (D.settings.t212Accounts || []).map((a) => a.id === id ? { ...a, label } : a); D.settings.t212Accounts = list; await window.yash.setSettings({ t212Accounts: list });
+    const ownEl = box.querySelector('[data-t212owner]'); const owner = ownEl ? ownEl.value.trim() : '';
+    const list = (D.settings.t212Accounts || []).map((a) => a.id === id ? { ...a, label, owner } : a); D.settings.t212Accounts = list; await window.yash.setSettings({ t212Accounts: list });
     for (const i of box.querySelectorAll('[data-secret]')) if (i.value.trim()) { const r = await window.yash.setSecret(i.dataset.secret, i.value.trim()); if (!r.ok) { toast(r.error); return; } D.secrets[i.dataset.secret] = true; i.value = ''; }
     if (!D.secrets['t212Key:' + id] || !D.secrets['t212Secret:' + id]) { UI.results['t212:' + id] = { ok: false, msg: '● Add both the API key and the API secret' }; render(); return; }
     UI.results['t212:' + id] = { ok: true, msg: 'Testing…' }; render();
@@ -2426,7 +2459,7 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && UI.upd) { closeUpdate(); return; }
   if (e.key === 'Escape' && UI.stock) { UI.stock = null; renderOverlay(); return; }
   if (e.key === 'Escape' && UI.setup) { UI.setup = null; renderOverlay(); return; }
-  if (e.key === 'Escape' && UI.theme) { UI.theme = null; renderOverlay(); return; }
+  if (e.key === 'Escape' && UI.intel) { UI.intel = null; renderOverlay(); return; }
   if (e.key === 'Escape' && UI.sector) { UI.sector = null; renderOverlay(); return; }
   if (e.key === 'Enter' && UI.upd && e.target && e.target.closest && e.target.closest('#updform')) { saveUpdate(); return; }
   if (e.key === 'Escape') { if (UI.pal) closePal(); else if (UI.acct) { UI.acct = null; render(); } else if (UI.ai) { UI.ai = false; renderOverlay(); } return; }
@@ -2725,12 +2758,6 @@ function goldDeskHtml(compact) {
   if (compact) return head;
   return `${head}<table class="tt"><thead><tr><th>Level</th><th class="r">Price</th><th class="r">From now</th></tr></thead><tbody>${lv.map(([k, v]) => `<tr${Math.abs(v - g.price) < (g.atr || 1) * 0.15 ? ' class="hl"' : ''}><td>${esc(k)}</td><td class="mono r">${usd(v)}</td><td class="mono r ${v >= g.price ? 'pos' : 'neg'}">${v >= g.price ? '+' : '−'}${usd(Math.abs(v - g.price))}</td></tr>`).join('')}</tbody></table><span class="help">Pivot points (P, R1–R3, S1–S3) are worked out from yesterday's high, low and close; ATR is the average daily range of the last 14 days. Levels from gold futures (GC=F), which sit a few dollars from spot gold and Trading 212's gold CFD.</span>`;
 }
-function econHtml(max = 12) {
-  const E = (D.cache.econ || {}).events || [];
-  const now = Date.now(); const up = E.filter((e) => e.t >= now - 3600e3).slice(0, max);
-  if (!up.length) return '<span class="empty">No big releases left this week.</span>';
-  return `<table class="tt"><tbody>${up.map((e) => `<tr${e.t < now ? ' class="dim"' : ''}><td class="mono nb" style="width:118px">${new Date(e.t).toLocaleDateString('en-GB', { weekday: 'short' })} ${hm(e.t)}</td><td><span class="chip ${e.impact === 'High' ? 'imp-h' : 'imp-m'}">${e.impact}</span> <b>${esc(e.ccy)}</b> ${esc(e.title)}</td><td class="mono r smuted">${e.forecast ? 'f ' + esc(e.forecast) : ''}${e.previous ? ' · p ' + esc(e.previous) : ''}</td></tr>`).join('')}</tbody></table>`;
-}
 function goldView() {
   const J = GJ(), S = goldStats(), g = D.cache.gold, fx = gbpUsd();
   const C = UI.calc || {};
@@ -2919,8 +2946,8 @@ function aumModel() {
   nw.total = nw.aum + nw.cash + nw.other + nw.liab;
   return { accts, total, byOwner, types, holdings, check, d1: d1Rows.length ? sum(d1Rows, (r) => r.d1) : null, d1n: d1Rows.length, nw, page: t.nw };
 }
-function aumView() {
-  const M = aumModel(); const tot = M.total || 1;
+function aumCombinedHtml(M) {
+  const tot = M.total || 1;
   const tile = (l, v, sub, cls = '') => `<div class="kpi"><span class="kl">${l}</span><span class="kv mono ${cls}">${v}</span><span class="ks">${sub}</span></div>`;
   const others = Object.entries(M.byOwner).filter(([k]) => k !== 'You');
   const hero = `<section class="hero">${tile('Total AUM', gbp(M.total), `${M.accts.length} accounts`)}${tile('Yours', gbp(M.byOwner.You || 0), M.total ? ((M.byOwner.You || 0) / M.total * 100).toFixed(1) + '% of AUM' : '')}${others.map(([k, v]) => tile(k === 'Mum' ? 'Mum\'s' : k, gbp(v), (v / tot * 100).toFixed(1) + '% of AUM · not in your net worth')).join('')}${tile('Today', M.d1 != null ? sgn(M.d1) : '—', M.d1 != null ? `${pct(M.d1 / Math.max(1, M.total - M.d1) * 100)} · from ${M.d1n} of ${M.accts.length} accounts` : 'after the next price update', M.d1 != null ? chgCls(M.d1) : '')}${tile('Your net worth', gbp(M.nw.total), 'your accounts only')}</section>`;
@@ -2943,7 +2970,123 @@ function aumView() {
     ${line('− Credit cards and debts', gbp(M.nw.liab), M.nw.liab < 0 ? 'neg' : '')}
     <tr class="total"><td><b>= Your net worth</b></td><td class="mono r"><b>${gbp(M.nw.total)}</b></td></tr></tbody></table>
     <span class="help">${same ? '<span class="pos">✓</span> Matches the Net Worth page exactly.' : `<span class="neg">Differs from the Net Worth page (${gbp(M.page)}) by ${gbp(M.nw.total - M.page)}.</span>`} ${Math.abs(M.total - fam - M.nw.aum) < 0.5 ? '' : 'Some of your investment accounts have a negative balance and are counted under debts.'}</span></section>`;
-  return `<div class="col g16 fade">${pageHead('AUM', 'Assets under management — every account you look after, including Mum\'s SIPP')}${hero}${acctTable}<div class="grid2">${typeCard}${nwCard}</div>${hCard}</div>`;
+  return `${acctTable}<div class="grid2">${typeCard}${nwCard}</div>${hCard}`;
+}
+
+
+// ---------- AUM: the accounts you manage for other people, with performance against the markets ----------
+const AUM_BENCH = [['^GSPC', 'S&P 500', '#8996A8'], ['VWRL.L', 'FTSE All-World', '#A78BFA'], ['^FTSE', 'FTSE 100', '#6EE7B7'], ['^IXIC', 'Nasdaq', '#F2C14E']];
+const AUM_TYPES = ['Stocks & Shares ISA', 'SIPP', 'Lifetime ISA', 'Junior ISA', 'General investment account'];
+function aumScope(M) {
+  const man = M.accts.filter((r) => r.owner !== 'You');
+  const ids = new Set(M.accts.map((r) => r.a.id));
+  const sel = UI.aumSel && (UI.aumSel === 'managed' || UI.aumSel === 'everything' || ids.has(UI.aumSel)) ? UI.aumSel : (man.length ? 'managed' : 'everything');
+  const rows = sel === 'managed' ? man : sel === 'everything' ? M.accts : M.accts.filter((r) => r.a.id === sel);
+  const P = (D.cache.perf || {}).managed || {};
+  const perf = sel === 'managed' ? P.all : sel === 'everything' ? null : P[sel] || null;
+  const scopeIds = new Set(rows.map((r) => r.a.id));
+  const live = [...(D.cache.familyPositions || []), ...(sel === 'everything' ? D.cache.positions || [] : [])].filter((p) => scopeIds.has(p.acct) && (Number(p.value) || 0) > 0);
+  const stPos = rows.filter((r) => !live.some((p) => p.acct === r.a.id)).flatMap((r) => statementPositions(r.a));
+  return { man, sel, rows, perf, pos: [...live, ...stPos], value: rows.reduce((s, r) => s + r.value, 0) };
+}
+function aumPerfChart(P) {
+  const s = (P && P.series) || []; if (s.length < 5) return '';
+  const rng = UI.aumRange || '1Y'; const days = { '3M': 92, '6M': 183, '1Y': 366, All: 1e5 }[rng];
+  const i0 = Math.max(0, s.findIndex((x) => x[0] >= Date.now() - days * 864e5));
+  const idx = s.slice(i0).map((x) => x[1]); if (idx.length < 3) return '';
+  const on = UI.aumBench || { '^GSPC': true, 'VWRL.L': true };
+  const lines = [{ name: 'Managed', vals: idx.map((v) => v / idx[0] * 100), colour: '#80E4FF', main: true }];
+  for (const [sym, name, colour] of AUM_BENCH) { const b = (P.benchSeries || {})[sym]; if (!b || !on[sym]) continue; const v = b.slice(i0); if (v.some((x) => x == null) || !v[0]) continue; lines.push({ name, vals: v.map((x) => x / v[0] * 100), colour }); }
+  const all = lines.flatMap((l) => l.vals); const mn = Math.min(...all), mx = Math.max(...all), pad = (mx - mn) * 0.08 || 1;
+  const paths = lines.slice().reverse().map((l) => `<path d="${linePath(l.vals, 1000, 280, 10, mn - pad, mx + pad)}" fill="none" stroke="${l.colour}" stroke-width="${l.main ? 2.4 : 1.4}" ${l.main ? '' : 'stroke-dasharray="5 4"'} vector-effect="non-scaling-stroke"/>`).join('');
+  const y100 = (280 - 10 - (100 - (mn - pad)) / ((mx + pad) - (mn - pad)) * 260).toFixed(1);
+  const d0 = new Date(s[i0][0]).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+  const legend = lines.map((l) => { const e = l.vals[l.vals.length - 1] - 100; return `<span class="row g8"><span class="key" style="background:${l.colour}${l.main ? '' : ';opacity:.8'}"></span>${esc(l.name)} <b class="mono ${e >= 0 ? 'pos' : 'neg'}">${pct(e)}</b></span>`; }).join('');
+  const toggles = AUM_BENCH.map(([sym, name]) => (P.benchSeries || {})[sym] ? `<button class="mchip ${on[sym] ? 'on' : ''}" data-act="aumBench" data-arg="${esc(sym)}">${esc(name)}</button>` : '').join('');
+  return `<section class="card col g12"><div class="row between wrap g8"><div class="col g4"><span class="lbl">Performance vs the markets · from ${d0}</span><div class="row g16 wrap" style="font-size:13px">${legend}</div></div><div class="seg">${['3M', '6M', '1Y', 'All'].map((k) => `<button class="${rng === k ? 'on' : ''}" data-act="aumRange" data-arg="${k}">${k}</button>`).join('')}</div></div>
+    <div style="position:relative;height:280px"><svg viewBox="0 0 1000 280" preserveAspectRatio="none" style="position:absolute;inset:0;width:100%;height:100%" role="img" aria-label="Managed accounts compared with market indices"><line x1="0" x2="1000" y1="${y100}" y2="${y100}" stroke="rgba(255,255,255,.08)" vector-effect="non-scaling-stroke"/>${paths}</svg></div>
+    <div class="row between wrap g8"><div class="row g8 wrap">${toggles}</div><span class="help">All lines start at 100. The managed line is time-weighted, so money paid in or taken out doesn't move it — only investment performance. Indices in pounds.</span></div></section>`;
+}
+function aumPeriodTable(P) {
+  const g = (P && P.groups && P.groups.all) || null; if (!g) return '';
+  const keys = [['d1', 'Today'], ['w1', '1 week'], ['m1', '1 month'], ['ytd', 'Year to date'], ['y1', '1 year'], ['all', 'Since start']];
+  const bsyms = AUM_BENCH.filter(([sym]) => (P.bench || {})[sym]);
+  const cell = (v) => (v == null ? '<span class="muted">—</span>' : `<span class="${v >= 0 ? 'pos' : 'neg'}">${pct(v)}</span>`);
+  const rows = keys.map(([k, l]) => { const me = g[k]; const sp = P.bench && P.bench['^GSPC'] ? P.bench['^GSPC'][k] : (P.spx || {})[k]; const d = me && me.pct != null && sp != null ? me.pct - sp : null;
+    return `<tr><th scope="row">${l}</th><td class="mono r ${me ? chgCls(me.abs) : ''}">${me && me.abs != null ? sgn(me.abs) : '—'}</td><td class="mono r">${cell(me ? me.pct : null)}</td>${bsyms.map(([sym]) => `<td class="mono r">${cell((P.bench[sym] || {})[k])}</td>`).join('')}<td class="mono r">${d == null ? '—' : `<span class="pill ${Math.abs(d) < 0.05 ? 'flat' : d > 0 ? 'pos' : 'neg'}">${d > 0 ? '+' : d < 0 ? '−' : ''}${Math.abs(d).toFixed(1)} pts</span>`}</td></tr>`; }).join('');
+  return `<section class="card col g12"><span class="lbl">Returns by period</span><div style="overflow-x:auto"><table class="t perft"><thead><tr><th scope="col">Period</th><th scope="col" class="r">Gain</th><th scope="col" class="r">Return</th>${bsyms.map(([, n]) => `<th scope="col" class="r">${esc(n)}</th>`).join('')}<th scope="col" class="r">vs S&amp;P 500</th></tr></thead><tbody>${rows}</tbody></table></div>
+    <span class="help">Gain = change in value minus money paid in, plus dividends. Returns are money-weighted; “since start” runs from the first deposit in the trade history.</span></section>`;
+}
+function aumMonthly(P) {
+  const m = ((P && P.monthly) || []).filter((x) => x.pct != null); if (m.length < 2) return '';
+  const vals = m.flatMap((x) => [x.pct, (x.bench || {})['^GSPC']]).filter((v) => v != null);
+  const mx = Math.max(4, ...vals.map(Math.abs)); const H = 140, mid = H / 2, bw = 1000 / m.length;
+  const bars = m.map((x, i) => { const a = x.pct, b = (x.bench || {})['^GSPC']; const h = (v) => Math.abs(v) / mx * (mid - 8);
+    const bar = (v, off, col) => (v == null ? '' : `<rect x="${(i * bw + off).toFixed(1)}" width="${(bw * 0.34).toFixed(1)}" y="${(v >= 0 ? mid - h(v) : mid).toFixed(1)}" height="${Math.max(1, h(v)).toFixed(1)}" fill="${col}" rx="2"><title>${new Date(x.from).toLocaleDateString('en-GB', { month: 'short', year: '2-digit' })}: ${v >= 0 ? '+' : ''}${v.toFixed(1)}%</title></rect>`);
+    return bar(a, bw * 0.14, a >= 0 ? 'var(--pos)' : 'var(--neg)') + bar(b, bw * 0.52, 'rgba(137,150,168,.55)'); }).join('');
+  const labels = m.map((x, i) => `<span style="position:absolute;left:${(i * bw / 10).toFixed(2)}%;width:${(bw / 10).toFixed(2)}%;text-align:center">${new Date(x.from).toLocaleDateString('en-GB', { month: 'short' })}</span>`).join('');
+  const beat = m.filter((x) => x.pct != null && (x.bench || {})['^GSPC'] != null && x.pct > x.bench['^GSPC']).length;
+  return `<section class="card col g8"><div class="row between"><span class="lbl">Month by month vs S&amp;P 500</span><span class="smuted" style="font-size:12px">Beat the S&amp;P in ${beat} of ${m.length} months</span></div>
+    <svg viewBox="0 0 1000 ${H}" preserveAspectRatio="none" style="width:100%;height:${H}px"><line x1="0" x2="1000" y1="${mid}" y2="${mid}" stroke="rgba(255,255,255,.12)"/>${bars}</svg><div class="smuted" style="position:relative;height:14px;font-size:10.5px">${labels}</div>
+    <div class="row g16 smuted" style="font-size:11px"><span class="row g8"><i class="lgd" style="background:var(--pos)"></i>Managed</span><span class="row g8"><i class="lgd" style="background:rgba(137,150,168,.55)"></i>S&amp;P 500 (in £)</span></div></section>`;
+}
+function aumValueHistory(rows) {
+  const ah = D.local.acctHistory || {}; const ids = rows.map((r) => r.a.id);
+  const pts = Object.keys(ah).sort().map((d) => ({ d, v: ids.reduce((s, id) => s + (Number(ah[d][id]) || 0), 0) })).filter((x) => x.v > 0).slice(-400);
+  if (pts.length < 2) return '';
+  return `<section class="card col g8"><span class="lbl">Value over time</span>${miniChart(pts.map((x) => ({ v: x.v })))}<span class="help">Recorded daily from ${new Date(pts[0].d).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}. Includes money paid in, so it isn't a measure of performance.</span></section>`;
+}
+function donutHtml(parts, total, centre) {
+  let acc = 0; const stops = parts.map((x) => { const a = acc; acc += x.value / total * 100; return `${x.colour} ${a.toFixed(2)}% ${acc.toFixed(2)}%`; });
+  return `<div style="width:150px;height:150px;border-radius:50%;background:conic-gradient(${stops.join(',') || 'rgba(255,255,255,.06) 0 100%'});display:grid;place-items:center;flex:0 0 auto"><div style="width:104px;height:104px;border-radius:50%;background:var(--card, #0B0E14);display:grid;place-items:center;text-align:center">${centre}</div></div>`;
+}
+function aumAllocation(S) {
+  if (!S.pos.length) return `<section class="card col g8"><span class="lbl">Thematic split</span><div class="empty">Import a statement or the Trading 212 CSV for ${S.sel === 'managed' ? 'these accounts' : 'this account'} to see what it holds.</div></section>`;
+  const groups = themeGroups(S.pos, false); const total = groups.reduce((s, x) => s + x.value, 0) || 1;
+  const v = (x) => (x == null ? '<span class="muted">—</span>' : `<span class="${x >= 0 ? 'pos' : 'neg'}">${pct(x)}</span>`);
+  const theme = `<section class="card col g12"><span class="lbl">Thematic split</span><div class="row g16 wrap" style="align-items:center">${donutHtml(groups.map((g) => ({ value: g.value, colour: themeColour(g.name) })), total, `<span class="col"><b class="mono">${groups.length}</b><span class="smuted" style="font-size:11px">themes</span></span>`)}
+    <div class="col g8" style="flex:1;min-width:300px"><div class="row g8 smuted" style="font:500 10px var(--mono);letter-spacing:.06em;text-transform:uppercase"><span style="flex:1">Theme</span><span style="width:80px;text-align:right">Value</span><span style="width:56px;text-align:right">Weight</span><span style="width:60px;text-align:right">1M</span><span style="width:60px;text-align:right">1Y</span></div>${groups.map((g) => `<div class="row g8" style="font-size:13px"><span class="row g8" style="flex:1;min-width:0"><i class="lgd" style="background:${themeColour(g.name)};flex:0 0 auto"></i><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(g.name)}</span></span><span class="mono" style="width:80px;text-align:right">${gbp(g.value)}</span><span class="mono" style="width:56px;text-align:right">${g.weight.toFixed(1)}%</span><span class="mono" style="width:60px;text-align:right">${v(g.m1)}</span><span class="mono" style="width:60px;text-align:right">${v(g.y1)}</span></div>`).join('')}</div></div>
+    <span class="help">Themes are worked out from each holding's name and company profile — the same as on your Investments tab, where you can re-assign a holding.</span></section>`;
+  const hs = mergeHoldings(S.pos).sort((a, b) => b.value - a.value); const hv = hs.reduce((s, h) => s + h.value, 0) || 1;
+  const top5 = hs.slice(0, 5).reduce((s, h) => s + h.value, 0) / hv * 100;
+  const topRows = hs.slice(0, 10).map((h) => { const w = h.value / hv * 100; const pf = perfOf(h); return `<div class="row g8" style="font-size:12.5px"><span class="row g8" style="width:38%;min-width:0">${holdingLogo(h, 18)}<span class="t" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(h.name)}</span></span><span class="gbar" style="flex:1"><i style="width:${Math.min(100, w / (hs[0].value / hv * 100) * 100).toFixed(1)}%;background:${themeColour(themeOf(h))}"></i></span><span class="mono" style="width:52px;text-align:right">${w.toFixed(1)}%</span><span class="mono ${pf && pf.y1 && pf.y1.pct != null ? chgCls(pf.y1.pct) : 'muted'}" style="width:62px;text-align:right" title="1-year return">${pf && pf.y1 && pf.y1.pct != null ? pct(pf.y1.pct) : '—'}</span></div>`; }).join('');
+  const conc = `<section class="card col g12"><div class="row between"><span class="lbl">Largest holdings</span><span class="smuted" style="font-size:12px">${hs.length} holding${hs.length === 1 ? '' : 's'} · ${hs.length > 5 ? `top 5 = ${top5.toFixed(0)}%${top5 > 60 ? ' <span class="neg">concentrated</span>' : ''}` : `largest = ${(hs[0].value / hv * 100).toFixed(0)}%`}</span></div>${topRows}<span class="help">Bar length is relative to the largest holding; right column is the 1-year return where there's a price history.</span></section>`;
+  return `<div class="grid2">${theme}${conc}</div>`;
+}
+function aumClients(M, S) {
+  const byOwner = {}; for (const r of S.man) (byOwner[r.owner] = byOwner[r.owner] || []).push(r);
+  const P = (D.cache.perf || {}).managed || {};
+  const card = ([owner, rows]) => { const v = rows.reduce((s, r) => s + r.value, 0); const d1 = rows.filter((r) => r.d1 != null).reduce((s, r) => s + r.d1, 0); const gain = rows.filter((r) => r.allGain != null);
+    return `<section class="card col g8 client"><div class="row between"><span class="row g8"><span class="avatar">${esc(owner.slice(0, 1).toUpperCase())}</span><b style="font-size:15px">${esc(owner)}</b></span><span class="mono" style="font-size:18px">${gbp(v)}</span></div>
+      ${rows.map((r) => { const y = ((P[r.a.id] || {}).groups || {}).all; const yr = y && y.y1 ? y.y1.pct : null; return `<div class="row between g8 click" data-act="aumSel" data-arg="${esc(r.a.id)}" style="font-size:12.5px;padding:4px 0;border-top:1px solid var(--line)"><span class="row g8">${logo(r.a, 20)}<span>${esc(r.a.name)} · ${esc(r.a.type.replace(/ · .*$/, ''))}</span></span><span class="row g12"><span class="mono">${gbp(r.value)}</span><span class="mono ${yr != null ? chgCls(yr) : 'muted'}" title="1-year return">${yr != null ? pct(yr) : '—'}</span></span></div>`; }).join('')}
+      <div class="row between smuted" style="font-size:12px"><span>Today <b class="mono ${chgCls(d1)}">${rows.some((r) => r.d1 != null) ? sgn(d1) : '—'}</b></span><span>All-time gain <b class="mono ${gain.length ? chgCls(gain.reduce((s, r) => s + r.allGain, 0)) : ''}">${gain.length ? sgn(gain.reduce((s, r) => s + r.allGain, 0)) : '—'}</b></span><span>${(v / (M.total || 1) * 100).toFixed(1)}% of AUM</span></div></section>`; };
+  const form = UI.aumAdd ? `<section class="card col g8 client"><b>Add an account you manage</b>
+      <label class="col g4"><span class="smuted">Whose account</span><input id="aum-owner" type="text" placeholder="e.g. Dad, Priya"></label>
+      <div class="row g8"><label class="col g4" style="flex:1"><span class="smuted">Type</span><select id="aum-type">${AUM_TYPES.map((t) => `<option>${t}</option>`).join('')}</select></label><label class="col g4" style="flex:1"><span class="smuted">Provider</span><input id="aum-prov" type="text" value="Trading 212"></label></div>
+      <label class="col g4"><span class="smuted">Current value (£, optional)</span><input id="aum-bal" type="number" min="0" step="any" placeholder="0"></label>
+      <div class="row g8"><button class="btn sm primary" data-act="aumAddSave">Add</button><button class="btn sm" data-act="aumAddCancel">Cancel</button></div>
+      <span class="help">Kept out of your net worth. To fill in holdings and returns: import its Trading 212 CSV or a PDF statement in Settings → Accounts, or connect it with its own Trading 212 API key and put their name under “Whose account?”.</span></section>`
+    : `<button class="card col g8 client addclient" data-act="aumAdd"><span style="font-size:26px;line-height:1">+</span><b>Add a managed account</b><span class="smuted" style="font-size:12px">A Stocks &amp; Shares ISA, SIPP or other account you look after for someone</span></button>`;
+  return `<div class="clientgrid">${Object.entries(byOwner).map(card).join('')}${form}</div>`;
+}
+function aumView() {
+  const M = aumModel(); const S = aumScope(M); const tot = M.total || 1;
+  const tile = (l, v, sub, cls = '') => `<div class="kpi"><span class="kl">${l}</span><span class="kv mono ${cls}">${v}</span><span class="ks">${sub}</span></div>`;
+  const manV = S.man.reduce((s, r) => s + r.value, 0); const owners = new Set(S.man.map((r) => r.owner));
+  const MP = ((D.cache.perf || {}).managed || {}).all; const g = MP && MP.groups && MP.groups.all;
+  const y1 = g && g.y1 ? g.y1.pct : null; const sp1 = MP && MP.bench && MP.bench['^GSPC'] ? MP.bench['^GSPC'].y1 : null;
+  const d1 = S.man.filter((r) => r.d1 != null).reduce((s, r) => s + r.d1, 0);
+  const hero = `<section class="hero">${tile('Total AUM', gbp(M.total), `${M.accts.length} accounts · yours and managed`)}${tile('Managed for others', gbp(manV), `${S.man.length} account${S.man.length === 1 ? '' : 's'} · ${owners.size} ${owners.size === 1 ? 'person' : 'people'} · ${(manV / tot * 100).toFixed(0)}% of AUM`)}${tile('Managed today', S.man.some((r) => r.d1 != null) ? sgn(d1) : '—', S.man.some((r) => r.d1 != null) && manV ? pct(d1 / Math.max(1, manV - d1) * 100) : 'after the next price update', chgCls(d1))}${tile('Managed · 1 year', y1 != null ? pct(y1) : '—', g && g.y1 && g.y1.abs != null ? sgn(g.y1.abs) + ' gain' : 'needs a trade history', y1 != null ? chgCls(y1) : '')}${tile('vs S&amp;P 500 · 1 year', y1 != null && sp1 != null ? `${y1 - sp1 >= 0 ? '+' : '−'}${Math.abs(y1 - sp1).toFixed(1)} pts` : '—', sp1 != null ? `S&amp;P ${pct(sp1)} in £` : '', y1 != null && sp1 != null ? chgCls(y1 - sp1) : '')}${tile('Yours', gbp(M.byOwner.You || 0), 'in your net worth')}</section>`;
+  const chip = (id, label, v) => `<button class="tabchip ${S.sel === id ? 'on' : ''}" data-act="aumSel" data-arg="${esc(id)}" style="padding:0 14px">${label} <span class="mono muted">${gbp(v)}</span></button>`;
+  const chips = `<div class="row g8 wrap">${S.man.length ? chip('managed', 'All managed', manV) : ''}${S.man.map((r) => chip(r.a.id, `${esc(r.owner)} · ${esc(r.a.type.replace(/ · .*$/, ''))}`, r.value)).join('')}${chip('everything', 'Everything incl. yours', M.total)}</div>`;
+  let body;
+  if (S.sel === 'everything') body = aumAllocation(S) + aumCombinedHtml(M);
+  else {
+    const perfParts = S.perf ? `${aumPerfChart(S.perf)}<div class="grid2">${aumPeriodTable(S.perf)}${aumMonthly(S.perf) || aumValueHistory(S.rows)}</div>` : `${aumValueHistory(S.rows)}<div class="help">Returns and the comparison with the S&amp;P 500 and other indices need this account's trade history: import its Trading 212 CSV (Settings → Accounts) or connect it with an API key and name the owner. Statements alone show holdings but not returns.</div>`;
+    body = `${perfParts}${aumAllocation(S)}`;
+  }
+  const intro = S.man.length ? '' : `<div class="help">No managed accounts yet. Add the accounts you look after for other people below — they're tracked here with their own returns and kept out of your net worth.</div>`;
+  return `<div class="col g16 fade">${pageHead('AUM', 'Accounts you manage for other people — performance against the markets, what they hold and how it is split')}${hero}${intro}<span class="lbl">Clients</span>${aumClients(M, S)}${chips}${body}</div>`;
 }
 
 // ---------- Sector deep-dive (click a sector) ----------
@@ -3193,10 +3336,10 @@ function themeBackdropHtml(sym) {
   return `<div class="card col g8"><span class="lbl">Theme backdrop</span>${T.map((t) => `<div class="row between wrap g8"><span><b class="click" data-act="openTheme" data-arg="${esc(t.id)}">${esc(t.name)}</b> <span class="smuted" style="font-size:12px">${esc((t.evidence.swing || []).slice(0, 2).join(' · '))}</span></span><span class="row g8"><span class="smuted" style="font-size:11px">Swing</span>${verdictChip(t.swing.score, t.swing.label)}<span class="smuted" style="font-size:11px">Long term</span>${verdictChip(t.long.score, t.long.label)}</span></div>`).join('')}<span class="help">The theme's news, volume and big-investor picture — context for this trade, not part of its backtested odds.</span></div>`;
 }
 function themesHtml() {
-  const I = D.cache.themeIntel; const busy = UI.themeBusy;
+  const I = D.cache.themeIntel; const busy = UI.intelBusy;
   const right = `<button class="tpr linkbtn" data-act="themesRefresh">${busy ? 'Checking…' : 'Refresh'}</button>`;
   if (!I) return panel('Themes · long term & swing', `<div class="empty" style="padding:14px">Reads news from GOV.UK, the FT, Reuters, Bloomberg, Sky, BBC, the Guardian, CNBC and more, checks trading volume and money flow across each theme's companies and funds, and what banks, funds and company directors have been buying or selling — then gives a long-term and a swing view for defence, power grids, AI, property, banks and 9 more themes. Runs by itself every 6 hours. <button class="linkbtn" data-act="themesRefresh">${busy ? 'Checking… (about 2 minutes)' : 'Check now'}</button></div>`, right, '', 'THME');
-  const sortK = UI.themeSort || 'long';
+  const sortK = UI.intelSort || 'long';
   const L = intelList().slice().sort((a, b) => ((b[sortK] || {}).score ?? -999) - ((a[sortK] || {}).score ?? -999));
   const f1 = (v) => (v == null ? '—' : v.toFixed(2) + '×');
   const rows = L.map((t) => { const B = t.basket || {}, N = t.news || {}, H = t.flows || {}; return `<tr class="click" data-act="openTheme" data-arg="${esc(t.id)}"><td><span class="t">${esc(t.name)}</span></td>
@@ -3212,7 +3355,7 @@ function themesHtml() {
     <div class="help" style="padding:8px 12px">News from ${I.outlets} outlets incl. GOV.UK, FT, Reuters, Bloomberg, Sky, BBC, Guardian, CNBC · prices and volume: Yahoo Finance · holdings: quarterly filings (up to 3 months old) · checked ${ago(I.at)}. Click a theme for the evidence and its stocks. A research aid, not advice.</div>`, right, '', 'THME');
 }
 function themeModalHtml() {
-  const t = intelList().find((x) => x.id === UI.theme); if (!t) return '';
+  const t = intelList().find((x) => x.id === UI.intel); if (!t) return '';
   const N = t.news || {}, H = t.flows || {};
   const part = (p) => `<div class="row between g8" style="font-size:12px"><span>${esc(p.label)} <small class="smuted">${Math.round(p.w * 100)}%</small></span>${p.value == null ? '<span class="smuted">no data</span>' : scoreBar(Math.round(Math.max(-1, Math.min(1, p.value)) * 100))}</div>`;
   const side = (title, v, ev) => `<section class="card col g8"><div class="row between"><span class="lbl">${title}</span>${verdictChip(v.score, v.label)}</div><div class="row g8" style="align-items:baseline"><b class="mono" style="font-size:22px">${v.score == null ? '—' : (v.score > 0 ? '+' : '') + v.score}</b><span class="smuted" style="font-size:11px">of ±100 · ${Math.round((v.coverage || 0) * 100)}% of the evidence available</span></div>${(v.parts || []).map(part).join('')}<ul class="rsn">${ev.map((e) => `<li>${esc(e)}</li>`).join('')}</ul></section>`;
@@ -3251,12 +3394,26 @@ function stockModalHtml() {
       <div class="row g8 wrap"><button class="btn primary" data-act="openExt" data-arg="${esc(tvUrl(sym))}">Chart in TradingView</button><button class="btn" data-act="pickSym" data-arg="${esc(sym)}">Chart in YASH</button><button class="btn" data-act="watchAdd" data-arg="${esc(sym)}">${(D.settings.watchlist || []).includes(sym) ? 'On your watchlist' : 'Add to watchlist'}</button></div></div></div></div>`;
 }
 Object.assign(ACT, {
-  openTheme: (id) => { UI.theme = id; UI.setup = null; UI.stock = null; renderOverlay(); },
-  closeTheme: () => { UI.theme = null; renderOverlay(); },
-  themeScrim: (a, el, e) => { if (e.target === el) { UI.theme = null; renderOverlay(); } },
-  themeSort: (k) => { UI.themeSort = k; render(); },
+  ecoK: (k) => { UI.ecoK = k; render(); },
+  ecoDays: () => { UI.ecoDays = (UI.ecoDays || 14) < 60 ? 60 : 14; render(); },
+  aumSel: (id) => { UI.aumSel = id; render(); },
+  aumRange: (k) => { UI.aumRange = k; render(); },
+  aumBench: (sym) => { const on = { ...(UI.aumBench || { '^GSPC': true, 'VWRL.L': true }) }; on[sym] = !on[sym]; UI.aumBench = on; render(); },
+  aumAdd: () => { UI.aumAdd = true; render(); setTimeout(() => { const el = document.getElementById('aum-owner'); if (el) el.focus(); }, 30); },
+  aumAddCancel: () => { UI.aumAdd = false; render(); },
+  aumAddSave: async () => {
+    const owner = (($('#aum-owner') || {}).value || '').trim(); const type = ($('#aum-type') || {}).value || 'Stocks & Shares ISA'; const prov = (($('#aum-prov') || {}).value || '').trim() || 'Trading 212'; const bal = Number(($('#aum-bal') || {}).value) || 0;
+    if (!owner) { toast('Add whose account it is.'); return; }
+    const logoFor = /trading ?212/i.test(prov) ? 'trading212.com' : /nutmeg/i.test(prov) ? 'nutmeg.com' : /hargreaves|\bhl\b/i.test(prov) ? 'hl.co.uk' : /vanguard/i.test(prov) ? 'vanguardinvestor.co.uk' : /aj bell/i.test(prov) ? 'ajbell.co.uk' : '';
+    const a = { id: uid(), name: prov, type: `${owner} ${type}`, cat: /sipp|pension/i.test(type) ? 'Pension' : 'Investments', bal, logo: logoFor, owner, excludeNW: true, updated: Date.now() };
+    UI.aumAdd = false; UI.aumSel = a.id; await saveLocal({ manual: [...(D.local.manual || []), a] }); toast(`Added ${owner}'s ${type}`); render();
+  },
+  openTheme: (id) => { UI.intel = id; UI.setup = null; UI.stock = null; renderOverlay(); },
+  closeTheme: () => { UI.intel = null; renderOverlay(); },
+  themeScrim: (a, el, e) => { if (e.target === el) { UI.intel = null; renderOverlay(); } },
+  themeSort: (k) => { UI.intelSort = k; render(); },
   openStock: (sym) => { if (((D.cache.setups || {}).list || []).some((x) => x.sym === sym)) { ACT.openSetup(sym); return; } UI.stock = sym; UI.invest = null; renderOverlay(); },
   closeStock: () => { UI.stock = null; renderOverlay(); },
   stockScrim: (a, el, e) => { if (e.target === el) { UI.stock = null; renderOverlay(); } },
-  themesRefresh: async () => { if (UI.themeBusy) return; UI.themeBusy = true; render(); toast('Checking themes — about 2 minutes'); const r = await window.yash.syncThemes(); UI.themeBusy = false; if (r.ok) { const st = await window.yash.getState(); if (st.ok) D = st.data; toast(`${r.data.count} themes checked · news from ${r.data.outlets} outlets`); } else toast('Couldn\'t check themes: ' + r.error); render(); renderOverlay(); }
+  themesRefresh: async () => { if (UI.intelBusy) return; UI.intelBusy = true; render(); toast('Checking themes — about 2 minutes'); const r = await window.yash.syncThemes(); UI.intelBusy = false; if (r.ok) { const st = await window.yash.getState(); if (st.ok) D = st.data; toast(`${r.data.count} themes checked · news from ${r.data.outlets} outlets`); } else toast('Couldn\'t check themes: ' + r.error); render(); renderOverlay(); }
 });

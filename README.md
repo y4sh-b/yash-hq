@@ -121,6 +121,16 @@ Logos are each company's own website icon. Change or add one under Settings → 
 
 When the version number in `package.json` changes on `main`, `.github/workflows/release.yml` builds the Windows installer on GitHub and publishes it as a Release (v1.2.0, v1.3.0…). Installed copies of YASH HQ pick it up automatically.
 
+## What's new in 1.22.0
+
+- **AUM tab rebuilt around the accounts you manage for other people.** Client cards for each person (Mum, and anyone you add) with value, today's move, all-time gain and 1-year return per account; headline tiles for money managed, 1-year return and the gap to the S&P 500.
+- **Performance against the markets.** A time-weighted chart of the managed accounts (all together or one at a time) against the S&P 500, FTSE All-World, FTSE 100 and Nasdaq in pounds (3M / 6M / 1Y / All, each index switchable), a returns table for today, 1 week, 1 month, year to date, 1 year and since start, and month-by-month bars against the S&P 500.
+- **What they hold.** Thematic split (donut) with 1-month and 1-year returns per theme, largest holdings with weights and concentration, and the full combined view (by account, asset type, every holding, net-worth reconciliation) under “Everything incl. yours”.
+- **Adding accounts you'll manage.** “Add a managed account” creates a Stocks & Shares ISA, SIPP, Lifetime ISA, Junior ISA or general account for a named person, kept out of your net worth. Trading 212 API connections now have a “Whose account?” field, so a family member's ISA connected by API is tracked the same way, with live holdings and returns.
+- **Economic calendar fixed and expanded.** It now always shows the official 2027 dates — every Bank of England, Federal Reserve and ECB rate decision, US CPI and jobs reports, and UK CPI — merged with the live weekly calendar (forecasts and previous figures) for this week and next. The next BoE, Fed and ECB decisions are pinned at the top with a countdown.
+- **Company results in the calendar.** Results dates for the companies you hold (including managed accounts), tracked trades and your watchlist, with how much you hold. Filter by Central banks, Economic data or Company results, and by currency.
+- Fixed: long windows (sector deep-dive, research) could squash sections into each other instead of scrolling.
+
 ## What's new in 1.21.0
 
 - **Themes panel — long term and swing.** A new Command Centre panel rates 14 themes (defence, power grids, AI & chips, drug innovation, renewables, infrastructure, cybersecurity, property & housebuilding, travel, cost of living, banks, telecoms, mining, oil & gas) twice: a **long-term** view (months to years) and a **swing** view (days to weeks), each from −100 to +100 with the evidence behind it. Refreshes every 6 hours.
