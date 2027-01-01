@@ -101,7 +101,7 @@ function greeting() { const h = new Date().getHours(); return h < 12 ? 'Good mor
 function upcoming() { const now = Date.now(); return events().filter((e) => !e.allDay && e.end > now).slice(0, 6); }
 
 // ---------------------------------------------------------------- shell
-const SECTIONS = [['home', 'Command Centre'], ['money', 'Net Worth'], ['biz', 'Businesses'], ['dharma', 'Dharma'], ['settings', 'Settings']];
+const SECTIONS = [['home', 'Command Centre'], ['money', 'Net Worth'], ['aum', 'AUM'], ['biz', 'Businesses'], ['dharma', 'Dharma'], ['settings', 'Settings']];
 const MARK = (s = 34) => `<svg width="${s}" height="${s}" viewBox="0 0 48 48" aria-hidden="true"><defs><linearGradient id="mkb" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#80E4FF" stop-opacity=".9"/><stop offset=".55" stop-color="#80E4FF" stop-opacity=".08"/><stop offset="1" stop-color="#80E4FF" stop-opacity=".35"/></linearGradient></defs><rect x="1.5" y="1.5" width="45" height="45" rx="13" fill="#0B0F16" stroke="url(#mkb)" stroke-width="1.2"/><path d="M13.5 12.5 L24 25 L34.5 12.5" fill="none" stroke="#F2F5F9" stroke-width="4.4" stroke-linecap="square"/><path d="M24 24 V35.5" stroke="#F2F5F9" stroke-width="4.4" stroke-linecap="square"/><rect x="29.5" y="32.6" width="6.5" height="3" rx=".6" fill="#80E4FF"/></svg>`;
 
 function render(quiet = false) {
@@ -164,6 +164,7 @@ function spotifyHtml() {
 function viewHtml() {
   if (UI.view === 'home') return homeView();
   if (UI.view === 'money') return moneyView();
+  if (UI.view === 'aum') return aumView();
   if (UI.view === 'biz') return bizView();
   if (UI.view === 'dharma') return dharmaView();
   if (UI.view === 'settings') return settingsView();
@@ -1081,6 +1082,36 @@ async function importStatement(id, file) {
   } catch (e) { toast('Import failed: ' + e.message); }
 }
 // PDF statement: the main process reads it; we show what was found and save only after you confirm.
+// A combined statement (Nutmeg's ISA + Lifetime ISA in one PDF) is split by account and each part goes to its own row.
+const WRAP_RE = { lisa: /lifetime|\blisa\b/i, jisa: /junior/i, isa: /\bisa\b|stocks/i, pension: /sipp|pension/i, gia: /general|\bgia\b|invest(ment)? account/i };
+function accountForSection(kind, provider) {
+  const man = (D.local.manual || []).filter((a, i, arr) => arr.findIndex((x) => x.id === a.id) === i && !a.excludeNW);
+  const txt = (a) => `${a.name} ${a.type}`;
+  const fits = (a) => kind === 'isa' ? WRAP_RE.isa.test(txt(a)) && !WRAP_RE.lisa.test(txt(a)) && !WRAP_RE.jisa.test(txt(a)) : WRAP_RE[kind] && WRAP_RE[kind].test(txt(a));
+  const p = String(provider || '').split(/\s+/)[0].toLowerCase();
+  return man.find((a) => fits(a) && p && txt(a).toLowerCase().includes(p)) || null;
+}
+function statementPatch(a, s, file, patch) {
+  const imp = (patch.imports || D.local.imports || {})[a.id]; const csvBacked = imp && imp.kind === 't212';
+  const payments = (s.rows || []).filter((x) => x.kind !== 'other');
+  const statements = patch.statements || { ...(D.local.statements || {}) };
+  const prevSt = statements[a.id];
+  if (!prevSt || !prevSt.at || (s.date || 0) >= prevSt.at) statements[a.id] = { at: s.date, value: s.value, cash: s.cash, holdings: s.holdings, provider: s.provider, file, read: Date.now(), section: s.label || null };
+  patch.statements = statements;
+  if (!csvBacked && payments.length) {
+    const imports = patch.imports || { ...(D.local.imports || {}) };
+    const prev = imports[a.id] && imports[a.id].rows ? imports[a.id] : { rows: [], files: [] };
+    const key = (x) => `${x.at}|${x.amt}|${x.desc}`; const m = new Map(prev.rows.map((x) => [key(x), x]));
+    for (const x of payments) if (!m.has(key(x))) m.set(key(x), x);
+    imports[a.id] = { rows: [...m.values()].sort((x, y) => x.at - y.at), files: Array.from(new Set([...(prev.files || []), file])).slice(-12), at: Date.now() };
+    patch.imports = imports;
+  }
+  let moved = false;
+  if (!csvBacked && s.value != null && s.date && (!a.updated || s.date >= a.updated - 864e5)) {
+    patch.manual = (patch.manual || D.local.manual || []).map((x) => x.id === a.id ? { ...x, bal: Math.round(s.value * 100) / 100, updated: s.date, confirmed: Date.now() } : x); moved = true;
+  }
+  return { moved, payments: payments.length, csvBacked };
+}
 async function importPdf(id, file) {
   const a = (D.local.manual || []).find((x) => x.id === id); if (!a) return;
   if (file.size > 30e6) { toast('That PDF is too large'); return; }
@@ -1088,28 +1119,29 @@ async function importPdf(id, file) {
   const r = await window.yash.importPdf(id, await file.arrayBuffer(), file.name);
   if (!r.ok) { toast('Import failed: ' + r.error); return; }
   const s = r.data; const day = (t) => new Date(t).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
+  const holdTxt = (h) => (h.length ? h.length + ' — ' + h.slice(0, 3).map((x) => `${x.name} ${gbp(x.value)}`).join(', ') + (h.length > 3 ? '…' : '') : 'none listed');
+  const patch = {};
+  if (s.sections && s.sections.length >= 2) {
+    const provider = s.provider || a.name;
+    const plan = s.sections.map((sec) => ({ sec, acct: accountForSection(sec.kind, provider) }));
+    const lines = [`${file.name} covers ${s.sections.length} accounts · statement date ${s.date ? day(s.date) : 'not found'}`, ''];
+    for (const { sec, acct } of plan) lines.push(`${sec.label} → ${acct ? `${acct.name} · ${acct.type}` : 'no matching account (skipped)'}`, `   Value: ${sec.value != null ? gbp(sec.value, 2) : 'not found'}${sec.cash != null ? ` (cash ${gbp(sec.cash, 2)})` : ''}`, `   Holdings: ${holdTxt(sec.holdings)}`, `   Payments, bonus and fees: ${sec.rows.length}`, '');
+    const sum = plan.reduce((t, x) => t + (x.sec.value || 0), 0); lines.push(`Together: ${gbp(sum, 2)}. Update these accounts?`);
+    if (!plan.some((x) => x.acct)) { alert(lines.join('\n') + '\n\nAdd the matching accounts (e.g. Nutmeg · Stocks & Shares ISA and Nutmeg · Lifetime ISA) in Settings → Accounts first.'); return; }
+    if (!confirm(lines.join('\n'))) return;
+    const done = [];
+    for (const { sec, acct } of plan) { if (!acct) continue; const res = statementPatch(acct, { ...sec, date: s.date, provider: s.provider }, file.name, patch); done.push(`${acct.type} ${res.moved ? gbp(sec.value) : 'saved'}`); }
+    await saveLocal(patch); toast(`${file.name}: ${done.join(' · ')}`); render(); return;
+  }
   const imp = (D.local.imports || {})[id]; const csvBacked = imp && imp.kind === 't212';
-  const payments = s.rows.filter((x) => x.kind !== 'other');
+  const payments = (s.rows || []).filter((x) => x.kind !== 'other');
   const lines = [`${file.name}${s.provider ? ' · ' + s.provider : ''}`, `Statement date: ${s.date ? day(s.date) : 'not found'}`, `Value: ${s.value != null ? gbp(s.value, 2) : 'not found'}${s.cash != null ? ` (cash ${gbp(s.cash, 2)})` : ''}`,
-    `Holdings: ${s.holdings.length ? s.holdings.length + ' — ' + s.holdings.slice(0, 4).map((h) => `${h.name} ${gbp(h.value)}`).join(', ') + (s.holdings.length > 4 ? '…' : '') : 'none listed'}`, `Payments, bonus, dividends and fees: ${payments.length}`, '',
-    csvBacked ? `This account already uses your Trading 212 CSV for its value and gains, so the PDF is kept as a check against it.` : `Update ${a.name} · ${a.type} with this statement?`];
+    `Holdings: ${holdTxt(s.holdings)}`, `Payments, bonus, dividends and fees: ${payments.length}`, '',
+    csvBacked ? 'This account already uses your Trading 212 CSV for its value and gains, so the PDF is kept as a check against it.' : `Update ${a.name} · ${a.type} with this statement?`];
   if (!confirm(lines.join('\n'))) return;
-  const prevSt = (D.local.statements || {})[id];
-  const newer = !prevSt || !prevSt.at || (s.date || 0) >= prevSt.at;
-  const statements = { ...(D.local.statements || {}), [id]: newer ? { at: s.date, value: s.value, cash: s.cash, holdings: s.holdings, provider: s.provider, file: file.name, read: Date.now() } : prevSt };
-  const patch = { statements };
-  if (!csvBacked && payments.length) {
-    const prev = imp && imp.rows ? imp : { rows: [], files: [] };
-    const key = (x) => `${x.at}|${x.amt}|${x.desc}`; const m = new Map(prev.rows.map((x) => [key(x), x]));
-    for (const x of payments) if (!m.has(key(x))) m.set(key(x), x);
-    patch.imports = { ...(D.local.imports || {}), [id]: { rows: [...m.values()].sort((x, y) => x.at - y.at), files: [...(prev.files || []), file.name].slice(-12), at: Date.now() } };
-  }
-  let moved = false;
-  if (!csvBacked && s.value != null && s.date && (!a.updated || s.date >= a.updated - 864e5)) {
-    patch.manual = (D.local.manual || []).map((x) => x.id === id ? { ...x, bal: Math.round(s.value * 100) / 100, updated: s.date, confirmed: Date.now() } : x); moved = true;
-  }
-  saveLocal(patch);
-  toast(moved ? `${a.name} · ${a.type} set to ${gbp(s.value)} as at ${day(s.date)}${payments.length ? ` · ${payments.length} payments added` : ''}` : csvBacked ? 'Statement saved as a check against your CSV' : s.date && a.updated && s.date < a.updated ? 'Older than the balance you already have — payments added, balance unchanged' : 'Statement saved');
+  const res = statementPatch(a, s, file.name, patch);
+  await saveLocal(patch);
+  toast(res.moved ? `${a.name} · ${a.type} set to ${gbp(s.value)} as at ${day(s.date)}${res.payments ? ` · ${res.payments} payments added` : ''}` : res.csvBacked ? 'Statement saved as a check against your CSV' : s.date && a.updated && s.date < a.updated ? 'Older than the balance you already have — payments added, balance unchanged' : 'Statement saved');
   render();
 }
 // CSV imports for accounts with no API: one row per account, with what has been imported.
@@ -1903,6 +1935,7 @@ function commands() {
     ['System', 'Connections and settings', go('settings', { stab: 'connections' })],
     ['System', 'Update manual balances', () => openUpdate()],
     ['Money', 'Compare with benchmarks', go('money', { wtab: 'compare' })],
+    ['Go to', 'AUM — everything you look after', () => { closePal(); ACT.go('aum'); }],
     ['Businesses', 'Businesses overview', () => { closePal(); ACT.goBiz('overview'); }],
     ['Businesses', 'Gold trading desk and journal', () => { closePal(); ACT.goBiz('gold'); }],
     ...BZ().map((b) => ['Businesses', b.name, () => { closePal(); ACT.bizOpen(b.id); }]),
@@ -2053,6 +2086,7 @@ const ACT = {
   mapMode: (k) => { UI.mapMode = k; if (UI.view !== 'home') UI.view = 'home'; render(); },
   scrollTo: (id) => { const el = $('#w_' + id); if (el) el.scrollIntoView({ behavior: D.settings.reducedMotion ? 'auto' : 'smooth', block: 'center' }); },
   setF: (k) => { UI.setF = k; render(); },
+  aumAll: () => { UI.aumAll = !UI.aumAll; render(); },
   openSetup: (sym) => { UI.setup = sym; UI.swAcct = null; UI.swRisk = null; renderOverlay(); },
   closeSetup: () => { UI.setup = null; renderOverlay(); },
   setupScrim: (a, el, e) => { if (e.target === el) { UI.setup = null; renderOverlay(); } },
@@ -2259,7 +2293,7 @@ document.addEventListener('focusout', () => { setTimeout(flushPending, 0); });
 document.addEventListener('keydown', (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); UI.pal ? closePal() : openPal(); return; }
   const typing = /INPUT|TEXTAREA|SELECT/.test((e.target && e.target.tagName) || '') || (e.target && e.target.isContentEditable);
-  if (!typing && !e.ctrlKey && !e.metaKey && !e.altKey && /^[1-5]$/.test(e.key) && !UI.pal && !UI.ai) { ACT.go(SECTIONS[Number(e.key) - 1][0]); return; }
+  if (!typing && !e.ctrlKey && !e.metaKey && !e.altKey && /^[1-6]$/.test(e.key) && !UI.pal && !UI.ai) { ACT.go(SECTIONS[Number(e.key) - 1][0]); return; }
   if (!typing && e.key === '/' && !UI.pal) { e.preventDefault(); openPal(); return; }
   if (!typing && (e.key === 'h' || e.key === 'H') && !e.ctrlKey && !e.metaKey && !UI.pal) { setLook({ privacy: !look().privacy }); toast(look().privacy ? 'Amounts hidden · press H to show' : 'Amounts shown'); return; }
   if (e.key === 'Escape' && UI.upd) { closeUpdate(); return; }
@@ -2692,3 +2726,92 @@ document.addEventListener('change', (e) => {
   if (t.dataset.gcalc) { UI.calc = { ...(UI.calc || {}), [t.dataset.gcalc]: t.value }; if (t.dataset.gcalc === 'acct' && !GJ().account) saveGJ({ account: Number(t.value) || 0 }); else later(); return; }
   if (t.dataset.gjset) { saveGJ({ [t.dataset.gjset]: Number(t.value) || 0 }); }
 });
+
+// ================================================================ AUM: everything you look after, yours and family's
+// AUM = every investment, pension, crypto and trading account, including Mum's SIPP. Bank cash and debts are not AUM.
+// Net worth (further down) counts only your own accounts — it's the same number as the Net Worth page.
+const AUM_CATS = ['Investments', 'Pension', 'Crypto', 'Leveraged'];
+const FUND_RE = /etf|ucits|fund|index|tracker|trust\b|\bacc\b|\bdist\b|vanguard|ishares|invesco|spdr|xtrackers|amundi|wisdomtree|\bl&g\b|gilts?\b/i;
+function aumModel() {
+  const t = totals(); const all = [...t.acc, ...t.family];
+  const ownerOf = (a) => (a.excludeNW ? (a.owner || 'Family') : 'You');
+  const G = (D.cache.perf || {}).groups || {};
+  const pos = [...(D.cache.positions || []), ...(D.cache.familyPositions || [])].filter((p) => (Number(p.value) || 0) > 0);
+  const sts = D.local.statements || {};
+  const accts = all.filter((a) => AUM_CATS.includes(a.cat) && (Number(a.bal) || 0) > 0).map((a) => {
+    const value = Number(a.bal) || 0; const mine = pos.filter((p) => p.acct === a.id);
+    const g = G[a.id] || {};
+    const row = { a, owner: ownerOf(a), value, d1: g.d1 && g.d1.abs != null ? g.d1.abs : null, allGain: g.all && g.all.abs != null ? g.all.abs : null, holdings: [], cash: 0, unitemised: 0, source: '' };
+    if (a.cat === 'Leveraged') { row.unitemised = value; row.source = 'Trading account (open trades and cash)'; return row; }
+    if (mine.length) {
+      row.holdings = mine.map((p) => ({ key: holdKey(p), name: p.name, value: p.value, kind: p.kind === 'crypto' || /-(USD|GBP|EUR)$/.test(p.ysym || '') ? 'Crypto' : FUND_RE.test(`${p.name} ${p.ticker || ''}`) ? 'Funds & ETFs' : 'Shares', p, live: true }));
+      const inH = row.holdings.reduce((s, h) => s + h.value, 0);
+      const rest = value - inH;
+      if (rest >= 0) row.cash = rest; else row.unitemised = rest;   // holdings priced a moment after the balance: shown, never hidden
+      row.source = a.csv ? 'Your Trading 212 CSV, live prices' : 'Live from the broker';
+      return row;
+    }
+    const st = sts[a.id] || (a.csv ? sts[a.csv] : null);
+    if (st && st.holdings && st.holdings.length) {
+      row.holdings = st.holdings.map((h) => ({ key: String(h.isin || h.name).toUpperCase(), name: h.name, value: h.value, kind: FUND_RE.test(h.name) ? 'Funds & ETFs' : 'Shares', asOf: st.at }));
+      const inH = row.holdings.reduce((s, h) => s + h.value, 0);
+      const stCash = st.cash != null ? Math.min(st.cash, Math.max(0, value - inH)) : 0;
+      row.cash = stCash; row.unitemised = value - inH - stCash;
+      row.source = `Holdings from your statement of ${st.at ? new Date(st.at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '—'}`;
+      return row;
+    }
+    row.unitemised = value; row.source = 'Balance only — import a statement to see what it holds';
+    return row;
+  });
+  const sum = (arr, f) => arr.reduce((s, x) => s + (f(x) || 0), 0);
+  const total = sum(accts, (r) => r.value);
+  const byOwner = {}; for (const r of accts) byOwner[r.owner] = (byOwner[r.owner] || 0) + r.value;
+  // Asset types
+  const types = {};
+  for (const r of accts) {
+    for (const h of r.holdings) types[h.kind] = (types[h.kind] || 0) + h.value;
+    if (r.cash) types['Cash in accounts'] = (types['Cash in accounts'] || 0) + r.cash;
+    if (r.unitemised) { const k = r.a.cat === 'Leveraged' ? 'Trading account (CFD)' : r.unitemised < 0 ? 'Price moves since balance' : 'Not itemised'; types[k] = (types[k] || 0) + r.unitemised; }
+  }
+  // Every holding across every account, the same holding added up
+  const hm = new Map();
+  for (const r of accts) for (const h of r.holdings) {
+    const x = hm.get(h.key) || { key: h.key, name: h.name, value: 0, kind: h.kind, where: [], owners: new Set(), p: h.p, asOf: null };
+    x.value += h.value; x.where.push(`${r.a.name} · ${r.a.type}`); x.owners.add(r.owner); if (h.asOf) x.asOf = Math.max(x.asOf || 0, h.asOf); if (!x.p && h.p) x.p = h.p; hm.set(h.key, x);
+  }
+  const holdings = [...hm.values()].sort((a, b) => b.value - a.value);
+  // Reconciliation: holdings + cash + unitemised = AUM, exactly.
+  const check = sum(accts, (r) => sum(r.holdings, (h) => h.value) + r.cash + r.unitemised);
+  const d1Rows = accts.filter((r) => r.d1 != null);
+  // Net worth: your accounts only, the same loop as the Net Worth page.
+  const nw = { aum: 0, cash: 0, other: 0, liab: 0, otherList: [] };
+  for (const a of t.acc) { const b = Number(a.bal) || 0; if (b < 0) nw.liab += b; else if (AUM_CATS.includes(a.cat)) nw.aum += b; else if (a.cat === 'Cash') nw.cash += b; else { nw.other += b; nw.otherList.push(a); } }
+  nw.total = nw.aum + nw.cash + nw.other + nw.liab;
+  return { accts, total, byOwner, types, holdings, check, d1: d1Rows.length ? sum(d1Rows, (r) => r.d1) : null, d1n: d1Rows.length, nw, page: t.nw };
+}
+function aumView() {
+  const M = aumModel(); const tot = M.total || 1;
+  const tile = (l, v, sub, cls = '') => `<div class="kpi"><span class="kl">${l}</span><span class="kv mono ${cls}">${v}</span><span class="ks">${sub}</span></div>`;
+  const others = Object.entries(M.byOwner).filter(([k]) => k !== 'You');
+  const hero = `<section class="hero">${tile('Total AUM', gbp(M.total), `${M.accts.length} accounts`)}${tile('Yours', gbp(M.byOwner.You || 0), M.total ? ((M.byOwner.You || 0) / M.total * 100).toFixed(1) + '% of AUM' : '')}${others.map(([k, v]) => tile(k === 'Mum' ? 'Mum\'s' : k, gbp(v), (v / tot * 100).toFixed(1) + '% of AUM · not in your net worth')).join('')}${tile('Today', M.d1 != null ? sgn(M.d1) : '—', M.d1 != null ? `${pct(M.d1 / Math.max(1, M.total - M.d1) * 100)} · from ${M.d1n} of ${M.accts.length} accounts` : 'after the next price update', M.d1 != null ? chgCls(M.d1) : '')}${tile('Your net worth', gbp(M.nw.total), 'your accounts only')}</section>`;
+  const ownerBar = `<div class="ownbar">${Object.entries(M.byOwner).map(([k, v], i) => `<i style="width:${(v / tot * 100).toFixed(2)}%;background:${i ? 'var(--fam)' : 'var(--ice)'}" title="${esc(k)} ${gbp(v)}"></i>`).join('')}</div><div class="row g16 wrap smuted" style="font-size:12px">${Object.entries(M.byOwner).map(([k, v], i) => `<span class="row g8"><i class="lgd" style="background:${i ? 'var(--fam)' : 'var(--ice)'}"></i>${esc(k === 'You' ? 'You' : k)} ${gbp(v)} · ${(v / tot * 100).toFixed(1)}%</span>`).join('')}</div>`;
+  const acctRows = M.accts.slice().sort((a, b) => (a.owner === 'You' ? 0 : 1) - (b.owner === 'You' ? 0 : 1) || b.value - a.value).map((r) => `<tr class="click" data-act="openAcct" data-arg="${esc(r.a.id)}"><td><span class="row g8">${logo(r.a, 24)}<span class="col" style="min-width:0"><span class="t">${esc(r.a.name)} · ${esc(r.a.type)}</span><span class="smuted" style="font-size:11px">${esc(r.source)}</span></span></span></td><td><span class="ownchip ${r.owner === 'You' ? '' : 'fam'}">${esc(r.owner)}</span></td><td class="mono r">${gbp(r.value)}</td><td class="mono r">${(r.value / tot * 100).toFixed(1)}%</td><td class="mono r ${chgCls(r.d1)}">${r.d1 != null ? sgn(r.d1) : '—'}</td><td class="mono r ${chgCls(r.allGain)}">${r.allGain != null ? sgn(r.allGain) : '—'}</td></tr>`).join('');
+  const acctTable = `<section class="card col g12"><span class="lbl">By account</span>${ownerBar}<div style="overflow-x:auto"><table class="tt"><colgroup><col style="width:42%"><col style="width:10%"><col><col><col><col></colgroup><thead><tr><th>Account</th><th>Owner</th><th class="r">Value</th><th class="r">Share</th><th class="r">Today</th><th class="r">All-time gain</th></tr></thead><tbody>${acctRows}</tbody><tfoot><tr><td><b>Total AUM</b></td><td></td><td class="mono r"><b>${gbp(M.total)}</b></td><td class="mono r">100%</td><td class="mono r ${chgCls(M.d1)}">${M.d1 != null ? sgn(M.d1) : '—'}</td><td></td></tr></tfoot></table></div></section>`;
+  const typeRows = Object.entries(M.types).sort((a, b) => b[1] - a[1]).map(([k, v]) => `<tr><td>${esc(k)}</td><td><div class="gbar"><i style="width:${Math.max(0, v / tot * 100).toFixed(1)}%;background:var(--ice)"></i></div></td><td class="mono r">${gbp(v)}</td><td class="mono r">${(v / tot * 100).toFixed(1)}%</td></tr>`).join('');
+  const ok = Math.abs(M.check - M.total) < 0.5;
+  const typeCard = `<section class="card col g12"><span class="lbl">By asset type</span><table class="tt"><colgroup><col style="width:38%"><col><col style="width:20%"><col style="width:14%"></colgroup><tbody>${typeRows}</tbody><tfoot><tr><td><b>Total</b></td><td></td><td class="mono r"><b>${gbp(M.check)}</b></td><td class="mono r">${ok ? '<span class="pos" title="Holdings + cash + not itemised add up to the total AUM">✓</span>' : '<span class="neg">≠</span>'}</td></tr></tfoot></table><span class="help">Funds and ETFs are counted as one holding each. “Not itemised” is value in accounts that report a balance but not what they hold${M.types['Price moves since balance'] ? '; “price moves since balance” is the gap between live prices and the account balance, refreshed on the next sync' : ''}.</span></section>`;
+  const lim = UI.aumAll ? 500 : 25;
+  const hRows = M.holdings.slice(0, lim).map((h) => `<tr${h.p ? ` class="click" data-act="pickSym" data-arg="${esc(h.p.ysym || '')}"` : ''}><td><span class="row g8">${h.p ? holdingLogo(h.p, 20) : '<span class="hlogo sm">' + esc(h.name.slice(0, 1)) + '</span>'}<span class="col" style="min-width:0"><span class="t">${esc(h.name)}</span><span class="smuted" style="font-size:11px">${esc(Array.from(new Set(h.where)).join(' + '))}${h.asOf ? ' · statement ' + new Date(h.asOf).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : ''}</span></span></span></td><td>${[...h.owners].map((o) => `<span class="ownchip ${o === 'You' ? '' : 'fam'}">${esc(o)}</span>`).join(' ')}</td><td class="smuted">${esc(h.kind)}</td><td class="mono r">${gbp(h.value)}</td><td class="mono r">${(h.value / tot * 100).toFixed(1)}%</td></tr>`).join('');
+  const hCard = `<section class="card col g12"><div class="row between"><span class="lbl">Every holding · all accounts, yours and family's</span><span class="smuted">${M.holdings.length} holdings</span></div><div style="overflow-x:auto"><table class="tt"><colgroup><col style="width:46%"><col style="width:14%"><col style="width:14%"><col><col></colgroup><thead><tr><th>Holding</th><th>Owner</th><th>Type</th><th class="r">Value</th><th class="r">% of AUM</th></tr></thead><tbody>${hRows || '<tr><td colspan="5" class="smuted">No holdings yet — connect a broker or import a statement.</td></tr>'}</tbody></table></div>${M.holdings.length > 25 ? `<button class="btn sm" data-act="aumAll" style="align-self:flex-start">${UI.aumAll ? 'Show top 25' : `Show all ${M.holdings.length}`}</button>` : ''}</section>`;
+  const same = Math.abs(M.nw.total - M.page) < 0.5;
+  const fam = Object.entries(M.byOwner).filter(([k]) => k !== 'You').reduce((s, [, v]) => s + v, 0);
+  const line = (l, v, cls = '', note = '') => `<tr><td>${l}${note ? `<div class="smuted" style="font-size:11px">${note}</div>` : ''}</td><td class="mono r ${cls}">${v}</td></tr>`;
+  const nwCard = `<section class="card col g12"><span class="lbl">Net worth · only your accounts</span><table class="tt recon"><tbody>
+    ${line('Total AUM', gbp(M.total))}${fam ? line(`− Family accounts (${Object.keys(M.byOwner).filter((k) => k !== 'You').join(', ')})`, '−' + gbp(fam).replace('£', '£'), 'neg', 'Looked after by you, owned by them') : ''}
+    ${line('= Your investments, pensions and crypto', gbp(M.nw.aum), '', '')}
+    ${line('+ Cash in banks and savings', gbp(M.nw.cash))}${M.nw.other ? line('+ Other assets', gbp(M.nw.other), '', esc(M.nw.otherList.map((a) => a.name + ' · ' + a.type).join(', '))) : ''}
+    ${line('− Credit cards and debts', gbp(M.nw.liab), M.nw.liab < 0 ? 'neg' : '')}
+    <tr class="total"><td><b>= Your net worth</b></td><td class="mono r"><b>${gbp(M.nw.total)}</b></td></tr></tbody></table>
+    <span class="help">${same ? '<span class="pos">✓</span> Matches the Net Worth page exactly.' : `<span class="neg">Differs from the Net Worth page (${gbp(M.page)}) by ${gbp(M.nw.total - M.page)}.</span>`} ${Math.abs(M.total - fam - M.nw.aum) < 0.5 ? '' : 'Some of your investment accounts have a negative balance and are counted under debts.'}</span></section>`;
+  return `<div class="col g16 fade">${pageHead('AUM', 'Assets under management — every account you look after, including Mum\'s SIPP')}${hero}${acctTable}<div class="grid2">${typeCard}${nwCard}</div>${hCard}</div>`;
+}

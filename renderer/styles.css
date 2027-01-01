@@ -668,3 +668,14 @@ tr.improw-ro td{background:color-mix(in srgb,var(--ice) 4%,transparent)}
 .vixrow td{background:color-mix(in srgb,var(--amber) 6%,transparent);border-bottom:1px solid var(--line)}
 .vixlvl{font:600 10px var(--mono);padding:1px 6px;border-radius:8px;background:rgba(255,255,255,.06)}.vixlvl.amber{color:var(--amber)}
 .wmap .mk tspan[dy]{font-size:inherit}
+
+/* 1.16: AUM */
+.ownbar{display:flex;height:10px;border-radius:5px;overflow:hidden;background:rgba(255,255,255,.05)}.ownbar i{display:block;height:100%}
+.lgd{display:inline-block;width:10px;height:10px;border-radius:2px}
+.ownchip{display:inline-block;padding:1px 8px;border-radius:9px;font-size:11px;background:color-mix(in srgb,var(--ice) 14%,transparent);color:var(--ice)}
+.ownchip.fam{background:color-mix(in srgb,var(--amber) 14%,transparent);color:var(--amber)}
+.recon td{padding-top:9px;padding-bottom:9px}.recon tr.total td{border-top:1px solid var(--txt2);font-size:15px}
+.tt tfoot td{border-top:1px solid var(--line);padding-top:8px}
+.hlogo.sm{display:inline-grid;place-items:center;width:20px;height:20px;border-radius:5px;background:rgba(255,255,255,.07);font-size:10px;font-weight:700}
+:root{--fam:#7DB7FF}
+.ownchip.fam{background:color-mix(in srgb,var(--fam) 16%,transparent);color:var(--fam)}

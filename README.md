@@ -121,6 +121,12 @@ Logos are each company's own website icon. Change or add one under Settings → 
 
 When the version number in `package.json` changes on `main`, `.github/workflows/release.yml` builds the Windows installer on GitHub and publishes it as a Release (v1.2.0, v1.3.0…). Installed copies of YASH HQ pick it up automatically.
 
+## What's new in 1.16.0
+
+- **Combined Nutmeg statements**: one PDF covering your Stocks & Shares ISA and Lifetime ISA is split by account — each gets its own value, holdings, payments, fees and (for the Lifetime ISA) government bonus. You see both before anything is saved.
+- **New AUM tab** (key 3): everything you look after, including Mum's SIPP — by account and owner, by asset type, and every holding across all accounts added up. Each total is checked on screen: holdings + cash + not itemised = AUM, and AUM − Mum's SIPP + cash − debts = your net worth, matching the Net Worth page exactly.
+- Keyboard shortcuts: 1 Command Centre · 2 Net Worth · 3 AUM · 4 Businesses · 5 Dharma · 6 Settings.
+
 ## What's new in 1.15.0
 
 - **Trading 212 SIPP restored** if its row was removed — under its old id, so everything imported for it reconnects. A Restore button appears in Settings → Accounts if it's ever missing again.

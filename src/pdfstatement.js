@@ -159,10 +159,53 @@ function parse(rows, now = Date.now()) {
   return { provider, date: isFinite(date) ? date : null, value, valueLabel, cash, holdings: uniq, rows: moneyRows };
 }
 
+// ---- Statements that cover several accounts (e.g. Nutmeg's combined ISA + Lifetime ISA statement) ----
+// Which tax wrapper a line is about. Lifetime ISA is checked before plain ISA; a line naming two wrappers (a document title
+// like "Your ISA and Lifetime ISA statement") is neutral and doesn't start a section.
+function wrapperKinds(text) {
+  const t = String(text || ''); const kinds = [];
+  if (/\blifetime\s+isa\b|\blisa\b/i.test(t)) kinds.push('lisa');
+  if (/junior\s+isa|\bjisa\b/i.test(t)) kinds.push('jisa');
+  const rest = t.replace(/\blifetime\s+isa\b|\blisa\b|junior\s+isa|\bjisa\b/gi, ' ');
+  if (/stocks?\s*(and|&)\s*shares\s+isa|\bs&s\s+isa\b|\bisa\b/i.test(rest)) kinds.push('isa');
+  if (/\bpension\b|\bsipp\b/i.test(t)) kinds.push('pension');
+  if (/general investment account|\bgia\b/i.test(t)) kinds.push('gia');
+  return kinds;
+}
+const WRAPPER_LABEL = { isa: 'Stocks & Shares ISA', lisa: 'Lifetime ISA', jisa: 'Junior ISA', pension: 'Pension', gia: 'General investment account' };
+const NOT_HEADER = /allowance|subscription limit|limit|bonus|contribut|transfer|withdraw|interest|fee|charge|tax year|deposit|payment|page \d/i;
+
+function splitSections(rows, now = Date.now()) {
+  const summary = {}; const secs = []; let cur = null;
+  for (const r of rows) {
+    const line = r.join(' ');
+    const kinds = wrapperKinds(line);
+    const hasDate = r.some(isDateCell);
+    const moneyCells = r.filter(isMoneyCell);
+    if (kinds.length === 1 && !hasDate && line.length <= 90 && moneyCells.length <= 1 && !NOT_HEADER.test(line)) {
+      const k = kinds[0];
+      if (moneyCells.length === 1) { const v = money(moneyCells[0]); if (v > 0) (summary[k] = summary[k] || []).push(v); }   // a summary line: "Lifetime ISA  £21,480"
+      cur = secs.find((x) => x.kind === k) || { kind: k, rows: [] };
+      if (!secs.includes(cur)) secs.push(cur);
+      cur.rows.push(r);                                   // keep the heading: "Lifetime ISA value £x" style lines hold the value
+      continue;
+    }
+    if (cur) cur.rows.push(r);
+  }
+  const out = secs.map((x) => {
+    const p = parse(x.rows, now);
+    const fromSummary = (summary[x.kind] || []).length ? summary[x.kind][summary[x.kind].length - 1] : null;
+    return { kind: x.kind, label: WRAPPER_LABEL[x.kind] || x.kind, value: p.value != null ? p.value : fromSummary, valueFrom: p.value != null ? 'section' : fromSummary != null ? 'summary' : null, cash: p.cash, holdings: p.holdings, rows: p.rows, lines: x.rows.length };
+  }).filter((x) => x.value != null || x.holdings.length || x.rows.length);
+  return out.length >= 2 ? out : [];
+}
+
 async function readStatement(bytes, now) {
   const rows = await extractRows(bytes);
   if (!rows.length) throw new Error('No text found in this PDF — if it is a scan or photo it can\'t be read; download the statement from the provider instead');
-  return { ...parse(rows, now), lines: rows.length };
+  const whole = parse(rows, now);
+  const sections = splitSections(rows, now);
+  return { ...whole, sections, lines: rows.length };
 }
 
-module.exports = { extractRows, parse, readStatement, money, parseDate, classify };
+module.exports = { extractRows, parse, readStatement, splitSections, wrapperKinds, money, parseDate, classify };
