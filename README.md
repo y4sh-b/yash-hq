@@ -121,6 +121,11 @@ Logos are each company's own website icon. Change or add one under Settings → 
 
 When the version number in `package.json` changes on `main`, `.github/workflows/release.yml` builds the Windows installer on GitHub and publishes it as a Release (v1.2.0, v1.3.0…). Installed copies of YASH HQ pick it up automatically.
 
+## What's new in 1.16.1
+
+- **AUM tile at the top of the Command Centre**, next to Net worth: everything you look after including Mum's SIPP, split into yours and Mum's. Click it for the full AUM breakdown.
+- The key numbers, markets tape and verse stay full width on smaller windows.
+
 ## What's new in 1.16.0
 
 - **Combined Nutmeg statements**: one PDF covering your Stocks & Shares ISA and Lifetime ISA is split by account — each gets its own value, holdings, payments, fees and (for the Lifetime ISA) government bonus. You see both before anything is saved.

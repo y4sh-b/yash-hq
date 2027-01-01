@@ -452,8 +452,10 @@ function heroHtml() {
   for (const c of Object.values(C)) { const p = (D.cache.positions || []).find((x) => x.acct === c.acct && x.ticker === c.ticker); if (p && (p.kind === 'crypto' || themeOf(p) === 'Crypto') && c.per && c.per.d1) cryptoDay += c.per.d1.abs; }
   const tile = (lbl, big, sub, cls = '', act = '') => `<div class="kpi ${act ? 'click' : ''}" ${act}><span class="kl">${lbl}</span><span class="kv mono ${cls}">${big}</span><span class="ks">${sub}</span></div>`;
   const ins = insight();
-  return `<section class="hero">
+  const M = aumModel(); const fam = Object.entries(M.byOwner).filter(([k]) => k !== 'You');
+  return `<section class="hero h7">
     ${tile('Net worth', gbp(t.nw), m1 ? `<span class="${chgCls(m1.abs)}">${sgn(m1.abs)} (${pct(m1.pct)})</span> this month` : `${gbp(t.assets)} assets · ${gbp(t.liab)} owed`, '', 'data-act="go" data-arg="money"')}
+    ${tile('AUM', gbp(M.total), `You ${gbp(M.byOwner.You || 0)}${fam.map(([k, v]) => ` · ${esc(k)} ${gbp(v)}`).join('')}`, '', 'data-act="go" data-arg="aum" title="Assets under management: every investment, pension and crypto account you look after, including Mum\'s SIPP. Click for the breakdown."')}
     ${tile('Today · investments', d1 ? sgn(d1.abs) : '—', d1 ? `<span class="${chgCls(d1.abs)}">${pctOr(d1.pct)}</span> · S&amp;P ${pctOr(sp.d1)}${anyOpen ? '' : ' · markets closed'}` : 'Waiting for prices', d1 ? chgCls(d1.abs) : '', 'data-act="scrollTo" data-arg="contrib"')}
     ${tile('Invested', gbp(invVal), all && all.abs != null ? `<span class="${chgCls(all.abs)}">${sgn(all.abs)}</span> all time${all.pct != null ? ` (${pct(all.pct)})` : ''}` : `${inv.length} accounts`, '', 'data-act="mtab" data-arg="investments"')}
     ${tile('Year to date', ytd && ytd.pct != null ? pct(ytd.pct) : '—', ytd ? `<span class="${chgCls(ytd.abs)}">${sgn(ytd.abs)}</span> · S&amp;P ${pctOr(sp.ytd)}` : '', ytd ? chgCls(ytd.pct) : '', 'data-act="mtab" data-arg="compare"')}
