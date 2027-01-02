@@ -65,6 +65,10 @@ function money(s) {
 }
 const isMoneyCell = (s) => money(s) != null && /[£.,]/.test(s);
 const ISIN = /\b([A-Z]{2}[A-Z0-9]{9}\d)\b/;
+// Trading 212 statements list each purchase ("lot") with a direction, a time and the trading session it was filled in.
+const DIRECTION = /^\s*(buy|sell|bought|sold)\s*$/i;
+const SESSION = /^\s*(regular hours?|regular|pre-?market|after-?hours|post-?market|extended hours|overnight|market|limit|stop|stop limit|value)\s*$/i;
+const NOT_NAME = /^\s*(gbp|gbx|usd|eur|chf|page \d.*|total.*|subtotal.*)\s*$/i;
 
 function classify(desc, amt) {
   const d = desc.toLowerCase();
@@ -128,7 +132,8 @@ function parse(rows, now = Date.now()) {
     const isin = (line.match(ISIN) || [])[1];
     const nums = r.map(money).filter((v) => v != null);
     if (!isin && !(inTable && (nums.length >= 2 || r.some(isMoneyCell)))) continue;
-    const names = r.filter((c) => money(c) == null && !ISIN.test(c) && !isDateCell(c) && /[A-Za-z]{3,}/.test(c));
+    if (/(^|\s)(buy|sell|bought|sold)(\s|$)/i.test(line) || r.some(isDateCell) || r.some((c) => isFinite(parseDate(c)) && /\d{1,2}:\d{2}/.test(c))) continue;   // a trade or a dated lot, not a holdings line
+    const names = r.filter((c) => money(c) == null && !ISIN.test(c) && !isDateCell(c) && !SESSION.test(c) && !NOT_NAME.test(c) && /[A-Za-z]{3,}/.test(c));
     if (!names.length || /^total|^cash$/i.test(names[0])) continue;
     const name = names.sort((a, b) => b.length - a.length)[0];
     const moneyCells = r.filter(isMoneyCell).map(money);
@@ -156,7 +161,58 @@ function parse(rows, now = Date.now()) {
     if (kind === 'other') continue;
     moneyRows.push({ at, desc, amt: kind === 'withdrawal' || kind === 'fee' ? -Math.abs(amt) : Math.abs(amt), kind });
   }
-  return { provider, date: isFinite(date) ? date : null, value, valueLabel, cash, holdings: uniq, rows: moneyRows };
+  // Lots (Trading 212 style): one line per purchase in "open positions", and per sale in "closed positions".
+  const lots = [];
+  let section = 'open';
+  for (const r of rows) {
+    const line = r.join(' ');
+    if (r.length <= 4 && /closed (positions|transactions|trades)|realised|realized|sold positions/i.test(line)) { section = 'closed'; continue; }
+    if (r.length <= 4 && /open (positions|transactions|trades)|holdings|portfolio/i.test(line)) { section = 'open'; continue; }
+    // Cells can run together in the PDF ("2026-06-02 14:03:10 Buy"), so work on the line's words.
+    const dm = line.match(/(^|\s)(buy|sell|bought|sold)(?=\s|$)/i); if (!dm) continue;
+    const cut = dm.index + dm[0].length;
+    const before = line.slice(0, dm.index), afterTxt = line.slice(cut);
+    const at = (() => { const t = parseDate(before); return isFinite(t) ? t : parseDate(afterTxt); })();
+    const isin = (line.match(ISIN) || [])[1] || '';
+    const words = before.split(/\s+/).filter((w) => w && !ISIN.test(w) && !isFinite(parseDate(w)) && !/^\d{1,2}:\d{2}/.test(w) && !/^\d{4}-\d{2}-\d{2}$/.test(w) && money(w) == null);
+    const ticker = words.find((w) => /^[A-Z][A-Z0-9.]{0,7}$/.test(w) && !/^(GBP|GBX|USD|EUR)$/.test(w)) || '';
+    const name = r.filter((c) => !ISIN.test(c) && money(c) == null && !isDateCell(c) && !/\b(buy|sell)\b/i.test(c) && c !== ticker && /[A-Za-z]{3,}/.test(c) && !SESSION.test(c)).sort((a, b) => b.length - a.length)[0] || ticker;
+    if (!name && !ticker && !isin) continue;
+    const after = afterTxt.split(/\s+/).filter((w) => w && !/^\d{1,2}:\d{2}/.test(w) && !/^\d{4}-\d{2}-\d{2}$/.test(w)).map(money).filter((v) => v != null);
+    if (after.length < 2) continue;
+    const side = /sell|sold/i.test(dm[2]) ? 'SELL' : 'BUY';
+    const qty = Math.abs(after[0]), price = Math.abs(after[1]);
+    const mkt = after.length >= 4 ? Math.abs(after[2]) : null;
+    const result = after.length >= 3 ? after[after.length - 1] : null;   // floating (open) or realised (closed) result, in pounds
+    if (!(qty > 0) || !(price > 0)) continue;
+    if (mkt != null && (mkt / price > 20 || price / mkt > 20)) continue;   // not a price pair: misread line
+    lots.push({ section, side, name: name.trim(), ticker: ticker.trim(), isin, at: isFinite(at) ? at : null, qty, price, mkt, result });
+  }
+  // Holdings built from open lots: quantity, first purchase date and cost. The pounds value is worked out from the
+  // statement's own numbers: (market price − purchase price) × quantity, in the share's currency, against the result in pounds.
+  const lotHoldings = [];
+  const groups = {};
+  for (const l of lots.filter((x) => x.section === 'open' && x.side === 'BUY')) (groups[l.isin || l.ticker || l.name] = groups[l.isin || l.ticker || l.name] || []).push(l);
+  for (const [k, ls] of Object.entries(groups)) {
+    const qty = ls.reduce((s2, l) => s2 + l.qty, 0);
+    const costCcy = ls.reduce((s2, l) => s2 + l.qty * l.price, 0);
+    const mkt = ls.find((l) => l.mkt) ? ls.find((l) => l.mkt).mkt : null;
+    const result = ls.every((l) => l.result != null) ? ls.reduce((s2, l) => s2 + l.result, 0) : null;
+    let perGbp = null;   // share-currency units per £1
+    if (mkt != null && result != null && Math.abs(result) > 0.05) { const moveCcy = qty * mkt - costCcy; const f = moveCcy / result; if (f > 0.5 && f < 250) perGbp = f; }
+    if (perGbp == null && mkt != null && result != null && Math.abs(qty * mkt - costCcy) < 0.01 * costCcy) perGbp = null;
+    const value = mkt != null && perGbp ? (qty * mkt) / perGbp : null;
+    lotHoldings.push({ key: k, name: ls[0].ticker || ls[0].name, longName: ls[0].name, ticker: ls[0].ticker, isin: ls[0].isin, qty: Math.round(qty * 1e6) / 1e6, avgPrice: costCcy / qty, mkt, perGbp,
+      value: value != null ? Math.round(value * 100) / 100 : null, cost: value != null && result != null ? Math.round((value - result) * 100) / 100 : null, result, firstAt: Math.min(...ls.map((l) => l.at || Infinity)), lots: ls.length });
+  }
+  const closed = lots.filter((x) => x.section === 'closed' && x.result != null).map((l) => ({ name: l.ticker || l.name, isin: l.isin, at: l.at, qty: l.qty, price: l.price, exit: l.mkt, result: l.result }));
+  let finalHoldings = uniq;
+  if (lotHoldings.length) {
+    // Lots are the reliable source when present: they replace holdings lines built from the same instruments.
+    const keys = new Set(lotHoldings.flatMap((h) => [h.isin, h.ticker, h.name].filter(Boolean)));
+    finalHoldings = [...uniq.filter((h) => !keys.has(h.isin) && !keys.has(h.ticker) && !keys.has(h.name)), ...lotHoldings.filter((h) => h.value != null || h.qty)];
+  }
+  return { provider, date: isFinite(date) ? date : null, value, valueLabel, cash, holdings: finalHoldings, lots, closed, rows: moneyRows };
 }
 
 // ---- Statements that cover several accounts (e.g. Nutmeg's combined ISA + Lifetime ISA statement) ----

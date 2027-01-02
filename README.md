@@ -121,6 +121,14 @@ Logos are each company's own website icon. Change or add one under Settings → 
 
 When the version number in `package.json` changes on `main`, `.github/workflows/release.yml` builds the Windows installer on GitHub and publishes it as a Release (v1.2.0, v1.3.0…). Installed copies of YASH HQ pick it up automatically.
 
+## What's new in 1.23.0
+
+- **New Recap tab** (press 2): the last trading session in plain English — how US, UK, European and Asian markets closed (day, week, month and year), which US sectors led and lagged, what moved alongside prices (bond yields, the dollar and pound, oil, gold, copper, Bitcoin, the VIX, risk-on vs risk-off rotation, data releases that day), the biggest moves among the largest companies, the stories that mattered, how your portfolio did, what's coming up, and the swing scanner's top-rated setups for the next session with their entry, stop, target and backtested odds.
+- **AUM profit & loss fixed.** Trading 212 statements list each purchase on its own line with the trading session (“Regular hours”, “Pre-market”); these were being read as holdings. The reader now understands purchase lots: units, average cost, first purchase date, unrealised profit, and realised profit from closed positions (kept across every statement you import). Statements read by the old version are flagged — import the PDF again to fix them.
+- **Live prices for statement holdings.** Each holding is matched to its market listing (by ISIN), so its value, today's move and 1-year return use live prices instead of the statement date. For accounts with a trade history (CSV or API), realised profit and purchase dates come from the trades.
+- **Crypto panel:** price in dollars and pounds with 24-hour, 7-day and 30-day change, market cap, volume and distance from the all-time high, plus the whole crypto market's size, Bitcoin's share and the Fear & Greed index (CoinGecko and alternative.me, falling back to Yahoo).
+- **Period figures on holidays and weekends:** “today” is now the last trading session (e.g. 31 December on 2 January) rather than a flat zero. Week = last 7 days, month = last 30 days, year to date = since the last close of the previous year.
+
 ## What's new in 1.22.0
 
 - **AUM tab rebuilt around the accounts you manage for other people.** Client cards for each person (Mum, and anyone you add) with value, today's move, all-time gain and 1-year return per account; headline tiles for money managed, 1-year return and the gap to the S&P 500.

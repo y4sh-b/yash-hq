@@ -256,6 +256,7 @@ async function syncMovers() {
     out[region] = res.map((q, k) => (q && q.price && q.changePct != null && isFinite(q.changePct) ? { sym: syms[k], name: list[syms[k]], price: q.price, prev: q.prev, changePct: q.changePct, currency: q.currency, marketTime: q.marketTime, spark: q.spark.slice(-40) } : null)).filter(Boolean).sort((a, b) => b.changePct - a.changePct);
   }
   store.setCache({ movers: out });
+  try { if ((store.cache().recapData || {}).data) buildRecap(); } catch (e) { /* recap rebuilt on its own schedule */ }
 }
 
 // Swing setups across ~270 large UK, European, US and Indian companies, gold and your own shares (twice a day, or on Rescan).
@@ -303,6 +304,7 @@ async function earningsFor(syms) {
 }
 
 async function syncResearch() {
+  try { await resolveStatementSymbols(); } catch (e) { /* offline */ }
   const c = store.cache();
   const holdings = Array.from(new Set([...(c.positions || []), ...(c.familyPositions || [])].filter((p) => p.ysym && p.kind !== 'crypto' && !/-(USD|GBP|EUR)$/.test(p.ysym)).map((p) => p.ysym)));
   const watch = (store.settings().watchlist || []).filter((s) => /^[A-Z0-9.&-]+$/.test(s) && !/=|\^/.test(s));
@@ -572,14 +574,15 @@ function neededSymbols() {
   const hist = store.cache().t212hist || {};
   const fills = Object.values(hist).flatMap((h) => h.fills || []);
   const snapActs = Object.values(store.cache().snaphist || {}).flatMap((h) => h.acts || []).filter((x) => x.ysymHint && x.at > Date.now() - 400 * 86400000);
-  const hold = [...pos.map((p) => p.ysym || ysymFor(p)), ...fills.map((f) => ysymFor(f)), ...snapActs.map((x) => x.ysymHint)].filter(Boolean);
+  const stmt = statementSymbols();
+  const hold = [...pos.map((p) => p.ysym || ysymFor(p)), ...fills.map((f) => ysymFor(f)), ...snapActs.map((x) => x.ysymHint), ...stmt].filter(Boolean);
   const ccys = new Set(['USD', 'EUR']);
   for (const x of [...pos, ...fills]) { const c = String(x.ccy || '').toUpperCase(); if (c && c !== 'GBP' && c !== 'GBX') ccys.add(c); }
   for (const p of Object.values(store.cache().prices || {})) { const c = String(p.currency || ''); if (c && !/^GB[Pp]$|^GBX$/i.test(c)) ccys.add(c.toUpperCase()); }
   const recent = (store.cache().recent || []).slice(0, 12).map((x) => x.ysym).filter(Boolean);
   const tracked = trackedOpen();
   for (const t of tracked) { const c = String(t.currency || '').toUpperCase(); if (c && !/^GB[PX]$/.test(c)) ccys.add(c); }
-  return { hold: Array.from(new Set(hold)), live: Array.from(new Set([...pos.map((p) => p.ysym || ysymFor(p)), ...recent, ...tracked.map((t) => t.sym)].filter(Boolean))), fx: [...ccys].map((c) => `GBP${c}=X`), watch: (store.settings().watchlist || []).slice(0, 8) };
+  return { hold: Array.from(new Set(hold)), live: Array.from(new Set([...pos.map((p) => p.ysym || ysymFor(p)), ...recent, ...tracked.map((t) => t.sym), ...stmt].filter(Boolean))), fx: [...ccys].map((c) => `GBP${c}=X`), watch: (store.settings().watchlist || []).slice(0, 8) };
 }
 
 async function syncQuotes() {
@@ -867,6 +870,8 @@ async function tick(force = false) {
   if (force || now - last.cal > mins * 60000) { last.cal = now; jobs.push(guarded('cal', syncCalendars)); }
   if (force || now - last.fin > 30 * 60000) { last.fin = now; jobs.push(guarded('fin', syncFinance)); }
   if (force || now - last.movers > 10 * 60000) { last.movers = now; jobs.push(guarded('movers', syncMovers)); }
+  if (force || now - (last.crypto || 0) > 10 * 60000) { last.crypto = now; jobs.push(guarded('crypto', syncCrypto)); }
+  if (force || now - (last.recap || 0) > 30 * 60000) { last.recap = now; jobs.push(guarded('recap', syncRecap)); }
   if (force || now - last.gold > 10 * 60000) { last.gold = now; jobs.push(guarded('gold', syncGold)); }
   if (force || now - last.econ > 3 * 3600000) { last.econ = now; jobs.push(guarded('econ', syncEconCalendar)); }
   if (force || now - (last.sectors || 0) > 30 * 60000) { last.sectors = now; jobs.push(guarded('sectors', syncSectors)); }
@@ -985,8 +990,80 @@ async function syncThemes({ withHolders = null } = {}) {
   return store.cache().themeIntel;
 }
 
+// ---------- Statement holdings → live prices. PDF statements name shares by ticker/ISIN only; find the Yahoo listing
+// for each (ISIN first), so their value, today's move and returns come from live market prices, not the statement date.
+function statementKeys() {
+  const out = [];
+  for (const st of Object.values(store.local().statements || {})) for (const h of (st && st.holdings) || []) if (h && (h.isin || h.ticker)) out.push({ isin: h.isin || '', ticker: h.ticker || '', name: h.longName || h.name || '' });
+  return out;
+}
+function statementSymbols() { const M = store.cache().symMap || {}; return [...new Set(statementKeys().map((k) => (M[k.isin] || M[k.ticker] || {}).sym).filter(Boolean))]; }
+async function resolveStatementSymbols(force = false) {
+  const M = { ...(store.cache().symMap || {}) }; let n = 0;
+  for (const k of statementKeys()) {
+    const key = k.isin || k.ticker; if (!key || (!force && M[key] && (M[key].sym || Date.now() - M[key].at < 7 * 864e5))) continue;
+    let hit = null;
+    for (const q of [k.isin, k.ticker && /^[A-Z0-9]{2,6}$/.test(k.ticker) ? k.ticker + '.L' : '', k.ticker, k.name].filter(Boolean)) {
+      try { const p = await yahoo.profile(q); if (p && p.symbol && /EQUITY|ETF|MUTUALFUND/i.test(p.quoteType || 'EQUITY')) { hit = p; break; } } catch (e) { /* next */ }
+      await wait(200);
+    }
+    M[key] = hit ? { sym: hit.symbol, name: hit.name, type: hit.quoteType, at: Date.now() } : { sym: null, at: Date.now() }; n++;
+  }
+  if (n) store.setCache({ symMap: M });
+  return n;
+}
+
+// ---------- Crypto market: prices with 24h / 7d / 30d change, market cap, volume, distance from the all-time high,
+// the whole market's size and Bitcoin dominance, and the Fear & Greed index. Falls back to Yahoo prices if CoinGecko is down.
+const cg = require('./connectors/crypto');
+async function syncCrypto() {
+  const held = [...(store.cache().positions || []), ...(store.cache().familyPositions || [])].filter((p) => p.kind === 'crypto' || /-USD$/.test(p.ysym || ''))
+    .map((p) => cg.SYM_TO_ID[String(p.ysym || p.ticker || '').replace(/-USD$|-GBP$/, '').toUpperCase()]).filter(Boolean);
+  const ids = [...new Set([...Object.keys(cg.COINS), ...held])];
+  const out = { at: Date.now(), coins: [], source: 'CoinGecko' };
+  try { out.coins = await cg.markets(ids); } catch (e) {
+    out.source = 'Yahoo Finance'; out.error = e.message;
+    for (const [id, sym] of Object.entries(cg.COINS)) {
+      try {
+        const ch = await yahoo.chart(sym, { range: '3mo', interval: '1d' }); const b = ch.bars.filter((x) => x.c > 0); const last = ch.price || b[b.length - 1].c;
+        const at = (d) => { const t = Date.now() - d * 864e5; let c = null; for (const x of b) { if (x.t <= t) c = x.c; else break; } return c; };
+        const p = (base) => (base ? (last / base - 1) * 100 : null);
+        out.coins.push({ id, symbol: sym.replace('-USD', ''), name: id[0].toUpperCase() + id.slice(1), price: last, d1: p(at(1)), w1: p(at(7)), m1: p(at(30)), spark: b.slice(-8).map((x) => x.c) });
+      } catch (e2) { /* skip coin */ }
+      await wait(150);
+    }
+  }
+  try { out.global = await cg.global(); } catch (e) { /* optional */ }
+  try { out.fng = await cg.fearGreed(); } catch (e) { /* optional */ }
+  store.setCache({ cryptoMkt: out });
+  setStatus('crypto', out.coins.length > 0, `${out.coins.length} coins · ${out.source}`);
+}
+
+// ---------- Recap of the last trading session ----------
+const recap = require('./recap');
+async function syncRecap() {
+  const prev = (store.cache().recapData || {}).data || {};
+  const data = { ...prev };
+  await pool(recap.ALL, 4, async (s) => { try { const ch = await yahoo.chart(s, { range: '1y', interval: '1d' }); const c = recap.changes(ch.bars); if (c) data[s] = c; } catch (e) { /* keep last */ } });
+  store.setCache({ recapData: { at: Date.now(), data } });
+  buildRecap();
+}
+function buildRecap() {
+  const c = store.cache(); const data = (c.recapData || {}).data || {};
+  const mv = c.movers || {};
+  const movers = ['uk', 'eu', 'us'].flatMap((r) => (mv[r] || []).map((x) => ({ ...x, region: r })));
+  // Strongest stories across every theme (already weighted by source and recency), then general headlines.
+  const themeStories = (((c.themeIntel || {}).list) || []).flatMap((t) => (t.news && t.news.stories || []).slice(0, 3).map((x) => ({ ...x, theme: t.name })));
+  const seen = new Set();
+  const news = themeStories.concat((c.news || []).slice(0, 10).map((x) => ({ title: x.title, link: x.link, at: x.at, sources: [x.publisher || x.source], tone: 0 })))
+    .filter((x) => x.at > Date.now() - 3 * 864e5 && !seen.has(x.title) && seen.add(x.title)).sort((a, b) => (b.official ? 1 : 0) - (a.official ? 1 : 0) || b.at - a.at).slice(0, 8);
+  const R = recap.build({ data, movers, news, events: (c.econ || {}).events || [] });
+  store.setCache({ recap: R });
+  return R;
+}
+
 module.exports = {
-  syncThemes, stockResearch, checkTracked, trackedOpen,
+  syncCrypto, syncRecap, buildRecap, resolveStatementSymbols, statementSymbols, syncThemes, stockResearch, checkTracked, trackedOpen,
   MONITOR, BENCHMARKS, MOVERS, syncMovers, syncSetups, syncResearch, analyseSector, buildUniverseSectors, syncSectors, syncRates, earningsFor, SECTORS, regionOf, applyImports, syncBusinesses, syncGold, syncEconCalendar, buildRecent, buildIncomeTax, taxYearStart, replacedByLive, logoFor, ebLinks,
   start, tick, syncTrades, syncProfiles, syncCalendars, syncFinance, syncQuotes, syncNews, syncHistory, computePerf, getSeries, makeBriefing, recordNetWorth, netWorth,
   googleCreds, spotifyCreds, running: () => running.size > 0, stop: () => clearInterval(timer)

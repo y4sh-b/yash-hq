@@ -26,6 +26,8 @@ contextBridge.exposeInMainWorld('yash', {
   analyseSector: (key) => call('sector:analyse', key),
   stockResearch: (sym, force) => call('stock:research', sym, force),
   syncThemes: () => call('themes:sync'),
+  resolveStatements: () => call('statements:resolve'),
+  syncRecap: () => call('recap:sync'),
   refreshQuotes: () => call('tracked:quotes'),
   bizConnect: (id, platform, fields) => call('biz:connect', id, platform, fields),
   bizSync: (id) => call('biz:sync', id),

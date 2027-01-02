@@ -102,7 +102,7 @@ function greeting() { const h = new Date().getHours(); return h < 12 ? 'Good mor
 function upcoming() { const now = Date.now(); return events().filter((e) => !e.allDay && e.end > now).slice(0, 6); }
 
 // ---------------------------------------------------------------- shell
-const SECTIONS = [['home', 'Command Centre'], ['money', 'Net Worth'], ['aum', 'AUM'], ['biz', 'Businesses'], ['dharma', 'Dharma'], ['settings', 'Settings']];
+const SECTIONS = [['home', 'Command Centre'], ['recap', 'Recap'], ['money', 'Net Worth'], ['aum', 'AUM'], ['biz', 'Businesses'], ['dharma', 'Dharma'], ['settings', 'Settings']];
 const MARK = (s = 34) => `<svg width="${s}" height="${s}" viewBox="0 0 48 48" aria-hidden="true"><defs><linearGradient id="mkb" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#80E4FF" stop-opacity=".9"/><stop offset=".55" stop-color="#80E4FF" stop-opacity=".08"/><stop offset="1" stop-color="#80E4FF" stop-opacity=".35"/></linearGradient></defs><rect x="1.5" y="1.5" width="45" height="45" rx="13" fill="#0B0F16" stroke="url(#mkb)" stroke-width="1.2"/><path d="M13.5 12.5 L24 25 L34.5 12.5" fill="none" stroke="#F2F5F9" stroke-width="4.4" stroke-linecap="square"/><path d="M24 24 V35.5" stroke="#F2F5F9" stroke-width="4.4" stroke-linecap="square"/><rect x="29.5" y="32.6" width="6.5" height="3" rx=".6" fill="#80E4FF"/></svg>`;
 
 function render(quiet = false) {
@@ -166,6 +166,7 @@ function viewHtml() {
   if (UI.view === 'home') return homeView();
   if (UI.view === 'money') return moneyView();
   if (UI.view === 'aum') return aumView();
+  if (UI.view === 'recap') return recapView();
   if (UI.view === 'biz') return bizView();
   if (UI.view === 'dharma') return dharmaView();
   if (UI.view === 'settings') return settingsView();
@@ -598,9 +599,19 @@ function cryptoHtml() {
   const rows = mine.map((p) => { const per = p.parts ? combinePer(p.parts.map((q) => ({ per: hp[q.acct + '|' + q.ticker], value: q.value }))) : hp[p.acct + '|' + p.ticker] || {}; return { p, d: (per || {}).d1, accts: p.parts ? p.parts.map((q) => q.broker || String(q.acctLabel || '').split(' · ')[0]).filter(Boolean) : [p.broker || String(p.acctLabel || '').split(' · ')[0]] }; }).sort((a, b) => b.p.value - a.p.value);
   const total = rows.reduce((s, x) => s + x.p.value, 0), day = rows.reduce((s, x) => s + (x.d ? x.d.abs : 0), 0), cost = rows.reduce((s, x) => s + (x.p.cost || 0), 0);
   const mineRows = rows.length ? rows.map((x) => `<tr class="click" data-act="mtab" data-arg="investments"><td><span class="row g8">${holdingLogo(x.p, 20)}<span class="col" style="min-width:0"><span class="t">${esc(x.p.name)}</span><span class="smuted" style="font-size:11px">${x.p.qty.toLocaleString('en-GB', { maximumFractionDigits: 6 })} · ${esc(Array.from(new Set(x.accts)).join(' + '))}</span></span></span></td><td class="mono r">${gbp(x.p.value)}</td><td class="mono r ${chgCls(x.d && x.d.pct)}">${x.d ? pctOr(x.d.pct) : '—'}</td></tr>`).join('') : '<tr><td colspan="3" class="smuted">No crypto in your connected accounts.</td></tr>';
-  const market = COINS.map(([s, n]) => { const q = Q[s]; return `<tr class="click" data-act="pickSym" data-arg="${s}"><td>${n}</td><td class="mono r">${q ? '$' + fmtPrice(q.price) : '—'}</td><td class="mono r ${chgCls(q && q.changePct)}">${q ? pct(q.changePct) : ''}</td></tr>`; }).join('');
+  const CM = D.cache.cryptoMkt || {}; const usdGbp = (Q['GBPUSD=X'] || {}).price;
+  const big = (v) => (v == null ? '—' : v >= 1e12 ? '$' + (v / 1e12).toFixed(2) + 'tn' : v >= 1e9 ? '$' + (v / 1e9).toFixed(1) + 'bn' : v >= 1e6 ? '$' + (v / 1e6).toFixed(0) + 'm' : '$' + Math.round(v));
+  const pc = (v) => `<td class="mono r ${chgCls(v)}">${v != null && isFinite(v) ? pct(v) : '—'}</td>`;
+  const coins = (CM.coins || []).length ? CM.coins.slice().sort((a, b) => (a.rank || 99) - (b.rank || 99)) : COINS.map(([sym, n]) => { const q = Q[sym]; return q ? { symbol: sym.replace('-USD', ''), name: n, price: q.price, d1: q.changePct } : null; }).filter(Boolean);
+  const market = coins.map((c) => `<tr class="click" data-act="pickSym" data-arg="${esc(c.symbol)}-USD"><td><div class="col" style="min-width:0"><span><b>${esc(c.symbol)}</b> <span class="smuted">${esc(c.name)}</span></span><span class="smuted" style="font-size:10.5px">${c.mcap ? `cap ${big(c.mcap)} · vol ${big(c.vol24)}` : ''}${c.athPct != null ? ` · ${c.athPct > -1 ? 'at record' : 'ATH −' + Math.abs(c.athPct).toFixed(0) + '%'}` : ''}</span></div></td>
+    <td class="mono r">$${fmtPrice(c.price)}${usdGbp ? `<br><small class="smuted">£${fmtPrice(c.price / usdGbp)}</small>` : ''}</td>${pc(c.d1)}${pc(c.w1)}${pc(c.m1)}</tr>`).join('');
+  const G = CM.global || {}, F = CM.fng || null;
+  const fcls = (v) => (v >= 75 ? 'neg' : v >= 55 ? 'pos' : v <= 25 ? 'neg' : v <= 45 ? 'warn' : '');
+  const strip = (G.mcap || F) ? `<div class="cstrip">${G.mcap ? `<div class="col"><span class="lbl">Crypto market</span><b class="mono">${big(G.mcap)}</b><small class="mono ${chgCls(G.mcapChange24)}">${pct(G.mcapChange24)} 24h</small></div>` : ''}${G.btcDom ? `<div class="col"><span class="lbl">Bitcoin share</span><b class="mono">${G.btcDom.toFixed(1)}%</b><small class="smuted">of all crypto</small></div>` : ''}${F ? `<div class="col" title="0 = extreme fear, 100 = extreme greed. Extremes have often come near turning points."><span class="lbl">Fear &amp; greed</span><b class="mono ${fcls(F.now.value)}">${F.now.value} · ${esc(F.now.label)}</b><small class="smuted">a week ago ${F.weekAgo ? F.weekAgo.value : '—'}</small></div>` : ''}</div>` : '';
   return panel('Crypto', `<div class="row between" style="padding:10px 12px 4px"><span class="col"><span class="mono" style="font-size:22px">${gbp(total)}</span><span class="smuted">${cost ? `${sgn(total - cost)} on cost · ` : ''}<span class="${chgCls(day)}">${sgn(day)}</span> in 24h</span></span></div>
-    <table class="tt"><colgroup><col style="width:56%"><col><col></colgroup><tbody><tr class="grp"><td colspan="3">Yours, all accounts</td></tr>${mineRows}<tr class="grp"><td colspan="3">Market</td></tr>${market}</tbody></table><div class="smuted" style="padding:8px 12px">Crypto trades all day, so "today" is the last 24 hours to midnight UTC. Coins held in several accounts (Coinbase, Robinhood) are added together.</div>`, '', '', 'CRYPTO');
+    <table class="tt"><colgroup><col style="width:56%"><col><col></colgroup><tbody><tr class="grp"><td colspan="3">Yours, all accounts</td></tr>${mineRows}</tbody></table>
+    ${strip}<table class="tt cryptot"><colgroup><col style="width:38%"><col style="width:20%"><col><col><col></colgroup><thead><tr><th>Market</th><th class="r">Price</th><th class="r">24h</th><th class="r">7d</th><th class="r">30d</th></tr></thead><tbody>${market}</tbody></table>
+    <div class="smuted" style="padding:8px 12px;font-size:11px">Crypto trades around the clock, so changes are rolling 24 hours, 7 days and 30 days. Prices and market data: ${esc(CM.source || 'Yahoo Finance')}${CM.at ? ' · ' + ago(CM.at) : ''}; fear &amp; greed: alternative.me. Coins held in several accounts are added together.</div>`, '', '', 'CRYPTO');
 }
 
 // ---------- Allocation ----------
@@ -1203,7 +1214,10 @@ function statementPatch(a, s, file, patch) {
   const payments = (s.rows || []).filter((x) => x.kind !== 'other');
   const statements = patch.statements || { ...(D.local.statements || {}) };
   const prevSt = statements[a.id];
-  if (!prevSt || !prevSt.at || (s.date || 0) >= prevSt.at) statements[a.id] = { at: s.date, value: s.value, cash: s.cash, holdings: s.holdings, provider: s.provider, file, read: Date.now(), section: s.label || null };
+  // Sold positions (realised profit) add up across every statement imported; open holdings come from the latest one.
+  const ck = (x) => `${x.isin || x.name}|${x.at}|${x.qty}|${x.result}`; const closed = new Map(((prevSt && prevSt.closed) || []).map((x) => [ck(x), x])); for (const x of s.closed || []) closed.set(ck(x), x);
+  if (!prevSt || !prevSt.at || (s.date || 0) >= prevSt.at) statements[a.id] = { at: s.date, value: s.value, cash: s.cash, holdings: s.holdings, provider: s.provider, file, read: Date.now(), section: s.label || null, closed: [...closed.values()] };
+  else statements[a.id] = { ...prevSt, closed: [...closed.values()] };
   patch.statements = statements;
   if (!csvBacked && payments.length) {
     const imports = patch.imports || { ...(D.local.imports || {}) };
@@ -1238,7 +1252,7 @@ async function importPdf(id, file) {
     if (!confirm(lines.join('\n'))) return;
     const done = [];
     for (const { sec, acct } of plan) { if (!acct) continue; const res = statementPatch(acct, { ...sec, date: s.date, provider: s.provider }, file.name, patch); done.push(`${acct.type} ${res.moved ? gbp(sec.value) : 'saved'}`); }
-    await saveLocal(patch); toast(`${file.name}: ${done.join(' · ')}`); render(); return;
+    await saveLocal(patch); toast(`${file.name}: ${done.join(' · ')}`); render(); refreshStatementPrices(); return;
   }
   const imp = (D.local.imports || {})[id]; const csvBacked = imp && imp.kind === 't212';
   const payments = (s.rows || []).filter((x) => x.kind !== 'other');
@@ -1249,7 +1263,7 @@ async function importPdf(id, file) {
   const res = statementPatch(a, s, file.name, patch);
   await saveLocal(patch);
   toast(res.moved ? `${a.name} · ${a.type} set to ${gbp(s.value)} as at ${day(s.date)}${res.payments ? ` · ${res.payments} payments added` : ''}` : res.csvBacked ? 'Statement saved as a check against your CSV' : s.date && a.updated && s.date < a.updated ? 'Older than the balance you already have — payments added, balance unchanged' : 'Statement saved');
-  render();
+  render(); refreshStatementPrices();
 }
 // CSV imports for accounts with no API: one row per account, with what has been imported.
 // Accounts whose value comes from a Trading 212 CSV (spreadsheet) export, not a typed balance.
@@ -1311,7 +1325,23 @@ function mergeHoldings(list) {
 }
 function perfOf(p) {
   const P = D.cache.perf || {}; const hp = P.familyHoldings ? { ...(P.holdings || {}), ...P.familyHoldings } : (P.holdings || {});
-  return p.parts ? combinePer(p.parts.map((q) => ({ per: hp[q.acct + '|' + q.ticker], value: q.value }))) : hp[p.acct + '|' + p.ticker];
+  return p.parts ? combinePer(p.parts.map((q) => ({ per: hp[q.acct + '|' + q.ticker] || priceReturns(q), value: q.value }))) : (hp[p.acct + '|' + p.ticker] || priceReturns(p));
+}
+// Price-only returns over each period (from the daily closes and today's quote) — for holdings with no trade history,
+// such as those read from a PDF statement. Same period starts as the account figures.
+function priceReturns(p) {
+  if (!p || !p.ysym) return null;
+  const bars = ((D.cache.prices || {})[p.ysym] || {}).bars; const q = (D.cache.quotes || {})[p.ysym];
+  if (!bars || bars.length < 5) return null;
+  const now = Date.now(); const last = q && q.price ? q.price : bars[bars.length - 1].c;
+  const at = (t) => { let c = null; for (const b of bars) { if (b.t < t) c = b.c; else break; } return c; };
+  const S = periodStartsUI(now); const out = {};
+  for (const [k, t] of Object.entries(S)) { let base = k === 'd1' && q && q.prev ? q.prev * PJ_unit(q.prev, last) : at(t); if (base && last) { base *= PJ_unit(base, last); out[k] = { pct: (last / base - 1) * 100, abs: p.value ? p.value * (1 - base / last) : null }; } }
+  return out;
+}
+function periodStartsUI(now) {
+  const d = new Date(now); const mid = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(); const wd = d.getDay();
+  return { d1: wd === 6 ? mid - 864e5 : wd === 0 ? mid - 2 * 864e5 : mid, w1: now - 7 * 864e5, m1: now - 30 * 864e5, ytd: new Date(d.getFullYear(), 0, 1).getTime(), y1: now - 365 * 864e5 };
 }
 const HSORT = [['value', 'Value'], ['name', 'Name'], ['d1', 'Today %'], ['w1', '1 week %'], ['m1', '1 month %'], ['ytd', 'YTD %'], ['y1', '1 year %'], ['plAbs', 'Total return £'], ['plPct', 'Total return %']];
 function hsortState() { const p = (D.local.prefs || {}).hsort; return p && HSORT.some(([k]) => k === p.k) ? p : { k: 'value', dir: -1 }; }
@@ -1375,11 +1405,30 @@ function statementAccounts(list) {
   const sts = D.local.statements || {}; const live = D.cache.accounts || [];
   return list.filter((a) => !a.live && AUM_CATS.includes(a.cat) && sts[a.id] && (sts[a.id].holdings || []).length && !live.some((x) => x.csv === a.id));
 }
+// Words that are never a holding (a statement read by an older version could take a trading-session column for a name).
+const NOT_HOLDING = /^(regular hours?|pre-?market|after-?hours|post-?market|extended hours|overnight|market|limit|buy|sell)$/i;
+async function refreshStatementPrices() { try { const r = await window.yash.resolveStatements(); if (r.ok) { const st = await window.yash.getState(); if (st.ok) { D = st.data; render(); } } } catch (e) { /* offline */ } }
+function statementNeedsReimport(a) { const st = (D.local.statements || {})[a.id]; return !!(st && (st.holdings || []).some((h) => NOT_HOLDING.test(String(h.name || '').trim()))); }
+// Holdings from a PDF statement, valued at live prices when the listing is known: quantity × today's price.
 function statementPositions(a) {
   const st = (D.local.statements || {})[a.id]; if (!st) return [];
-  const label = `${a.name} · ${a.type}`;
-  return (st.holdings || []).filter((h) => h.value > 0).map((h) => ({ acct: 'stmt:' + a.id, acctLabel: label, name: h.name, isin: h.isin || '', ticker: h.ticker || h.isin || h.name, ysym: '', qty: h.qty || 0, value: h.value, cost: 0, pl: 0, kind: FUND_RE.test(h.name) ? 'etf' : 'stock', fromStatement: st.at, owner: a.excludeNW ? (a.owner || 'Family') : '' }));
+  const label = `${a.name} · ${a.type}`; const M = D.cache.symMap || {}; const Q = D.cache.quotes || {};
+  const realised = {}; for (const c of st.closed || []) { const k = c.isin || c.name; realised[k] = (realised[k] || 0) + (Number(c.result) || 0); }
+  return (st.holdings || []).filter((h) => (h.value > 0 || h.qty > 0) && !NOT_HOLDING.test(String(h.name || '').trim())).map((h) => {
+    const ysym = ((M[h.isin] || M[h.ticker] || {}).sym) || '';
+    const q = ysym && Q[ysym]; let value = h.value, live = false, d1 = null;
+    if (q && q.price && h.qty) {
+      const per = perOf(q.currency); const lv = per ? h.qty * q.price / per : null;
+      if (lv && (!(h.value > 0) || (lv / h.value > 0.4 && lv / h.value < 2.5))) { value = Math.round(lv * 100) / 100; live = true; if (q.prev) d1 = value * (1 - q.prev * PJ_unit(q.prev, q.price) / q.price); }
+    }
+    const cost = h.cost != null ? h.cost : null;
+    return { acct: 'stmt:' + a.id, acctLabel: label, name: (M[h.isin] || M[h.ticker] || {}).name || h.longName || h.name, isin: h.isin || '', ticker: h.ticker || h.isin || h.name, ysym, qty: h.qty || 0, value: value || 0, cost: cost || 0, costKnown: cost != null,
+      pl: cost != null ? value - cost : 0, d1, live, firstAt: h.firstAt && isFinite(h.firstAt) ? h.firstAt : null, avgPrice: h.avgPrice || null, realised: realised[h.isin || h.name] || 0, lots: h.lots || 0,
+      kind: FUND_RE.test(h.longName || h.name) || /ETF|FUND/i.test((M[h.isin] || {}).type || '') ? 'etf' : 'stock', fromStatement: st.at, owner: a.excludeNW ? (a.owner || 'Family') : '' };
+  });
 }
+// Yahoo sometimes quotes the previous close of a UK share in pounds and the price in pence (or the reverse).
+function PJ_unit(prev, price) { const r = prev / price; return r > 50 ? 0.01 : r < 0.02 ? 100 : 1; }
 function investmentsHtml() {
   const t = totals();
   const inv = t.acc.filter(isInv);
@@ -2453,7 +2502,7 @@ document.addEventListener('focusout', () => { setTimeout(flushPending, 0); });
 document.addEventListener('keydown', (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); UI.pal ? closePal() : openPal(); return; }
   const typing = /INPUT|TEXTAREA|SELECT/.test((e.target && e.target.tagName) || '') || (e.target && e.target.isContentEditable);
-  if (!typing && !e.ctrlKey && !e.metaKey && !e.altKey && /^[1-6]$/.test(e.key) && !UI.pal && !UI.ai) { ACT.go(SECTIONS[Number(e.key) - 1][0]); return; }
+  if (!typing && !e.ctrlKey && !e.metaKey && !e.altKey && /^[1-7]$/.test(e.key) && !UI.pal && !UI.ai) { ACT.go(SECTIONS[Number(e.key) - 1][0]); return; }
   if (!typing && e.key === '/' && !UI.pal) { e.preventDefault(); openPal(); return; }
   if (!typing && (e.key === 'h' || e.key === 'H') && !e.ctrlKey && !e.metaKey && !UI.pal) { setLook({ privacy: !look().privacy }); toast(look().privacy ? 'Amounts hidden · press H to show' : 'Amounts shown'); return; }
   if (e.key === 'Escape' && UI.upd) { closeUpdate(); return; }
@@ -2974,6 +3023,44 @@ function aumCombinedHtml(M) {
 }
 
 
+
+// ---------- Recap: the last trading session, what drove it, and what's next ----------
+function recapView() {
+  const R = D.cache.recap; const busy = UI.recapBusy;
+  const refresh = `<button class="btn sm" data-act="recapRefresh" ${busy ? 'disabled' : ''}>${busy ? 'Updating…' : '↻ Update'}</button>`;
+  if (!R || !R.session) return `<div class="col g16 fade">${pageHead('Recap', 'The last trading session: what moved, why, and what to watch next')}<div class="card empty" style="padding:20px">Collecting index, sector, rates, currency and commodity prices… ${refresh}</div></div>`;
+  const day = new Date(R.session).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+  const cell = (v, d = 1) => `<td class="mono r ${chgCls(v)}">${v != null && isFinite(v) ? pct(v, d) : '—'}</td>`;
+  const moodCls = /Strong up|Up/.test(R.mood || '') ? 'pos' : /Sell|Down/.test(R.mood || '') ? 'neg' : '';
+  const story = `<section class="card col g12 recaphero"><div class="row between wrap g8"><div class="col g4"><span class="lbl">Last session · ${esc(day)}</span><b class="${moodCls}" style="font:500 26px var(--head)">${esc(R.mood || '')}</b></div>${refresh}</div>
+    ${(R.lines || []).map((l) => `<p style="margin:0;font-size:15px;line-height:1.55">${esc(l)}</p>`).join('')}</section>`;
+  const idx = `<section class="card col g8"><span class="lbl">Markets</span><table class="tt"><thead><tr><th>Index</th><th class="r">Close</th><th class="r">Day</th><th class="r">Week</th><th class="r">Month</th><th class="r">Year</th></tr></thead><tbody>${(R.indices || []).map((x) => `<tr class="click" data-act="pickSym" data-arg="${esc(x.sym)}"><td>${esc(x.name)} <small class="smuted">${esc(x.region.toUpperCase())}</small></td><td class="mono r">${Math.round(x.close).toLocaleString('en-GB')}</td>${cell(x.d1, 2)}${cell(x.w1)}${cell(x.mtd)}${cell(x.ytd)}</tr>`).join('')}</tbody></table><span class="help">Day = last close vs the one before. Week = last 5 sessions. Month and year = since the last close of the previous month and year.</span></section>`;
+  const mx = Math.max(1, ...(R.sectors || []).map((x) => Math.abs(x.d1)));
+  const sec = `<section class="card col g8"><span class="lbl">US sectors · last session</span>${(R.sectors || []).map((x) => `<div class="row g8" style="font-size:12.5px"><span style="width:44%">${esc(x.name)}</span><span class="dbar"><i style="${x.d1 >= 0 ? 'left:50%' : `right:50%`};width:${(Math.abs(x.d1) / mx * 50).toFixed(1)}%;background:${x.d1 >= 0 ? 'var(--pos)' : 'var(--neg)'}"></i></span><span class="mono ${chgCls(x.d1)}" style="width:64px;text-align:right">${pct(x.d1)}</span><span class="mono smuted" style="width:64px;text-align:right" title="Year to date">${x.ytd != null ? pct(x.ytd) : ''}</span></div>`).join('')}<span class="help">Sector funds (SPDR XL_) — right column is year to date.</span></section>`;
+  const macro = `<section class="card col g8"><span class="lbl">What moved prices</span><ul class="rsn">${(R.drivers || []).map((d) => `<li>${esc(d.text)}</li>`).join('') || '<li>No unusual moves in rates, currencies or commodities.</li>'}</ul>
+    <table class="tt"><thead><tr><th></th><th class="r">Level</th><th class="r">Day</th><th class="r">Week</th><th class="r">Year</th></tr></thead><tbody>${(R.macro || []).map((x) => `<tr><td>${esc(x.name)}</td><td class="mono r">${x.kind === 'yield' ? x.close.toFixed(2) + '%' : x.kind === 'fx' ? x.close.toFixed(4) : x.close >= 1000 ? Math.round(x.close).toLocaleString('en-GB') : x.close.toFixed(2)}</td>${x.kind === 'yield' ? `<td class="mono r ${chgCls(x.d1abs)}">${x.d1abs >= 0 ? '+' : '−'}${Math.abs(Math.round(x.d1abs * 100))}bp</td><td class="mono r">—</td><td class="mono r">—</td>` : `${cell(x.d1, 2)}${cell(x.w1)}${cell(x.ytd)}`}</tr>`).join('')}</tbody></table>
+    <span class="help">These are things that moved at the same time as shares; they often explain a day, but the numbers alone can't prove cause.</span></section>`;
+  const mrow = (x) => `<tr class="click" data-act="pickSym" data-arg="${esc(x.sym)}"><td>${esc(x.name)} <small class="smuted">${REGION_FLAG[x.region] || ''}</small></td><td class="mono r">${fmtPrice(x.price)}</td><td class="mono r ${chgCls(x.changePct)}">${pct(x.changePct)}</td></tr>`;
+  const movers = `<section class="card col g8"><span class="lbl">Biggest moves · large companies</span><div class="grid2"><table class="tt"><thead><tr><th>Up</th><th class="r">Price</th><th class="r">Day</th></tr></thead><tbody>${(R.gainers || []).map(mrow).join('')}</tbody></table><table class="tt"><thead><tr><th>Down</th><th class="r">Price</th><th class="r">Day</th></tr></thead><tbody>${(R.losers || []).map(mrow).join('')}</tbody></table></div><span class="help">The ~100 largest UK, European and US companies.</span></section>`;
+  const news = `<section class="card col g8"><span class="lbl">Stories that mattered</span>${(R.news || []).map((x) => `<a class="story" ${x.link ? `data-act="openExt" data-arg="${esc(x.link)}"` : ''}><span>${x.official ? '<b class="srcgov">OFFICIAL</b> ' : ''}${esc(x.title)}</span><small>${esc((x.sources || []).join(', '))}${x.theme ? ' · ' + esc(x.theme) : ''} · ${ago(x.at)}</small></a>`).join('') || '<span class="smuted">No headlines loaded yet.</span>'}</section>`;
+  // Your money in the session
+  const P = D.cache.perf || {}; const g = (P.groups || {}).all || {}; const hp = P.holdings || {};
+  const hs = mergeHoldings(D.cache.positions || []).map((p) => ({ p, d: perfOf(p) && perfOf(p).d1 })).filter((x) => x.d && x.d.pct != null).sort((a, b) => b.d.abs - a.d.abs);
+  const yours = `<section class="card col g8"><span class="lbl">Your portfolio · last session</span><div class="row g24 wrap"><div class="col"><span class="smuted" style="font-size:11px">Change</span><b class="mono ${g.d1 ? chgCls(g.d1.abs) : ''}" style="font-size:20px">${g.d1 && g.d1.abs != null ? sgn(g.d1.abs) : '—'}</b><small class="mono ${g.d1 ? chgCls(g.d1.pct) : ''}">${g.d1 && g.d1.pct != null ? pct(g.d1.pct) : ''}</small></div><div class="col"><span class="smuted" style="font-size:11px">This week</span><b class="mono ${g.w1 ? chgCls(g.w1.abs) : ''}">${g.w1 && g.w1.abs != null ? sgn(g.w1.abs) : '—'}</b></div><div class="col"><span class="smuted" style="font-size:11px">Year to date</span><b class="mono ${g.ytd ? chgCls(g.ytd.abs) : ''}">${g.ytd && g.ytd.abs != null ? sgn(g.ytd.abs) : '—'}</b></div></div>
+    ${hs.length ? `<div class="grid2"><div class="col g4">${hs.filter((x) => x.d.abs > 0).slice(0, 4).map((x) => `<div class="row between" style="font-size:12.5px"><span>${esc(x.p.name)}</span><span class="mono ${chgCls(x.d.abs)}">${sgn(x.d.abs)} · ${pct(x.d.pct)}</span></div>`).join('')}</div><div class="col g4">${hs.slice(-4).reverse().filter((x) => x.d.abs < 0).map((x) => `<div class="row between" style="font-size:12.5px"><span>${esc(x.p.name)}</span><span class="mono ${chgCls(x.d.abs)}">${sgn(x.d.abs)} · ${pct(x.d.pct)}</span></div>`).join('')}</div></div>` : ''}</section>`;
+  // Next session
+  const ev = calendarEvents().filter((e) => e.t > Date.now() - 3600e3).slice(0, 12);
+  const nextCal = `<section class="card col g8"><span class="lbl">Coming up</span>${ev.length ? `<table class="tt econt"><tbody>${econRows(ev, Date.now())}</tbody></table>` : '<span class="smuted">Nothing scheduled.</span>'}</section>`;
+  const setups = ((D.cache.setups || {}).list || []).filter((x) => x.expR > 0).sort((a, b) => (b.tier === 'High') - (a.tier === 'High') || b.expR - a.expR).slice(0, 6);
+  const themes = intelList();
+  const ideas = `<section class="card col g12 ideascard"><div class="row between wrap g8"><span class="lbl">Ideas for the next session</span><span class="smuted" style="font-size:11px">Ranked by backtested edge · click for the full plan</span></div>
+    ${setups.length ? `<table class="tt"><thead><tr><th>Stock</th><th>Setup</th><th class="r">Buy near</th><th class="r">Stop</th><th class="r">Target</th><th class="r">Hit target before stop</th><th class="r">Hold</th></tr></thead><tbody>${setups.map((x) => `<tr class="click" data-act="openSetup" data-arg="${esc(x.sym)}"><td><span class="t">${esc(x.name)}</span> <small class="smuted">${esc(x.sym)}</small>${x.tier === 'High' ? ' <b class="hi">HIGH</b>' : ''}${themeTags(x.sym)}</td><td>${esc(x.setup)}</td><td class="mono r">${fmtCcy(x.entry, x.currency)}</td><td class="mono r neg">${fmtCcy(x.stop, x.currency)}</td><td class="mono r pos">${x.target ? fmtCcy(x.target, x.currency) : '5-day avg'}</td><td class="mono r">${Math.round(x.prob > 1 ? x.prob : x.prob * 100)}% <small class="smuted">(${(x.backtest || {}).signals ?? x.signals ?? '?'} past signals)</small></td><td class="mono r">${x.hold ? `${x.hold.lo}–${x.hold.hi}d` : x.medDays ? x.medDays + 'd' : '—'}</td></tr>`).join('')}</tbody></table>` : '<span class="smuted">No setups pass the filters today — on many days the best trade is no trade.</span>'}
+    ${themes.length ? `<div class="grid2"><div class="col g4"><span class="smuted" style="font-size:11px">Themes with short-term momentum</span>${themes.slice().sort((a, b) => (b.swing.score ?? -999) - (a.swing.score ?? -999)).slice(0, 3).map((t) => `<div class="row between click" data-act="openTheme" data-arg="${esc(t.id)}" style="font-size:12.5px"><span>${esc(t.name)}</span>${verdictChip(t.swing.score, t.swing.label)}</div>`).join('')}</div><div class="col g4"><span class="smuted" style="font-size:11px">Strongest long-term themes</span>${themes.slice().sort((a, b) => (b.long.score ?? -999) - (a.long.score ?? -999)).slice(0, 3).map((t) => `<div class="row between click" data-act="openTheme" data-arg="${esc(t.id)}" style="font-size:12.5px"><span>${esc(t.name)}</span>${verdictChip(t.long.score, t.long.label)}</div>`).join('')}</div></div>` : ''}
+    <span class="help">These come from the swing scanner: each setup's odds are how often the same signal on that stock reached its target before its stop over five years. They are probabilities, not promises — even a 65% setup loses about one time in three, so size every trade so the stop costs a small part of your account (see the setup window). Not personal financial advice.</span></section>`;
+  return `<div class="col g16 fade">${pageHead('Recap', `The last trading session, what moved prices, and what to watch next · updated ${ago((D.cache.recapData || {}).at || R.built)}`)}${story}
+    <div class="grid2">${idx}${sec}</div><div class="grid2">${macro}${movers}</div><div class="grid2">${yours}${news}</div>${ideas}${nextCal}</div>`;
+}
+
 // ---------- AUM: the accounts you manage for other people, with performance against the markets ----------
 const AUM_BENCH = [['^GSPC', 'S&P 500', '#8996A8'], ['VWRL.L', 'FTSE All-World', '#A78BFA'], ['^FTSE', 'FTSE 100', '#6EE7B7'], ['^IXIC', 'Nasdaq', '#F2C14E']];
 const AUM_TYPES = ['Stocks & Shares ISA', 'SIPP', 'Lifetime ISA', 'Junior ISA', 'General investment account'];
@@ -3033,7 +3120,7 @@ function aumMonthly(P) {
 function aumValueHistory(rows) {
   const ah = D.local.acctHistory || {}; const ids = rows.map((r) => r.a.id);
   const pts = Object.keys(ah).sort().map((d) => ({ d, v: ids.reduce((s, id) => s + (Number(ah[d][id]) || 0), 0) })).filter((x) => x.v > 0).slice(-400);
-  if (pts.length < 2) return '';
+  if (pts.length < 7) return `<div class="help">Value over time starts showing after a week of daily readings (recording since ${pts.length ? new Date(pts[0].d).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : 'today'}).</div>`;
   return `<section class="card col g8"><span class="lbl">Value over time</span>${miniChart(pts.map((x) => ({ v: x.v })))}<span class="help">Recorded daily from ${new Date(pts[0].d).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}. Includes money paid in, so it isn't a measure of performance.</span></section>`;
 }
 function donutHtml(parts, total, centre) {
@@ -3069,24 +3156,84 @@ function aumClients(M, S) {
     : `<button class="card col g8 client addclient" data-act="aumAdd"><span style="font-size:26px;line-height:1">+</span><b>Add a managed account</b><span class="smuted" style="font-size:12px">A Stocks &amp; Shares ISA, SIPP or other account you look after for someone</span></button>`;
   return `<div class="clientgrid">${Object.entries(byOwner).map(card).join('')}${form}</div>`;
 }
+
+// Realised profit and purchase dates from an account's trade history (average-cost method, in pounds as charged).
+function fillsFor(acctId) {
+  if (String(acctId).startsWith('csv:')) return (((D.local.imports || {})[acctId.slice(4)] || {}).fills) || [];
+  return (((D.cache.t212hist || {})[acctId] || {}).fills) || [];
+}
+function ledgerOf(acctId) {
+  const by = {};
+  for (const f of fillsFor(acctId).filter((x) => !x.kind || x.kind === 'TRADE').sort((a, b) => a.at - b.at)) {
+    const k = f.ticker || f.isin || f.name; const L = by[k] || (by[k] = { qty: 0, cost: 0, realised: 0, firstAt: null, buys: 0, sells: 0 });
+    const q = Math.abs(Number(f.qty) || 0), net = Math.abs(Number(f.net) || 0);
+    if (f.side === 'BUY') { if (L.qty <= 1e-9) L.firstAt = f.at; L.qty += q; L.cost += net; L.buys++; }
+    else if (f.side === 'SELL' && L.qty > 0) { const avg = L.cost / L.qty; const sold = Math.min(q, L.qty); L.realised += net - avg * sold; L.cost -= avg * sold; L.qty -= sold; L.sells++; if (L.qty <= 1e-9) { L.qty = 0; L.cost = 0; } }
+  }
+  return by;
+}
+// One line per holding in the chosen accounts: units, average cost, first purchase, live value, today, unrealised and realised profit.
+function aumHoldingRows(S) {
+  const rows = [];
+  const ledgers = {}; for (const r of S.rows) ledgers[r.a.id] = ledgerOf(r.a.id);
+  for (const p of S.pos) {
+    const L = (ledgers[p.acct] || {})[p.ticker] || null;
+    const cost = p.costKnown === false ? null : (Number(p.cost) > 0 ? Number(p.cost) : L && L.cost > 0 ? L.cost : null);
+    const pf = perfOf(p);
+    rows.push({ p, name: p.name, qty: Number(p.qty) || (L && L.qty) || 0, value: Number(p.value) || 0, cost, unreal: cost != null ? (Number(p.value) || 0) - cost : null,
+      realised: (p.realised || 0) + (L ? L.realised : 0), firstAt: p.firstAt || (L && L.firstAt) || null,
+      d1: p.d1 != null ? p.d1 : pf && pf.d1 && pf.d1.abs != null ? pf.d1.abs : null, y1: pf && pf.y1 ? pf.y1.pct : null, live: p.live !== false });
+  }
+  // Realised profit on shares sold out completely (no longer held).
+  let goneRealised = 0;
+  for (const r of S.rows) { const held = new Set(S.pos.filter((p) => p.acct === r.a.id).map((p) => p.ticker)); for (const [k, L] of Object.entries(ledgers[r.a.id] || {})) if (!held.has(k)) goneRealised += L.realised;
+    const st = (D.local.statements || {})[r.a.id]; if (st) { const heldN = new Set(S.pos.filter((p) => p.acct === 'stmt:' + r.a.id).map((p) => p.isin || p.ticker)); for (const c of st.closed || []) if (!heldN.has(c.isin || c.name)) goneRealised += Number(c.result) || 0; } }
+  return { rows: rows.sort((a, b) => b.value - a.value), goneRealised };
+}
+function aumPnlHtml(S) {
+  const H = aumHoldingRows(S); if (!H.rows.length) return '';
+  const known = H.rows.filter((r) => r.cost != null);
+  const unreal = known.reduce((s2, r) => s2 + r.unreal, 0), costSum = known.reduce((s2, r) => s2 + r.cost, 0);
+  const realised = H.rows.reduce((s2, r) => s2 + r.realised, 0) + H.goneRealised;
+  const today = H.rows.filter((r) => r.d1 != null).reduce((s2, r) => s2 + r.d1, 0);
+  const fd = (t) => (t ? new Date(t).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: '2-digit' }) : '—');
+  const held = (t) => { if (!t) return ''; const d = Math.floor((Date.now() - t) / 864e5); return d >= 365 ? `${(d / 365).toFixed(1)} yrs` : d >= 30 ? `${Math.round(d / 30)} mths` : `${d} days`; };
+  const rows = H.rows.map((r) => `<tr><td><div class="row g8" style="min-width:0">${holdingLogo(r.p, 18)}<div class="col" style="min-width:0"><span class="t">${esc(r.name)}</span><span class="smuted" style="font-size:11px">${esc(r.p.ysym || r.p.ticker || '')}${r.live ? '' : ' · statement price'}</span></div></div></td>
+    <td class="mono r">${r.qty ? +r.qty.toFixed(4) : '—'}</td><td class="mono r">${r.cost != null && r.qty ? gbp(r.cost / r.qty, 2) : '—'}</td><td class="r"><span class="mono">${fd(r.firstAt)}</span><br><small class="smuted">${held(r.firstAt)}</small></td>
+    <td class="mono r">${gbp(r.value)}</td><td class="mono r ${r.d1 != null ? chgCls(r.d1) : ''}">${r.d1 != null ? sgn(r.d1) : '—'}</td>
+    <td class="mono r ${r.unreal != null ? chgCls(r.unreal) : ''}">${r.unreal != null ? sgn(r.unreal) : '—'}<br><small>${r.unreal != null && r.cost ? pct(r.unreal / r.cost * 100) : ''}</small></td>
+    <td class="mono r ${r.realised ? chgCls(r.realised) : 'muted'}">${r.realised ? sgn(r.realised) : '—'}</td><td class="mono r ${r.y1 != null ? chgCls(r.y1) : 'muted'}">${r.y1 != null ? pct(r.y1) : '—'}</td></tr>`).join('');
+  const tile = (l, v, sub, cls = '') => `<div class="col g4"><span class="lbl">${l}</span><b class="mono ${cls}" style="font-size:20px">${v}</b><span class="smuted" style="font-size:11px">${sub}</span></div>`;
+  const missingCost = H.rows.length - known.length;
+  return `<section class="card col g12"><div class="row between wrap g8"><span class="lbl">Profit &amp; loss · by holding</span><span class="smuted" style="font-size:11px">Live prices · ${H.rows.filter((r) => r.live).length} of ${H.rows.length} holdings priced live</span></div>
+    <div class="row g24 wrap">${tile('Unrealised', sgn(unreal), costSum ? `${pct(unreal / costSum * 100)} on ${gbp(costSum)} invested${missingCost ? ` · ${missingCost} without a cost` : ''}` : 'needs purchase prices', chgCls(unreal))}${tile('Realised', realised ? sgn(realised) : '£0', 'from shares sold', chgCls(realised))}${tile('Total profit', sgn(unreal + realised), 'unrealised + realised', chgCls(unreal + realised))}${tile('Today', sgn(today), 'last trading session', chgCls(today))}</div>
+    <div style="overflow-x:auto"><table class="tt pnltab"><colgroup><col style="width:24%"><col><col><col><col><col><col><col><col></colgroup><thead><tr><th>Holding</th><th class="r">Units</th><th class="r">Avg cost</th><th class="r">First bought</th><th class="r">Value now</th><th class="r">Today</th><th class="r">Unrealised</th><th class="r">Realised</th><th class="r">1 year</th></tr></thead><tbody>${rows}</tbody></table></div>
+    <span class="help">Value now = units × the latest market price (about 15 minutes delayed), converted to pounds. Cost and first purchase come from the trade history (CSV or API) or, for PDF statements, from each purchase listed in the statement. Realised = sale proceeds minus the average cost of the shares sold.</span></section>`;
+}
 function aumView() {
   const M = aumModel(); const S = aumScope(M); const tot = M.total || 1;
   const tile = (l, v, sub, cls = '') => `<div class="kpi"><span class="kl">${l}</span><span class="kv mono ${cls}">${v}</span><span class="ks">${sub}</span></div>`;
   const manV = S.man.reduce((s, r) => s + r.value, 0); const owners = new Set(S.man.map((r) => r.owner));
   const MP = ((D.cache.perf || {}).managed || {}).all; const g = MP && MP.groups && MP.groups.all;
   const y1 = g && g.y1 ? g.y1.pct : null; const sp1 = MP && MP.bench && MP.bench['^GSPC'] ? MP.bench['^GSPC'].y1 : null;
-  const d1 = S.man.filter((r) => r.d1 != null).reduce((s, r) => s + r.d1, 0);
-  const hero = `<section class="hero">${tile('Total AUM', gbp(M.total), `${M.accts.length} accounts · yours and managed`)}${tile('Managed for others', gbp(manV), `${S.man.length} account${S.man.length === 1 ? '' : 's'} · ${owners.size} ${owners.size === 1 ? 'person' : 'people'} · ${(manV / tot * 100).toFixed(0)}% of AUM`)}${tile('Managed today', S.man.some((r) => r.d1 != null) ? sgn(d1) : '—', S.man.some((r) => r.d1 != null) && manV ? pct(d1 / Math.max(1, manV - d1) * 100) : 'after the next price update', chgCls(d1))}${tile('Managed · 1 year', y1 != null ? pct(y1) : '—', g && g.y1 && g.y1.abs != null ? sgn(g.y1.abs) + ' gain' : 'needs a trade history', y1 != null ? chgCls(y1) : '')}${tile('vs S&amp;P 500 · 1 year', y1 != null && sp1 != null ? `${y1 - sp1 >= 0 ? '+' : '−'}${Math.abs(y1 - sp1).toFixed(1)} pts` : '—', sp1 != null ? `S&amp;P ${pct(sp1)} in £` : '', y1 != null && sp1 != null ? chgCls(y1 - sp1) : '')}${tile('Yours', gbp(M.byOwner.You || 0), 'in your net worth')}</section>`;
+  const manH = aumHoldingRows({ ...S, rows: S.man, pos: aumScope({ ...M }).sel === 'managed' ? S.pos : [...(D.cache.familyPositions || []).filter((p) => S.man.some((r) => r.a.id === p.acct)), ...S.man.filter((r) => !(D.cache.familyPositions || []).some((p) => p.acct === r.a.id)).flatMap((r) => statementPositions(r.a))] });
+  const hasD1 = S.man.some((r) => r.d1 != null) || manH.rows.some((r) => r.d1 != null);
+  const d1 = S.man.some((r) => r.d1 != null) ? S.man.filter((r) => r.d1 != null).reduce((s, r) => s + r.d1, 0) : manH.rows.filter((r) => r.d1 != null).reduce((s, r) => s + r.d1, 0);
+  const mk = manH.rows.filter((r) => r.cost != null); const manUnreal = mk.reduce((s, r) => s + r.unreal, 0), manCost = mk.reduce((s, r) => s + r.cost, 0);
+  const manReal = manH.rows.reduce((s, r) => s + r.realised, 0) + manH.goneRealised;
+  const hero = `<section class="hero">${tile('Total AUM', gbp(M.total), `${M.accts.length} accounts · yours and managed`)}${tile('Managed for others', gbp(manV), `${S.man.length} account${S.man.length === 1 ? '' : 's'} · ${owners.size} ${owners.size === 1 ? 'person' : 'people'} · ${(manV / tot * 100).toFixed(0)}% of AUM`)}${tile('Managed · last session', hasD1 ? sgn(d1) : '—', hasD1 && manV ? pct(d1 / Math.max(1, manV - d1) * 100) : 'after the next price update', chgCls(d1))}${y1 != null ? tile('Managed · 1 year', pct(y1), g && g.y1 && g.y1.abs != null ? sgn(g.y1.abs) + ' gain' : '', chgCls(y1)) : tile('Managed · profit', manCost ? sgn(manUnreal + manReal) : '—', manCost ? `${sgn(manUnreal)} unrealised · ${sgn(manReal)} realised` : 'needs purchase prices', chgCls(manUnreal + manReal))}${tile('vs S&amp;P 500 · 1 year', y1 != null && sp1 != null ? `${y1 - sp1 >= 0 ? '+' : '−'}${Math.abs(y1 - sp1).toFixed(1)} pts` : '—', sp1 != null ? `S&amp;P ${pct(sp1)} in £` : '', y1 != null && sp1 != null ? chgCls(y1 - sp1) : '')}${tile('Yours', gbp(M.byOwner.You || 0), 'in your net worth')}</section>`;
   const chip = (id, label, v) => `<button class="tabchip ${S.sel === id ? 'on' : ''}" data-act="aumSel" data-arg="${esc(id)}" style="padding:0 14px">${label} <span class="mono muted">${gbp(v)}</span></button>`;
   const chips = `<div class="row g8 wrap">${S.man.length ? chip('managed', 'All managed', manV) : ''}${S.man.map((r) => chip(r.a.id, `${esc(r.owner)} · ${esc(r.a.type.replace(/ · .*$/, ''))}`, r.value)).join('')}${chip('everything', 'Everything incl. yours', M.total)}</div>`;
   let body;
-  if (S.sel === 'everything') body = aumAllocation(S) + aumCombinedHtml(M);
+  if (S.sel === 'everything') body = aumPnlHtml(S) + aumAllocation(S) + aumCombinedHtml(M);
   else {
     const perfParts = S.perf ? `${aumPerfChart(S.perf)}<div class="grid2">${aumPeriodTable(S.perf)}${aumMonthly(S.perf) || aumValueHistory(S.rows)}</div>` : `${aumValueHistory(S.rows)}<div class="help">Returns and the comparison with the S&amp;P 500 and other indices need this account's trade history: import its Trading 212 CSV (Settings → Accounts) or connect it with an API key and name the owner. Statements alone show holdings but not returns.</div>`;
-    body = `${perfParts}${aumAllocation(S)}`;
+    body = `${perfParts}${aumPnlHtml(S)}${aumAllocation(S)}`;
   }
+  const stale = S.rows.filter((r) => statementNeedsReimport(r.a));
+  const warn = stale.length ? `<div class="warnbox row between wrap g8"><span>⚠ ${stale.map((r) => esc(r.owner + '\'s ' + r.a.type.replace(/ · .*$/, ''))).join(', ')}: the statement was read by an older version that mixed up its columns. Import the PDF again (Settings → Accounts → Import statement) to get correct holdings, purchase dates and profit.</span></div>` : '';
   const intro = S.man.length ? '' : `<div class="help">No managed accounts yet. Add the accounts you look after for other people below — they're tracked here with their own returns and kept out of your net worth.</div>`;
-  return `<div class="col g16 fade">${pageHead('AUM', 'Accounts you manage for other people — performance against the markets, what they hold and how it is split')}${hero}${intro}<span class="lbl">Clients</span>${aumClients(M, S)}${chips}${body}</div>`;
+  return `<div class="col g16 fade">${pageHead('AUM', 'Accounts you manage for other people — performance against the markets, what they hold and how it is split')}${hero}${warn}${intro}<span class="lbl">Clients</span>${aumClients(M, S)}${chips}${body}</div>`;
 }
 
 // ---------- Sector deep-dive (click a sector) ----------
@@ -3394,6 +3541,7 @@ function stockModalHtml() {
       <div class="row g8 wrap"><button class="btn primary" data-act="openExt" data-arg="${esc(tvUrl(sym))}">Chart in TradingView</button><button class="btn" data-act="pickSym" data-arg="${esc(sym)}">Chart in YASH</button><button class="btn" data-act="watchAdd" data-arg="${esc(sym)}">${(D.settings.watchlist || []).includes(sym) ? 'On your watchlist' : 'Add to watchlist'}</button></div></div></div></div>`;
 }
 Object.assign(ACT, {
+  recapRefresh: async () => { if (UI.recapBusy) return; UI.recapBusy = true; render(); const r = await window.yash.syncRecap(); UI.recapBusy = false; if (r.ok) { const st = await window.yash.getState(); if (st.ok) D = st.data; } else toast('Couldn\'t update: ' + r.error); render(); },
   ecoK: (k) => { UI.ecoK = k; render(); },
   ecoDays: () => { UI.ecoDays = (UI.ecoDays || 14) < 60 ? 60 : 14; render(); },
   aumSel: (id) => { UI.aumSel = id; render(); },

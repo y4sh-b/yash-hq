@@ -24,10 +24,14 @@ function closeAt(bars, t) {
 function localMidnight(ts) { const d = new Date(ts); return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(); }
 
 // Start of each period. "Today" on a weekend means the last trading day (Friday).
-function periodStarts(now) {
+function periodStarts(now, quotes) {
   const mid = localMidnight(now);
   const wd = new Date(now).getDay();
-  const today = wd === 6 ? mid - DAY : wd === 0 ? mid - 2 * DAY : mid;
+  let today = wd === 6 ? mid - DAY : wd === 0 ? mid - 2 * DAY : mid;
+  // Bank holidays (1 Jan, Good Friday, Christmas…): if no share market has traded since then, "today" is the last
+  // trading session, the way brokers show it — not a flat 0.
+  const last = Math.max(0, ...Object.entries(quotes || {}).filter(([k, q]) => q && q.marketTime && !/-USD$|-GBP$|=X$|=F$/.test(k)).map(([, q]) => q.marketTime));
+  if (last && last < today && now - last < 6 * DAY) today = localMidnight(last);
   const y = new Date(now).getFullYear();
   return { d1: today, w1: now - 7 * DAY, m1: now - 30 * DAY, ytd: new Date(y, 0, 1).getTime(), y1: now - 365 * DAY };
 }
@@ -233,7 +237,7 @@ function benchChange(b, t, now) {
 }
 
 function compute({ accounts, prices, fxFor, spx, quotes, benchmarks = {}, now = Date.now() }) {
-  const starts = periodStarts(now);
+  const starts = periodStarts(now, quotes);
   const models = accounts.map((a) => ({ id: a.id, m: accountModel(a, prices, fxFor, quotes, now), a }));
   const groups = { all: {} };
   for (const k of Object.keys(starts)) groups.all[k] = periodResult(models.map((x) => x.m), starts[k], now, k === 'd1');

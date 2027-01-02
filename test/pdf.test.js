@@ -38,5 +38,14 @@ const day = (t) => new Date(t).toISOString().slice(0, 10);
   assert.deepStrictEqual(sec.map((x) => [x.kind, x.value, x.valueFrom]), [['isa', 5000, 'summary'], ['lisa', 9000, 'summary']]);
   assert.deepStrictEqual(sec.map((x) => x.rows.map((r) => r.kind)), [['contribution'], ['bonus']]);
   assert.deepStrictEqual(S.wrapperKinds('Your ISA and Lifetime ISA statement'), ['lisa', 'isa'], 'a title naming both is not a section');
-  console.log('pdf statement tests passed');
+    // Trading 212 statement with one line per purchase and a trading-session column ("Regular hours"): lots, not holdings.
+  const L = await S.readStatement(fs.readFileSync(path.join(__dirname, 'fixtures/statement-t212-lots.pdf')), now);
+  assert.ok(!L.holdings.some((h) => /regular|pre-market/i.test(h.name)), 'session words are never holdings');
+  const vw = L.holdings.find((h) => h.ticker === 'VWRP'); assert.strictEqual(vw.qty, 18); assert.strictEqual(vw.lots, 2);
+  assert.strictEqual(vw.value, 2259); assert.strictEqual(vw.cost, 2060); assert.strictEqual(new Date(vw.firstAt).getFullYear(), 2025);
+  const sg = L.holdings.find((h) => h.ticker === 'SGLN'); assert.strictEqual(sg.perGbp, 100, 'priced in pence'); assert.strictEqual(sg.value, 744);
+  const nv = L.holdings.find((h) => h.ticker === 'NVDA'); assert.ok(Math.abs(nv.value - 422.18) < 0.01, 'USD converted with the statement\'s own exchange rate');
+  assert.strictEqual(L.closed.length, 2); assert.strictEqual(Math.round(L.closed.reduce((s, c) => s + c.result, 0) * 100) / 100, 64.07, 'realised');
+  assert.strictEqual(L.value, 4120.8);
+console.log('pdf statement tests passed');
 })().catch((e) => { console.error(e); process.exit(1); });

@@ -747,3 +747,13 @@ tr.improw-ro td{background:color-mix(in srgb,var(--ice) 4%,transparent)}
 .econt td:last-child { max-width: 38%; }
 /* Long modal content scrolls instead of squashing sections into each other */
 .modal > .col > * { flex-shrink: 0; }
+.cstrip { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; padding: 10px 12px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.cstrip small { font-size: 10.5px; }
+.cryptot td, .cryptot th { font-size: 12px; }
+.cryptot td small { font-size: 10px; }
+.dbar { flex: 1; position: relative; height: 8px; background: rgba(255,255,255,.05); border-radius: 4px; }
+.dbar::after { content: ''; position: absolute; left: 50%; top: -2px; bottom: -2px; width: 1px; background: rgba(255,255,255,.2); }
+.dbar i { position: absolute; top: 0; bottom: 0; border-radius: 4px; }
+.recaphero { border-left: 3px solid var(--ice); }
+.hi { font: 600 9.5px var(--mono); color: var(--gold); }
+.g24 { gap: 24px; }
