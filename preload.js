@@ -28,6 +28,7 @@ contextBridge.exposeInMainWorld('yash', {
   syncThemes: () => call('themes:sync'),
   resolveStatements: () => call('statements:resolve'),
   syncRecap: () => call('recap:sync'),
+  syncPicks: () => call('picks:sync'),
   refreshQuotes: () => call('tracked:quotes'),
   bizConnect: (id, platform, fields) => call('biz:connect', id, platform, fields),
   bizSync: (id) => call('biz:sync', id),

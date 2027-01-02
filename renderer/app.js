@@ -3024,11 +3024,60 @@ function aumCombinedHtml(M) {
 
 
 
+
+// ---------- Model portfolio: backtested investment recommendations ----------
+function picksHtml() {
+  const K = D.cache.picks; const busy = UI.picksBusy;
+  const refresh = `<button class="btn sm" data-act="picksRefresh" ${busy ? 'disabled' : ''}>${busy ? 'Working…' : '↻ Re-run model'}</button>`;
+  if (!K) return `<section class="card col g8 picks"><span class="lbl">Investment recommendations · model portfolio</span><div class="empty">The model runs after the next swing scan (it uses the same five years of prices for about 230 UK, European and US companies). ${refresh}</div></section>`;
+  const B = K.backtest; const R = K.regime || {};
+  const p1 = (v) => (v == null || !isFinite(v) ? '—' : `${v >= 0 ? '+' : '−'}${Math.abs(v).toFixed(1)}%`);
+  const tile = (l, v, sub, cls = '') => `<div class="col g4"><span class="lbl">${l}</span><b class="mono ${cls}" style="font-size:20px">${v}</b><span class="smuted" style="font-size:11px">${sub}</span></div>`;
+  const curve = (() => {
+    if (!B || !B.model) return '';
+    const L = [['Model (top 10)', B.model.curve, '#80E4FF', 2.4], ['With trend filter', B.filtered.curve, '#F2C14E', 1.4], ['All stocks equally', B.equal.curve, '#A78BFA', 1.4], ['S&P 500', B.spx.curve, '#8996A8', 1.4]];
+    const all = L.flatMap((l) => l[1]); const mn = Math.min(...all), mx = Math.max(...all);
+    const lg = (v) => Math.log(v); const lo = lg(mn) - 0.05, hi = lg(mx) + 0.05;
+    const path = (c) => c.map((v, i) => `${i ? 'L' : 'M'}${(i / (c.length - 1) * 1000).toFixed(1)},${(240 - (lg(v) - lo) / (hi - lo) * 230).toFixed(1)}`).join('');
+    return `<div style="position:relative;height:240px"><svg viewBox="0 0 1000 240" preserveAspectRatio="none" style="position:absolute;inset:0;width:100%;height:100%" role="img" aria-label="Backtest growth of £1">${L.slice().reverse().map(([, c, col, w]) => `<path d="${path(c)}" fill="none" stroke="${col}" stroke-width="${w}" vector-effect="non-scaling-stroke"/>`).join('')}</svg></div>
+      <div class="row g16 wrap" style="font-size:12px">${L.map(([n, c, col]) => `<span class="row g8"><span class="key" style="background:${col}"></span>${n} <b class="mono">£1 → £${c[c.length - 1].toFixed(2)}</b></span>`).join('')}</div>`;
+  })();
+  const bt = B ? `<div class="grid2"><section class="card col g12"><div class="row between wrap g8"><span class="lbl">Backtest · ${esc(B.from)} to ${esc(B.to)} · rebalanced monthly</span><span class="smuted" style="font-size:11px">log scale · after 0.2% trading costs</span></div>${curve}</section>
+    <section class="card col g12"><div class="row g24 wrap">${tile('Model a year', p1(B.model.cagr), `vs ${p1(B.equal.cagr)} all stocks · ${p1(B.spx.cagr)} S&P`, chgCls(B.model.cagr - B.equal.cagr))}${tile('Worst fall', p1(B.model.maxDd), `trend filter ${p1(B.filtered.maxDd)} · S&P ${p1(B.spx.maxDd)}`, 'neg')}${tile('Beat all stocks', Math.round(B.hitRate) + '%', `of ${B.model.months} months`)}${tile('Sharpe', B.model.sharpe != null ? B.model.sharpe.toFixed(2) : '—', `S&P ${B.spx.sharpe != null ? B.spx.sharpe.toFixed(2) : '—'} · return per unit of risk`)}</div>
+      <table class="tt"><thead><tr><th>Year</th><th class="r">Model</th><th class="r">All stocks</th><th class="r">S&amp;P 500</th></tr></thead><tbody>${B.yearly.map((y) => `<tr><td>${esc(y.y)}</td><td class="mono r ${chgCls(y.model)}">${p1(y.model)}</td><td class="mono r ${chgCls(y.equal)}">${p1(y.equal)}</td><td class="mono r ${chgCls(y.spx)}">${p1(y.spx)}</td></tr>`).join('')}</tbody></table>
+      <span class="help">Top-minus-bottom tenth of the ranking: ${p1(B.decileSpread)} a month on average. Returns in each stock's own currency.</span></section></div>` : '<div class="help">Not enough history for a backtest yet.</div>';
+  const fc = (v) => (v == null ? '<span class="muted">—</span>' : `<span class="mono ${v >= 65 ? 'pos' : v <= 35 ? 'neg' : ''}">${v}</span>`);
+  const rows = (K.list || []).map((p, i) => { const up = p.target && p.price ? (p.target / p.price - 1) * 100 : null; const F = (p.fundCheck || {}).parts || {};
+    return `<tr class="click" data-act="openStock" data-arg="${esc(p.sym)}"><td class="mono">${i + 1}</td><td><div class="col" style="min-width:0"><span class="t">${esc(p.name)}</span><span class="smuted" style="font-size:11px">${esc(p.sym)} · ${REGION_FLAG[p.region] || ''}${p.sector ? ' · ' + esc(p.sector) : ''}</span></div></td>
+      <td class="r"><b class="mono" style="font-size:15px">${p.final}</b><br><small class="smuted">price ${p.pricePct} · fund ${(p.fundCheck && p.fundCheck.score != null) ? p.fundCheck.score : '—'}</small></td>
+      <td style="font-size:12px;white-space:normal">${esc((p.reasons || []).slice(0, 3).join('; ') || 'ranks highly on the combined factors')}</td>
+      <td class="mono r">${fmtCcy(p.price, p.currency)}<br><small class="${chgCls(p.r12m)}">${p1(p.r12m)} 1y</small></td>
+      <td class="mono r">${fmtCcy(p.target, p.currency)}<br><small class="${chgCls(up)}" title="${esc(p.targetSource)}">${p1(up)}</small></td>
+      <td class="mono r neg">${fmtCcy(p.review, p.currency)}<br><small class="smuted">month-end</small></td>
+      <td class="mono r">${p.weight}%</td><td class="mono r">${p.risk.vol.toFixed(0)}%<br><small class="smuted">worst ${p1(p.risk.maxDd1y)}</small></td>
+      <td class="r" style="font-size:11px">V ${fc(F.value)} Q ${fc(F.quality)} G ${fc(F.growth)} A ${fc(F.analysts)}</td></tr>`; }).join('');
+  const fx = K.backtest && K.backtest.factors; const FN = { mom12: 'Momentum 12-1', mom6: 'Momentum 6m', trend: 'Trend', lowvol: 'Low volatility', rev1: 'Reversal 1m' };
+  const factorCard = fx ? `<section class="card col g8"><span class="lbl">What's been working · top fifth minus bottom fifth</span><table class="tt"><thead><tr><th>Factor</th><th class="r">Weight</th><th class="r">3 months</th><th class="r">12 months</th><th class="r">A year, whole test</th></tr></thead><tbody>${Object.entries(fx).map(([k, v]) => `<tr><td>${FN[k]}</td><td class="mono r">${Math.round(K.weights[k] * 100)}%</td><td class="mono r ${chgCls(v.m3)}">${p1(v.m3)}</td><td class="mono r ${chgCls(v.m12)}">${p1(v.m12)}</td><td class="mono r ${chgCls(v.all)}">${p1(v.all)}</td></tr>`).join('')}</tbody></table></section>` : '';
+  const heldCard = `<section class="card col g8"><span class="lbl">Your shares in the ranking</span>${(K.held || []).length ? `<table class="tt"><tbody>${K.held.sort((a, b) => b.pct - a.pct).map((h) => `<tr class="click" data-act="openStock" data-arg="${esc(h.sym)}"><td>${esc(h.name)}</td><td class="mono r">#${h.rank} of ${h.of}</td><td class="r"><span class="sig ${h.pct >= 80 ? 'favour' : h.pct <= 20 ? 'avoid' : 'neutral'}">${h.pct >= 80 ? 'Top fifth' : h.pct <= 20 ? 'Bottom fifth — review' : 'Middle'}</span></td></tr>`).join('')}</tbody></table>` : '<span class="smuted">None of your shares are in the model universe (funds and small companies aren\'t ranked).</span>'}
+    <span class="smuted" style="font-size:11px">Lowest ranked now: ${(K.avoid || []).slice(0, 5).map((a) => `${esc(a.name)} (${p1(a.r12m)} 1y)`).join(', ')}</span></section>`;
+  const runners = (K.runners || []).length ? `<div class="smuted" style="font-size:12px">Next in line: ${K.runners.map((r) => `<span class="click" data-act="openStock" data-arg="${esc(r.sym)}"><b>${esc(r.name)}</b> ${r.final}</span>`).join(' · ')}</div>` : '';
+  return `<section class="card col g12 picks"><div class="row between wrap g8"><div class="col g4"><span class="lbl">Investment recommendations · model portfolio · ${esc(K.asOf)}</span><b style="font-size:16px">${esc(R.label || '')}</b><span class="smuted" style="font-size:12px">S&amp;P 500 ${p1(R.spxVsSma)} vs its 10-month average · ${R.breadth != null ? Math.round(R.breadth) + '% of stocks above theirs' : ''} · ${K.universe} companies ranked · updated ${ago(K.at)}</span></div>${refresh}</div>
+    ${B && B.model && B.equal && B.model.cagr < B.equal.cagr ? `<div class="warnbox">⚠ Over this backtest (${esc(B.from)} to ${esc(B.to)}) the model did worse than simply holding every stock equally (${p1(B.model.cagr)} vs ${p1(B.equal.cagr)} a year). Factor styles go in and out of favour; treat this list with extra caution until it's beating that again.</div>` : ''}
+    ${R.spxUp === false ? '<div class="warnbox">⚠ The market is below its 10-month average. In the backtest, holding cash at times like this cut the worst fall a lot (see “With trend filter”). Consider smaller positions until the trend turns.</div>' : ''}
+    <div style="overflow-x:auto"><table class="tt pickstab"><colgroup><col style="width:3%"><col style="width:17%"><col style="width:8%"><col style="width:24%"><col><col><col><col style="width:6%"><col><col style="width:11%"></colgroup><thead><tr><th>#</th><th>Company</th><th class="r" title="Combined score 0–100: 60% price model (backtested), 40% fundamentals">Score</th><th>Why</th><th class="r">Price</th><th class="r">12-month target</th><th class="r" title="The model's exit rule: sell if a month ends below this (its 10-month average)">Review below</th><th class="r" title="Suggested share of the money put into this list: steadier stocks get more, capped at 15%">Weight</th><th class="r" title="Yearly volatility and the worst fall in the last year">Risk</th><th class="r" title="Value, Quality, Growth, Analysts — percentile among the 40 leaders">Fundamentals</th></tr></thead><tbody>${rows}</tbody></table></div>${runners}
+    ${bt}<div class="grid2">${factorCard}${heldCard}</div>
+    <details class="method"><summary>How the model works and its limits</summary><div class="col g8" style="font-size:12.5px;line-height:1.55;padding-top:8px">
+      <p>Each month every company gets a price score from five factors with decades of published evidence: 12-month momentum excluding the last month (35%), 6-month momentum (20%), trend — price against its 10-month average (20%), low volatility (20%) and 1-month reversal (5%). Scores are compared across all companies, capped so no single number dominates. The backtest buys the top 10 equally, holds for a month, pays 0.2% on every trade, and repeats — using only prices that were known at the time.</p>
+      <p>The 40 leaders then get a fundamental check against each other: value (forward P/E, free-cash-flow yield, PEG), quality (return on equity, operating margin, debt), growth (sales and earnings), analysts (target upside, rating, forecast revisions in 30 days) and ownership (top holders adding, directors buying). The final score is 60% price model, 40% fundamentals. Fundamentals are today's figures only, so that part isn't in the backtest.</p>
+      <p><b>How to use it:</b> the list is a monthly model portfolio. A stock leaves when a month closes below its “review” level or it drops out of the top fifth. Suggested weights give steadier stocks more, capped at 15% each. The targets are the analysts' average where at least three cover the stock, otherwise the top of its usual six-month range — estimates, not forecasts.</p>
+      <p><b>Limits:</b> the universe is today's large companies, so the backtest leaves out firms that collapsed and flatters the results (survivorship bias). Returns are in each company's own currency, not pounds. Factor strategies go through long losing spells — momentum can fall sharply when markets turn. Past results don't reliably repeat, and none of this knows your wider circumstances, so it isn't personal financial advice.</p></div></details></section>`;
+}
+
 // ---------- Recap: the last trading session, what drove it, and what's next ----------
 function recapView() {
   const R = D.cache.recap; const busy = UI.recapBusy;
   const refresh = `<button class="btn sm" data-act="recapRefresh" ${busy ? 'disabled' : ''}>${busy ? 'Updating…' : '↻ Update'}</button>`;
-  if (!R || !R.session) return `<div class="col g16 fade">${pageHead('Recap', 'The last trading session: what moved, why, and what to watch next')}<div class="card empty" style="padding:20px">Collecting index, sector, rates, currency and commodity prices… ${refresh}</div></div>`;
+  if (!R || !R.session) return `<div class="col g16 fade">${pageHead('Recap', 'The last trading session: what moved, why, and what to watch next')}<div class="card empty" style="padding:20px">Collecting index, sector, rates, currency and commodity prices… ${refresh}</div>${picksHtml()}</div>`;
   const day = new Date(R.session).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
   const cell = (v, d = 1) => `<td class="mono r ${chgCls(v)}">${v != null && isFinite(v) ? pct(v, d) : '—'}</td>`;
   const moodCls = /Strong up|Up/.test(R.mood || '') ? 'pos' : /Sell|Down/.test(R.mood || '') ? 'neg' : '';
@@ -3058,7 +3107,7 @@ function recapView() {
     ${themes.length ? `<div class="grid2"><div class="col g4"><span class="smuted" style="font-size:11px">Themes with short-term momentum</span>${themes.slice().sort((a, b) => (b.swing.score ?? -999) - (a.swing.score ?? -999)).slice(0, 3).map((t) => `<div class="row between click" data-act="openTheme" data-arg="${esc(t.id)}" style="font-size:12.5px"><span>${esc(t.name)}</span>${verdictChip(t.swing.score, t.swing.label)}</div>`).join('')}</div><div class="col g4"><span class="smuted" style="font-size:11px">Strongest long-term themes</span>${themes.slice().sort((a, b) => (b.long.score ?? -999) - (a.long.score ?? -999)).slice(0, 3).map((t) => `<div class="row between click" data-act="openTheme" data-arg="${esc(t.id)}" style="font-size:12.5px"><span>${esc(t.name)}</span>${verdictChip(t.long.score, t.long.label)}</div>`).join('')}</div></div>` : ''}
     <span class="help">These come from the swing scanner: each setup's odds are how often the same signal on that stock reached its target before its stop over five years. They are probabilities, not promises — even a 65% setup loses about one time in three, so size every trade so the stop costs a small part of your account (see the setup window). Not personal financial advice.</span></section>`;
   return `<div class="col g16 fade">${pageHead('Recap', `The last trading session, what moved prices, and what to watch next · updated ${ago((D.cache.recapData || {}).at || R.built)}`)}${story}
-    <div class="grid2">${idx}${sec}</div><div class="grid2">${macro}${movers}</div><div class="grid2">${yours}${news}</div>${ideas}${nextCal}</div>`;
+    ${picksHtml()}<div class="grid2">${idx}${sec}</div><div class="grid2">${macro}${movers}</div><div class="grid2">${yours}${news}</div>${ideas}${nextCal}</div>`;
 }
 
 // ---------- AUM: the accounts you manage for other people, with performance against the markets ----------
@@ -3530,17 +3579,20 @@ function themeModalHtml() {
     </div></div></div>`;
 }
 function stockModalHtml() {
-  const sym = UI.stock; const m = intelList().flatMap((t) => t.members || []).find((x) => x.sym === sym) || { sym, name: sym };
+  const sym = UI.stock; const pk = [...((D.cache.picks || {}).list || []), ...((D.cache.picks || {}).held || [])].find((x) => x.sym === sym);
+  const m = intelList().flatMap((t) => t.members || []).find((x) => x.sym === sym) || (pk ? { sym, name: pk.name, flow: pk.price ? { price: pk.price, currency: pk.currency } : null } : { sym, name: sym });
   const I = stockInfo(sym); ensureResearch(sym);
   const ccy = (I && I.currency) || (m.flow && m.flow.currency) || ''; const price = (I && I.price) || (m.flow && m.flow.price);
   const ctx = longInvestCtx({ sym, name: m.name, currency: ccy, price, f: (I && I.f) || {} }, themeBackdrop(sym).map((t) => t.name).join(', ') || 'Theme');
-  ctx.source = 'Theme · ' + (themeBackdrop(sym)[0] || {}).name;
+  ctx.source = pk && pk.final != null ? 'Model portfolio' : 'Theme · ' + ((themeBackdrop(sym)[0] || {}).name || '');
+  if (pk && pk.target) { ctx.plan = { ...(ctx.plan || {}), target: pk.target, targetSource: pk.targetSource, review: pk.review, holdDays: 365 }; }
   return `<div class="scrim" data-act="stockScrim"><div class="modal fade setmodal" role="dialog" aria-label="${esc(m.name)}">
     <div class="row between" style="padding:16px 20px;border-bottom:1px solid var(--line)"><div class="col g4"><span style="font:500 19px var(--head)">${esc(m.name)}</span><span class="smuted mono">${esc(sym)}${price ? ' · ' + fmtCcy(price, ccy) : ''}</span></div><button class="btn iconbtn" data-act="closeStock" aria-label="Close">✕</button></div>
     <div class="col" style="padding:16px 20px;overflow:auto;gap:14px">${themeBackdropHtml(sym)}${investHtml(ctx)}${streetHtml(sym, { days: 252, currency: ccy })}
       <div class="row g8 wrap"><button class="btn primary" data-act="openExt" data-arg="${esc(tvUrl(sym))}">Chart in TradingView</button><button class="btn" data-act="pickSym" data-arg="${esc(sym)}">Chart in YASH</button><button class="btn" data-act="watchAdd" data-arg="${esc(sym)}">${(D.settings.watchlist || []).includes(sym) ? 'On your watchlist' : 'Add to watchlist'}</button></div></div></div></div>`;
 }
 Object.assign(ACT, {
+  picksRefresh: async () => { if (UI.picksBusy) return; UI.picksBusy = true; render(); const r = await window.yash.syncPicks(); UI.picksBusy = false; if (r.ok) { const st = await window.yash.getState(); if (st.ok) D = st.data; } else toast('Model: ' + r.error); render(); },
   recapRefresh: async () => { if (UI.recapBusy) return; UI.recapBusy = true; render(); const r = await window.yash.syncRecap(); UI.recapBusy = false; if (r.ok) { const st = await window.yash.getState(); if (st.ok) D = st.data; } else toast('Couldn\'t update: ' + r.error); render(); },
   ecoK: (k) => { UI.ecoK = k; render(); },
   ecoDays: () => { UI.ecoDays = (UI.ecoDays || 14) < 60 ? 60 : 14; render(); },

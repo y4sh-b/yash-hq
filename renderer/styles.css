@@ -757,3 +757,8 @@ tr.improw-ro td{background:color-mix(in srgb,var(--ice) 4%,transparent)}
 .recaphero { border-left: 3px solid var(--ice); }
 .hi { font: 600 9.5px var(--mono); color: var(--gold); }
 .g24 { gap: 24px; }
+.picks { border-top: 3px solid var(--ice); }
+.pickstab td { vertical-align: top; }
+.pickstab td small { font-size: 10.5px; }
+.method summary { cursor: pointer; color: var(--txt2); font-size: 12.5px; }
+.method p { margin: 0; }

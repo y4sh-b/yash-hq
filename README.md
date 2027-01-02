@@ -121,6 +121,16 @@ Logos are each company's own website icon. Change or add one under Settings → 
 
 When the version number in `package.json` changes on `main`, `.github/workflows/release.yml` builds the Windows installer on GitHub and publishes it as a Release (v1.2.0, v1.3.0…). Installed copies of YASH HQ pick it up automatically.
 
+## What's new in 1.24.0
+
+- **Investment recommendations in the Recap tab** — a model portfolio of 10 UK, European and US companies, re-ranked after every scan:
+  - **Price model (backtested):** 12-month momentum excluding the last month (35%), 6-month momentum (20%), trend against the 10-month average (20%), low volatility (20%) and 1-month reversal (5%), compared across about 230 large companies.
+  - **Walk-forward backtest** over five years of monthly prices, after 0.2% trading costs: growth of £1 against holding every stock equally and the S&P 500, a version with a trend filter (cash when the S&P 500 is below its 10-month average), yearly returns, worst fall, Sharpe ratio, how often it beat the market, and which factors have been working.
+  - **Fundamental check of the 40 leaders:** value (forward P/E, free-cash-flow yield, PEG), quality (return on equity, margins, debt), growth, analysts (target upside, rating, forecast revisions) and ownership (big holders adding, directors buying). Final score: 60% price model, 40% fundamentals.
+  - Each pick shows why it ranks, price, a 12-month target (analysts' average or the usual range), the model's exit level, a suggested weight (steadier stocks get more, 15% cap), volatility and worst recent fall. Click one for full research and to track it with “Have you invested?”.
+  - Where your own shares sit in the ranking, the next ten in line, the lowest-ranked companies, the market regime, and a plain-English method and limits section (including survivorship bias).
+  - A warning appears when the model has been lagging the market or the market is in a downtrend.
+
 ## What's new in 1.23.0
 
 - **New Recap tab** (press 2): the last trading session in plain English — how US, UK, European and Asian markets closed (day, week, month and year), which US sectors led and lagged, what moved alongside prices (bond yields, the dollar and pound, oil, gold, copper, Bitcoin, the VIX, risk-on vs risk-off rotation, data releases that day), the biggest moves among the largest companies, the stories that mattered, how your portfolio did, what's coming up, and the swing scanner's top-rated setups for the next session with their entry, stop, target and backtested odds.

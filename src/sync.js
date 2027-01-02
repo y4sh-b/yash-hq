@@ -269,10 +269,12 @@ async function syncSetups() {
   for (const [r, s] of Object.entries(REGION_INDEX)) { try { idx[s] = (await yahoo.chart(s, { range: '5y', interval: '1d' })).bars; regimes[r] = setups.regime(idx[s]); } catch (e) { /* screen without relative strength */ } }
   const list = Object.values(uni);
   const held = new Set((c.positions || []).map((p) => p.ysym));
+  const pdata = {};
   let done = 0;
   const res = await pool(list, 4, async (u) => {
     const ch = await yahoo.chart(u.sym, { range: '5y', interval: '1d' });
     const a = setups.analyse(ch.bars, idx[REGION_INDEX[u.region]]);
+    if (['uk', 'eu', 'us'].includes(u.region) && UNIVERSE[u.region] && UNIVERSE[u.region][u.sym]) { const cp = picksLib.compact(ch.bars); if (cp) pdata[u.sym] = { name: u.name, region: u.region, currency: ch.currency, ...cp }; }
     if (++done % 40 === 0) setStatus('setups', true, `Scanning… ${done} of ${list.length}`);
     return a ? { ...u, ...a, currency: ch.currency, held: held.has(u.sym) } : null;
   });
@@ -286,6 +288,7 @@ async function syncSetups() {
   const list2 = ideas.slice(0, 30);
   store.setCache({ setups: { at: Date.now(), scanned: ok.length, tried: list.length, regimes, base, earningsChecked: Object.keys(earnings).length, list: list2 } });
   setStatus('setups', true, `${ok.length} stocks · ${list2.filter((x) => x.tier === 'High').length} high-probability`);
+  if (Object.keys(pdata).length > 30 && idx['^GSPC']) { store.setCache({ pickData: { at: Date.now(), data: pdata, bench: picksLib.monthly(idx['^GSPC']) } }); try { await syncPicks(); } catch (e) { setStatus('picks', false, e.message); } }
   const fresh = list2.filter((x) => x.tier === 'High' && !prevHigh.has(x.sym));
   if (fresh.length && c.setups) notify('New swing setups', fresh.slice(0, 3).map((x) => `${x.name} · ${x.setup} · ${Math.round(x.prob)}% · ~${x.hold.med}d`).join('\n'), 'notifySetups');
 }
@@ -1062,8 +1065,48 @@ function buildRecap() {
   return R;
 }
 
+// ---------- Model portfolio (see src/picks.js): backtested price model + fundamental check of the leaders ----------
+const picksLib = require('./picks');
+async function syncPicks() {
+  const c = store.cache(); const PD = c.pickData; if (!PD || !PD.data) throw new Error('Waiting for the first scan');
+  const months = PD.bench.map((x) => x[0]); const series = picksLib.align(PD.data, months); const t = months.length - 1;
+  const bt = picksLib.backtest(PD.data, PD.bench, { top: 10 });
+  const rows = picksLib.rankAt(series, t); if (!rows.length) throw new Error('Not enough price history to rank');
+  const reg = picksLib.regime(PD.bench, series, t);
+  // Fundamentals and ownership for the 40 leaders (refreshed weekly; quarterly data doesn't change faster).
+  const cands = rows.slice(0, 40);
+  const FC = { ...(c.pickFund || {}) }; const SC = { ...(c.themeStreet || {}) };
+  setStatus('picks', true, 'Checking the leaders\' financials, analyst forecasts and big holders…');
+  let fundOk = 0;
+  await pool(cands.map((r) => r.sym), 3, async (sym) => {
+    if (!FC[sym] || Date.now() - FC[sym].at > 7 * 864e5) { try { FC[sym] = { at: Date.now(), f: await yahoo.fundamentals(sym) }; } catch (e) { if (!FC[sym]) FC[sym] = { at: Date.now() - 6 * 864e5, f: null }; } }
+    if (!SC[sym] || Date.now() - SC[sym].at > 7 * 864e5) { try { SC[sym] = { at: Date.now(), st: await yahoo.street(sym) }; } catch (e) { if (!SC[sym]) SC[sym] = { at: Date.now() - 6 * 864e5, st: null }; } }
+    if (FC[sym].f) fundOk++;
+  });
+  store.setCache({ pickFund: FC, themeStreet: SC });
+  const withF = cands.map((r) => ({ ...r, fund: (FC[r.sym] || {}).f || null, street: (SC[r.sym] || {}).st || null }));
+  const funds = fundOk >= 8 ? picksLib.fundamentalScores(withF) : withF.map(() => null);
+  const U = c.univSectors || {};
+  const combined = picksLib.combine(withF, funds).map((r) => {
+    const d = PD.data[r.sym]; const f = r.fund || {};
+    const k = f.price && d.price ? d.price / f.price : 1; const unit = k > 50 ? 100 : k < 0.02 ? 0.01 : 1;   // pence vs pounds
+    const a = f.target && f.analysts >= 3 ? { target: f.target * unit, source: `average of ${f.analysts} analyst targets` } : { target: d.price * Math.exp(d.vol / 100 * 0.5), source: 'top of the usual 6-month range' };
+    return { sym: r.sym, name: d.name, region: d.region, currency: d.currency, price: d.price, sector: (U[r.sym] || {}).sector || '', industry: (U[r.sym] || {}).industry || '',
+      final: r.final, pricePct: Math.round(r.pct), rank: r.rank, z: r.z, f: r.f, fundCheck: r.fundCheck, reasons: picksLib.reasons(r),
+      risk: { vol: d.vol, maxDd1y: d.maxDd1y, above200: d.above200 }, review: r.f.sma10, target: a.target, targetSource: a.source, r1m: d.r1m, r12m: d.r12m,
+      analysts: f.analysts || 0, recMean: f.recMean, street: r.street ? streetSummary(r.street) : null, earnings: f.earnings || null };
+  });
+  const list = combined.slice(0, 10); const w = picksLib.weights(list); list.forEach((p, i) => { p.weight = w[i]; });
+  const heldSyms = new Set([...(c.positions || []), ...(c.familyPositions || [])].map((p) => p.ysym).filter(Boolean));
+  const held = rows.filter((r) => heldSyms.has(r.sym)).map((r) => ({ sym: r.sym, name: PD.data[r.sym].name, pct: Math.round(r.pct), rank: r.rank, of: rows.length }));
+  const runners = combined.slice(10, 20).map((p) => ({ sym: p.sym, name: p.name, final: p.final, region: p.region, reasons: p.reasons.slice(0, 2) }));
+  const avoid = rows.slice(-8).reverse().map((r) => ({ sym: r.sym, name: PD.data[r.sym].name, pct: Math.round(r.pct), r12m: PD.data[r.sym].r12m }));
+  store.setCache({ picks: { at: Date.now(), asOf: months[t], universe: rows.length, backtest: bt, regime: reg, list, runners, held, avoid, fundOk, weights: picksLib.W } });
+  setStatus('picks', true, `${rows.length} stocks ranked · backtest ${bt ? bt.from + ' to ' + bt.to : 'n/a'}`);
+}
+
 module.exports = {
-  syncCrypto, syncRecap, buildRecap, resolveStatementSymbols, statementSymbols, syncThemes, stockResearch, checkTracked, trackedOpen,
+  syncPicks, syncCrypto, syncRecap, buildRecap, resolveStatementSymbols, statementSymbols, syncThemes, stockResearch, checkTracked, trackedOpen,
   MONITOR, BENCHMARKS, MOVERS, syncMovers, syncSetups, syncResearch, analyseSector, buildUniverseSectors, syncSectors, syncRates, earningsFor, SECTORS, regionOf, applyImports, syncBusinesses, syncGold, syncEconCalendar, buildRecent, buildIncomeTax, taxYearStart, replacedByLive, logoFor, ebLinks,
   start, tick, syncTrades, syncProfiles, syncCalendars, syncFinance, syncQuotes, syncNews, syncHistory, computePerf, getSeries, makeBriefing, recordNetWorth, netWorth,
   googleCreds, spotifyCreds, running: () => running.size > 0, stop: () => clearInterval(timer)
